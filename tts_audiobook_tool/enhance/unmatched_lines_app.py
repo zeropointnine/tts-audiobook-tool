@@ -15,6 +15,7 @@ from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
 from tts_audiobook_tool.sound.sound_file_util import SoundFileUtil
+from tts_audiobook_tool.sound.sound_output import get_sound_output_error
 from tts_audiobook_tool.textual.content_textual_app import ContentTextualApp, EditorClosed
 from tts_audiobook_tool.textual.textual_shared import STYLE_DIM
 from tts_audiobook_tool.util import time_stamp
@@ -179,6 +180,7 @@ class UnmatchedLinesApp(ContentTextualApp[EditorClosed]):
             and self.playing_sound_id
             and PlaySoundUtil.current_sound_id() == self.playing_sound_id
         ):
+            self.preview_request_id += 1
             self.stop_tracked_playback()
             return
 
@@ -189,6 +191,10 @@ class UnmatchedLinesApp(ContentTextualApp[EditorClosed]):
         start, end, is_context = self.play_times(*self.ranges[range_index])
         if end <= start:
             self.show_status_toast(right="No playable audio interval for this range")
+            return
+        error = get_sound_output_error()
+        if error:
+            self._handle_playback_error(request_id, error)
             return
         self.pending_range_index = range_index
         self.pending_is_context = is_context
@@ -210,13 +216,29 @@ class UnmatchedLinesApp(ContentTextualApp[EditorClosed]):
             return
         self.pending_range_index = None
         if isinstance(event.result, str):
-            self.update_selection_status()
-            self.notify(f"Couldn't play audio range: {event.result}", severity="error")
+            self._handle_playback_error(event.request_id, event.result)
             return
-        self.playing_sound_id = PlaySoundUtil.play_sound_async(event.result)
+        request_id = event.request_id
+
+        def on_error(error: str) -> None:
+            self.call_later(self._handle_playback_error, request_id, error)
+
+        self.playing_sound_id, error = PlaySoundUtil.play_sound_async(
+            event.result, on_error=on_error
+        )
+        if error:
+            self._handle_playback_error(request_id, error)
+            return
         self.playing_range_index = event.range_index
         self.playing_is_context = self.pending_is_context
         self.update_selection_status()
+
+    def _handle_playback_error(self, request_id: int, error: str) -> None:
+        if not self.preview_closed and request_id == self.preview_request_id:
+            self.playing_sound_id = ""
+            self.playing_range_index = None
+            self.update_selection_status()
+            self.show_status_toast(left=f"Couldn't play audio range: {error}")
 
     def row_fields(self, item_index: int) -> tuple[tuple[str, str], str, list[str]]:
         start, end = self.ranges[item_index]

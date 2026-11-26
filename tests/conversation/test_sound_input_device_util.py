@@ -1,6 +1,5 @@
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -33,7 +32,8 @@ def device(name, in_ch=0, out_ch=0, hostapi=0) -> dict:
 
 
 def install_sd(monkeypatch, devices, default_input, hostapis=None) -> None:
-    monkeypatch.setattr(module, "sd", FakeSd(devices, default_input, hostapis))
+    backend = FakeSd(devices, default_input, hostapis)
+    monkeypatch.setattr(module, "load_sounddevice", lambda: backend)
 
 
 def run_fake(monkeypatch, results: dict, failures=()) -> None:
@@ -84,7 +84,7 @@ def test_has_input_device_false_when_querying_fails(monkeypatch) -> None:
     def raising_query_devices(idx=None):
         raise OSError("no port")
 
-    monkeypatch.setattr(module, "sd", SimpleNamespace(query_devices=raising_query_devices))
+    monkeypatch.setattr(module, "load_sounddevice", lambda: SimpleNamespace(query_devices=raising_query_devices))
 
     assert SoundInputDeviceInfo.has_input_device() is False
 
@@ -108,9 +108,23 @@ def test_get_check_error_reports_query_failure(monkeypatch) -> None:
     def raising_query_devices(idx=None):
         raise OSError("no port")
 
-    monkeypatch.setattr(module, "sd", SimpleNamespace(query_devices=raising_query_devices))
+    monkeypatch.setattr(module, "load_sounddevice", lambda: SimpleNamespace(query_devices=raising_query_devices))
 
     assert SoundInputDeviceInfo.get_check_error().startswith("Couldn't verify")
+
+
+def test_get_check_error_preserves_shared_backend_message(monkeypatch) -> None:
+    # Chat can deduplicate this error against the identical output error.
+    message = "PortAudio library not found."
+
+    def no_backend():
+        raise module.AudioBackendUnavailable(message)
+
+    monkeypatch.setattr(module, "load_sounddevice", no_backend)
+
+    assert SoundInputDeviceInfo.get_check_error() == message
+    assert SoundInputDeviceInfo.has_input_device() is False
+    assert message in SoundInputDeviceInfo.get_input_device_description()
 
 
 @pytest.mark.parametrize("platform_name", ["linux"])
@@ -200,6 +214,6 @@ def test_get_hostapi_name_handles_query_failure(monkeypatch) -> None:
         def query_hostapis(self, idx=None):
             raise OSError("no ports")
 
-    monkeypatch.setattr(module, "sd", FailingSd([device("x")], -1))
+    monkeypatch.setattr(module, "load_sounddevice", lambda: FailingSd([device("x")], -1))
 
     assert SoundInputDeviceInfo._get_hostapi_name({"hostapi": 0}) == "Unknown host API"

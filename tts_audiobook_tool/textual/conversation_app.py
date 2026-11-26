@@ -33,6 +33,7 @@ from tts_audiobook_tool.conversation.conversation_types import (
 from tts_audiobook_tool.conversation.prompt_draft import PromptDraft, PromptSubmission
 from tts_audiobook_tool.conversation.response_session import ResponseSession
 from tts_audiobook_tool.model_worker_protocol import ConsoleFlush, ConsoleOutput
+from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.system_support.ansi import Ansi
 from tts_audiobook_tool.textual.conversation_widgets import (
@@ -176,14 +177,12 @@ class ConversationTextualApp(App[ConversationAppResult]):
         self,
         state: State,
         *,
-        blocker_messages: tuple[str, ...] = (),
         runtime_factory: RuntimeFactory = ConversationRuntime,
         runtime: ConversationRuntime | None = None,
     ) -> None:
         super().__init__()
         self.theme = "ansi-dark"
         self.state = state
-        self.blocker_messages = blocker_messages
         self.draft = PromptDraft()
         self.phase = ConversationPhase.INITIALIZING
         self.turn_id = 0
@@ -303,13 +302,6 @@ class ConversationTextualApp(App[ConversationAppResult]):
 
     def _initialize_runtime(self) -> None:
         session_id = self.runtime.session_id
-        if self.blocker_messages:
-            self.post_message(
-                InitializationFinished(
-                    session_id, None, "\n".join(self.blocker_messages)
-                )
-            )
-            return
         try:
 
             def handle_console(event: ConsoleOutput | ConsoleFlush) -> None:
@@ -769,9 +761,7 @@ class ConversationTextualApp(App[ConversationAppResult]):
                 self._submit(submission)
 
     def action_escape(self) -> None:
-        if self.phase == ConversationPhase.INITIALIZING:
-            return
-        if self.phase == ConversationPhase.AWAITING_INPUT:
+        if self.phase in (ConversationPhase.AWAITING_INPUT, ConversationPhase.FAILED):
             L.i("[chat] esc: exiting session")
             self._begin_exit()
         elif self.phase == ConversationPhase.RESPONDING:
@@ -825,13 +815,22 @@ def run_conversation_app(state: State) -> ConversationAppResult:
     # An explicit chat start must not reuse a cached offline binding. Menu
     # blocker labels remain cache-only; force discovery here before readiness.
     readiness.refresh_remote_model_state(state.project)
-    blockers = tuple(item.verbose for item in readiness.get_chat_blockers(state))
-    if not blockers and not app_hint_util.show_pre_inference_hints(
-        state.prefs, state.project
-    ):
+    blocker_text = readiness.get_chat_blocker_text(state, verbose=True)
+    if blocker_text:
+        ask.ask_error(blocker_text)
+        return ConversationAppResult(ConversationAppStatus.UNAVAILABLE, blocker_text)
+
+    # Validate only the voices used by chat, before Textual takes over the console.
+    from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
+
+    voice_indices = ProjectVoiceUtil.get_job_voice_indices(state.project, None)
+    if not VoiceMenuShared.validate_voices(state, voice_indices=voice_indices):
+        return ConversationAppResult(ConversationAppStatus.UNAVAILABLE)
+
+    if not app_hint_util.show_pre_inference_hints(state.prefs, state.project):
         return ConversationAppResult(ConversationAppStatus.DECLINED)
 
-    app = ConversationTextualApp(state, blocker_messages=blockers)
+    app = ConversationTextualApp(state)
     try:
         result = app.run(inline=False)
     except Exception as exception:

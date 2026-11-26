@@ -194,7 +194,7 @@ def setup_flow(tmp_path, monkeypatch, voices, *, sidecar="", stt=("", "")):
     monkeypatch.setattr(VoiceMenuShared, "ask_voice_file", lambda *_: str(path))
     monkeypatch.setattr(SoundFileUtil, "load", lambda *_: sound())
     monkeypatch.setattr(voice_menu_shared.SoundPipeline, "apply_voice_clone_post_processing", lambda value, **_: value)
-    monkeypatch.setattr(voice_menu_shared.PlaySoundUtil, "play_sound_async", lambda *_: None)
+    monkeypatch.setattr(voice_menu_shared.PlaySoundUtil, "play_sound_async", lambda *_: ("sound-id", ""))
     monkeypatch.setattr(voice_menu_shared.hints, "show_hint_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(voice_menu_shared.hints, "show_hints_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(voice_menu_shared.ask, "ask_enter_to_continue", lambda *_: events.append(("enter",)))

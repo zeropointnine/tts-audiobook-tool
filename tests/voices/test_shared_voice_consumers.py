@@ -222,7 +222,7 @@ def test_transcript_menu_edits_selected_pair_for_model_without_requirement(monke
 
 
 @pytest.mark.parametrize("secondary", [False, True])
-def test_import_nonrequiring_model_retains_sidecar_but_secondary_ignores_it(tmp_path, monkeypatch, secondary):
+def test_import_nonrequiring_model_retains_sidecar_but_secondary_ignores_it(tmp_path, monkeypatch, capsys, secondary):
     path = tmp_path / "clip.wav"
     path.write_bytes(b"sound")
     path.with_suffix(".txt").write_text("Sidecar text", encoding="utf-8")
@@ -233,7 +233,8 @@ def test_import_nonrequiring_model_retains_sidecar_but_secondary_ignores_it(tmp_
     monkeypatch.setattr(SoundFileUtil, "load", lambda *_: long_sound(2.5))
     monkeypatch.setattr(SoundFileUtil, "save_flac", lambda *_: "")
     monkeypatch.setattr(voice_menu_shared.SoundPipeline, "apply_voice_clone_post_processing", lambda value, **_: value)
-    monkeypatch.setattr(voice_menu_shared.PlaySoundUtil, "play_sound_async", lambda *_: None)
+    # Missing speakers must not prevent importing either kind of reference.
+    monkeypatch.setattr(voice_menu_shared.PlaySoundUtil, "play_sound_async", lambda *_: ("", "No audio output"))
     monkeypatch.setattr(voice_menu_shared.hints, "show_hint_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(voice_menu_shared.hints, "show_hints_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(voice_menu_shared.ask, "ask_enter_to_continue", lambda *_: None)
@@ -241,6 +242,7 @@ def test_import_nonrequiring_model_retains_sidecar_but_secondary_ignores_it(tmp_
     monkeypatch.setattr(voice_menu_shared, "print_feedback", lambda *_, **__: None)
     VoiceMenuShared.ask_and_set_voice_file(state, model("indextts2_local" if secondary else "mira_local"), is_secondary=secondary)
     assert project.voice_references == as_voices([{"file_name": ""}] if secondary else [{"file_name": "clip.flac", "transcript": "Sidecar text"}])
+    assert "Playing selected sound" not in capsys.readouterr().out
 
 
 def test_transcript_sidecar_prefers_stem_txt_and_skips_blank(tmp_path):

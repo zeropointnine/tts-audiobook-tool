@@ -134,9 +134,7 @@ def test_start_uses_default_or_configured_output_settings(configured: bool) -> N
     assert stream.latency == expected_latency
     assert stream.pause_requested is None
     device = Mock()
-    with patch(
-        "tts_audiobook_tool.sound.sound_device_stream.sd.OutputStream", return_value=device
-    ) as output_stream:
+    with patch.object(sd, "OutputStream", return_value=device) as output_stream:
         assert stream.start() is True
 
     output_stream.assert_called_once_with(

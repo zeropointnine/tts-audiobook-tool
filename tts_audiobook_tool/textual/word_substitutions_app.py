@@ -13,6 +13,7 @@ from textual.timer import Timer
 from tts_audiobook_tool.app_types import Sound
 from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
+from tts_audiobook_tool.sound.sound_output import get_sound_output_error
 from tts_audiobook_tool.sound.sound_pipeline import SoundPipeline
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_ops.whitelist import Whitelist
@@ -223,6 +224,7 @@ class WordSubstitutionsApp(ContentTextualApp[WordSubstitutionsResult]):
         self.staged = dict(project.word_substitutions)
         self.list_items: list[WordSubstitutionListItem] = self.make_list_items()
         self.preview_sound_id = ""
+        self._preview_playback_request: object | None = None
         self.preview_status_timer: Timer | None = None
         # Only first-class languages (with a common-words dictionary) have
         # anything to inspect; supports_language handles code normalization.
@@ -370,6 +372,10 @@ class WordSubstitutionsApp(ContentTextualApp[WordSubstitutionsResult]):
         """Open the preview modal over the current screen for one prompt."""
         if self.modal_session_active:
             return
+        error = get_sound_output_error()
+        if error:
+            self._show_pronunciation_error(error)
+            return
         job = make_preview_job(self.state, f"Preview pronunciation - {word}", prompt)
         self.modal_session_active = True
         self.push_screen(
@@ -456,11 +462,23 @@ class WordSubstitutionsApp(ContentTextualApp[WordSubstitutionsResult]):
             self.preview_sound_id
             and PlaySoundUtil.current_sound_id() != self.preview_sound_id
         ):
-            self.preview_sound_id = ""
-            if self.preview_status_timer is not None:
-                self.preview_status_timer.stop()
-                self.preview_status_timer = None
-            self.update_selection_status()
+            self._clear_preview_playback_status()
+
+    def _clear_preview_playback_status(self) -> None:
+        self.preview_sound_id = ""
+        if self.preview_status_timer is not None:
+            self.preview_status_timer.stop()
+            self.preview_status_timer = None
+        self.update_selection_status()
+
+    def _show_pronunciation_error(self, error: str) -> None:
+        self.show_status_toast(left=f"Couldn't play pronunciation preview: {error}")
+
+    def _handle_preview_playback_error(self, request: object, error: str) -> None:
+        if self._preview_playback_request is request:
+            self._preview_playback_request = None
+            self._clear_preview_playback_status()
+            self._show_pronunciation_error(error)
 
     def play_preview_sound(self, sound: Sound, original: str | None) -> None:
         """Play a completed preview for the row that requested it.
@@ -475,7 +493,15 @@ class WordSubstitutionsApp(ContentTextualApp[WordSubstitutionsResult]):
             limit_silence_gaps_duration=self.project.limit_silence_gaps_duration,
             loudness=self.project.normalization_type.value,
         )
-        self.preview_sound_id = PlaySoundUtil.play_sound_async(sound)
+        request = self._preview_playback_request = object()
+
+        def on_error(error: str) -> None:
+            self.call_later(self._handle_preview_playback_error, request, error)
+
+        self.preview_sound_id, error = PlaySoundUtil.play_sound_async(sound, on_error=on_error)
+        if error:
+            self._handle_preview_playback_error(request, error)
+            return
         if self.preview_status_timer is not None:
             self.preview_status_timer.stop()
         self.preview_status_timer = self.set_interval(
@@ -491,6 +517,7 @@ class WordSubstitutionsApp(ContentTextualApp[WordSubstitutionsResult]):
 
     def on_unmount(self) -> None:
         """Stop preview playback owned by this editor when it closes."""
+        self._preview_playback_request = None
         if (
             self.preview_sound_id
             and PlaySoundUtil.current_sound_id() == self.preview_sound_id

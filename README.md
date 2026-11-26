@@ -95,7 +95,8 @@ Select `Tools` > `Enhance a pre-existing audiobook`, and choose your source audi
 
 ### tts-server-tool
 
-The project also includes an optional stand-alone REST service that runs the app's full configured TTS pipeline, and plays generated audio through the default sound device or serves it as an HTTP audio stream. This is aimed at developers who want to integrate the app's TTS capabilities into their own tools and workflows — for example, triggering spoken audio from a script, a home automation system, a chatbot, or any other application that can issue HTTP requests. See [server readme](tts_audiobook_tool/server/README-server.md) for setup and API details.
+The project also includes an optional stand-alone REST service that runs the app's full configured TTS pipeline, and plays generated audio through the default sound device or serves it as an HTTP audio stream. This is aimed at developers who want to integrate the app's TTS capabilities into their own tools and workflows (eg, triggering spoken audio from a script, a home automation system, a chatbot, or any other application that can issue HTTP requests). See [server readme](tts_audiobook_tool/server/README-server.md) for setup and API details.
+
 
 # Installation
 
@@ -103,12 +104,11 @@ The project also includes an optional stand-alone REST service that runs the app
 
 Check that your platform is supported:
 
-| OS | Architecture | Notes |
-| --- | --- | --- |
-| Windows | x86_64 | |
-| Linux | x86_64, aarch64 (glibc 2.28 or later) | Audio playback needs the system PortAudio library (e.g. `sudo apt install libportaudio2`) |
-| macOS | Apple Silicon, macOS 14 (Sonoma) or later | |
+- Windows x86_64
+- Linux x86_64, aarch64 (glibc 2.28 or later)
+- macOS Apple Silicon, macOS 14 (Sonoma) or later
 
+On Linux, in-app audio playback requires PortAudio (Debian/Ubuntu: `sudo apt install libportaudio2`).
 
 ### Step 2
 
@@ -119,12 +119,10 @@ Clone the repository and cd into it:
 
 ### Step 3
 
-Create a Python virtual environment using the instructions below.
+Create a Python virtual environment by following the instructions from one of the sections below.
 
 - Local inference: Follow the section for each model you want to use.
-- SGL-Omni or audio.cpp: Follow “Virtual environment for remote TTS servers.”
-
-The requirements files tell pip `--only-binary=av,soundfile`: PyAV and soundfile are installed only from their prebuilt wheels, which bundle FFmpeg and libsndfile, and pip fails with a clear error rather than compiling them from source on an unsupported platform. If you install or upgrade these packages by hand, pass the same option, e.g. `pip install --only-binary=av,soundfile av==18.1.0 soundfile==0.13.1`.
+- SGL-Omni or audio.cpp: Follow [“Virtual environment for remote TTS servers.”](<#virtual-environment-for-remote-tts-servers-sgl-omni--audiocpp>)
 
 Then return here.
 
@@ -146,7 +144,7 @@ Or, if you have multiple virtual environments installed, you can use `launch.py`
     python launch.py # searches the project root for venv subdirectories by default
     python launch.py path/to/venvs-parent-dir # searches for venv subdirectories from the given path
 
-For how the app chooses a project's TTS model and exposes model-specific settings, refer to [TTS model selection rules](<docs-dev/tts-model-selection.md>). Project storage and migration are documented in [Project Spec v5](<docs-dev/project-spec-v5.md>).
+
 
 <details>
 

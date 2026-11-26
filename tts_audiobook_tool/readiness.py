@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from tts_audiobook_tool.app_types import ReadinessIssue, SttVariant
 from tts_audiobook_tool.conversation.chat_config import is_microphone_input_mode
 from tts_audiobook_tool.conversation.sound_input_device_util import SoundInputDeviceInfo
+from tts_audiobook_tool.sound.sound_output import get_sound_output_error
 from tts_audiobook_tool.tts_models.model_spec import TtsBackendKind
 
 
@@ -105,10 +106,14 @@ def get_chat_blockers(state: State) -> list[ReadinessIssue]:
     """Returns blocking issues that prevent chat from starting."""
     errors = []
 
+    sound_output_error = get_sound_output_error()
+    if sound_output_error:
+        errors.append(ReadinessIssue("sound output", sound_output_error))
+
     if is_microphone_input_mode(state.prefs.chat_input_mode):
-        # Microphone chat still requires an input device in echo mode.
+        # Even echo mode needs a microphone. Report a shared backend failure only once.
         sound_input_error = SoundInputDeviceInfo.get_check_error()
-        if sound_input_error:
+        if sound_input_error and sound_input_error != sound_output_error:
             errors.append(ReadinessIssue("microphone", sound_input_error))
 
         if (

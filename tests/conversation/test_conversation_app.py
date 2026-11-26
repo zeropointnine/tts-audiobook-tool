@@ -896,25 +896,24 @@ def test_unchanged_response_frames_are_not_pushed_to_the_transcript() -> None:
     run(exercise())
 
 
-def test_blockers_fail_inside_textual_and_enter_returns() -> None:
+@pytest.mark.parametrize("exit_key", ["escape", "enter"])
+def test_runtime_initialization_failure_can_exit(exit_key) -> None:
+    # Errors that only surface after opening Textual must leave a working exit key.
+    class FailingRuntime(FakeRuntime):
+        def initialize(self, console_handler=None) -> ConversationInitialization:
+            raise RuntimeError("output device disappeared")
+
     async def exercise() -> None:
-        runtime = FakeRuntime()
-        app = ConversationTextualApp(
-            make_state(),
-            runtime=runtime,  # type: ignore[arg-type]
-            blocker_messages=("missing model",),
-        )
+        runtime = FailingRuntime()
+        app = ConversationTextualApp(make_state(), runtime=runtime)  # type: ignore[arg-type]
         async with app.run_test(size=(60, 18)) as pilot:
-            await pilot.pause()
-            await pilot.pause()
-            assert app.phase == ConversationPhase.FAILED
+            await wait_until(pilot, lambda: app.phase == ConversationPhase.FAILED)
             assert any(
-                entry.error and "missing model" in entry.raw_content
+                entry.error and "output device disappeared" in entry.raw_content
                 for entry in app.transcript.entries
             )
-            await pilot.press("enter")
-            await pilot.pause()
-
-        assert runtime.closed >= 1
+            await pilot.press(exit_key)
+            await wait_until(pilot, lambda: app.return_value is not None)
+            assert runtime.closed >= 1
 
     run(exercise())

@@ -1,7 +1,10 @@
+import asyncio
 from pathlib import Path
 from threading import Event
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import ANY, patch
+
+import pytest
 
 import numpy as np
 from rich.console import Console
@@ -11,12 +14,18 @@ from textual.widgets import Input, OptionList, Static
 from tts_audiobook_tool.app_types import Sound
 from tts_audiobook_tool.app_types.timed_phrase import TimedPhrase
 from tts_audiobook_tool.constants import COL_ACCENT
+from tts_audiobook_tool.enhance import unmatched_lines_app as unmatched_module
 from tts_audiobook_tool.enhance.unmatched_lines_app import UnmatchedLinesApp
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
 from tts_audiobook_tool.sound.sound_file_util import SoundFileUtil
 from tts_audiobook_tool.textual.content_textual_app import EditorClosed
-from textual_editor_stubs import StubProject, run
+from textual_editor_stubs import StubProject, run, wait_until
+
+
+@pytest.fixture(autouse=True)
+def available_sound_output(monkeypatch) -> None:
+    monkeypatch.setattr(unmatched_module, "get_sound_output_error", lambda: "")
 
 
 def make_app(phrases: list[TimedPhrase], audio_duration: float | None = None) -> UnmatchedLinesApp:
@@ -116,7 +125,7 @@ def test_p_plays_surrounding_context_for_range_without_span() -> None:
     sound = Sound(np.zeros(10, dtype=np.float32), 48000)
     with (
         patch.object(SoundFileUtil, "load_range", return_value=sound) as load,
-        patch.object(PlaySoundUtil, "play_sound_async", return_value="preview-id") as play,
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")) as play,
         patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
         patch.object(PlaySoundUtil, "stop_sound_async"),
     ):
@@ -222,7 +231,7 @@ def test_p_plays_highlighted_precise_interval_and_toggles_off() -> None:
     sound = Sound(np.zeros(10, dtype=np.float32), 48000)
     with (
         patch.object(SoundFileUtil, "load_range", return_value=sound) as load,
-        patch.object(PlaySoundUtil, "play_sound_async", return_value="preview-id") as play,
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")) as play,
         patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
         patch.object(PlaySoundUtil, "stop_sound_async") as stop,
     ):
@@ -234,7 +243,7 @@ def test_p_plays_highlighted_precise_interval_and_toggles_off() -> None:
                     if play.called:
                         break
                 load.assert_called_once_with("book.abr.m4b", 2.25, 4.75)
-                play.assert_called_once_with(sound)
+                play.assert_called_once_with(sound, on_error=ANY)
                 assert app.query_one("#status-right", Static).render().plain == "Playing range 1"
                 await pilot.press("p")
                 stop.assert_called_once_with()
@@ -260,7 +269,7 @@ def test_p_plays_trailing_range_through_audio_end() -> None:
     sound = Sound(np.zeros(10, dtype=np.float32), 48000)
     with (
         patch.object(SoundFileUtil, "load_range", return_value=sound) as load,
-        patch.object(PlaySoundUtil, "play_sound_async", return_value="preview-id") as play,
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")) as play,
         patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
     ):
         async def exercise() -> None:
@@ -299,6 +308,55 @@ def test_p_ignores_find_empty_and_unplayable_ranges() -> None:
         run(exercise_empty())
 
 
+def test_unavailable_output_skips_decode_and_shows_toast() -> None:
+    # Decoding is unnecessary when the result cannot be played.
+    app = make_app([TimedPhrase("Missing", 0, 0), TimedPhrase("Matched", 2, 3)])
+    with (
+        patch.object(unmatched_module, "get_sound_output_error", return_value="No default output"),
+        patch.object(SoundFileUtil, "load_range") as load,
+    ):
+        async def exercise() -> None:
+            async with app.run_test() as pilot:
+                await pilot.press("p")
+                status = app.query_one("#status-left", Static)
+                assert "No default output" in str(status.render())
+                assert app.status_mode == "toast"
+                load.assert_not_called()
+                assert app.pending_range_index is None
+                assert app.playing_range_index is None
+
+        run(exercise())
+
+
+@pytest.mark.parametrize("late_failure", [False, True])
+def test_audio_range_reports_output_failure_and_restores_status(late_failure) -> None:
+    # The preflight passed, but output still failed when opening or playing the decoded range.
+    app = make_app([TimedPhrase("Missing", 0, 0), TimedPhrase("Matched", 2, 3)])
+    sound = Sound(np.zeros(10, dtype=np.float32), 48000)
+    failure = "Output device disconnected"
+    result = ("preview-id", "") if late_failure else ("", failure)
+    with (
+        patch.object(SoundFileUtil, "load_range", return_value=sound),
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=result) as play,
+        patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
+    ):
+        async def exercise() -> None:
+            async with app.run_test() as pilot:
+                await pilot.press("p")
+                await wait_until(pilot, lambda: play.called)
+                if late_failure:
+                    assert app.playing_range_index == 0
+                    await asyncio.to_thread(play.call_args.kwargs["on_error"], failure)
+                status = app.query_one("#status-left", Static)
+                await wait_until(pilot, lambda: failure in str(status.render()))
+                assert app.status_mode == "toast"
+                assert app.pending_range_index is None
+                assert app.playing_range_index is None
+                assert not app.playing_sound_id
+
+        run(exercise())
+
+
 def test_preview_errors_and_finished_sound_clear_status() -> None:
     app = make_app([
         TimedPhrase("Missing", 0, 0),
@@ -312,10 +370,9 @@ def test_preview_errors_and_finished_sound_clear_status() -> None:
 
     with (
         patch.object(SoundFileUtil, "load_range", side_effect=["decode failed", sound]),
-        patch.object(PlaySoundUtil, "play_sound_async", return_value="preview-id") as play,
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")) as play,
         patch.object(PlaySoundUtil, "current_sound_id", side_effect=current_id),
         patch.object(PlaySoundUtil, "stop_sound_async") as stop,
-        patch.object(app, "notify") as notify,
     ):
         async def exercise() -> None:
             nonlocal active_id
@@ -327,9 +384,8 @@ def test_preview_errors_and_finished_sound_clear_status() -> None:
                         break
                 assert app.pending_range_index is None
                 assert app.playing_sound_id == ""
-                notify.assert_called_once_with(
-                    "Couldn't play audio range: decode failed", severity="error"
-                )
+                assert "decode failed" in str(app.query_one("#status-left", Static).render())
+                assert app.status_mode == "toast"
                 play.assert_not_called()
                 await pilot.press("p")
                 for _ in range(10):
@@ -397,7 +453,7 @@ def test_stale_decodes_do_not_play_after_new_request_or_close() -> None:
 
     with (
         patch.object(SoundFileUtil, "load_range", side_effect=load),
-        patch.object(PlaySoundUtil, "play_sound_async", return_value="preview-id") as play,
+        patch.object(PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")) as play,
         patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
         patch.object(PlaySoundUtil, "stop_sound_async") as stop,
     ):

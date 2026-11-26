@@ -9,6 +9,8 @@ from tts_audiobook_tool import text_util
 from tts_audiobook_tool.conversation.conversation_types import ChatInputMode
 from tts_audiobook_tool.menus import chat_menu
 from tts_audiobook_tool.menus.chat_menu import ChatMenu
+from tts_audiobook_tool.textual import conversation_app
+from tts_audiobook_tool.textual.conversation_app import ConversationAppResult, ConversationAppStatus
 
 
 def test_echo_override_is_orthogonal_to_chat_input_mode(monkeypatch) -> None:
@@ -88,10 +90,23 @@ def test_chat_preflight_uses_literal_scope(monkeypatch, valid) -> None:
         item = make_items(passed_state)[0]
         item.handler(passed_state, item)
 
+    class FakeApp:
+        _exception = None
+
+        def __init__(self, state):
+            launches.append(state)
+
+        def run(self, *, inline):
+            return ConversationAppResult(ConversationAppStatus.COMPLETED)
+
     monkeypatch.setattr(chat_menu.MenuUtil, "menu", menu)
     monkeypatch.setattr(chat_menu.Tts, "get_info", lambda _project: SimpleNamespace(can_stream=False))
+    monkeypatch.setattr(conversation_app, "can_textual", lambda: True)
+    monkeypatch.setattr(conversation_app.readiness, "refresh_remote_model_state", lambda project: None)
+    monkeypatch.setattr(conversation_app.readiness, "get_chat_blockers", lambda state: [])
+    monkeypatch.setattr(conversation_app.app_hint_util, "show_pre_inference_hints", lambda *_: True)
     monkeypatch.setattr(VoiceMenuShared, "validate_voices", staticmethod(validate))
-    monkeypatch.setattr(chat_menu, "run_conversation_app", launches.append)
+    monkeypatch.setattr(conversation_app, "ConversationTextualApp", FakeApp)
 
     ChatMenu.menu(state)
 

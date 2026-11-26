@@ -95,8 +95,9 @@ class ToolsMenu:
             return
         sound = result
 
-        printt("Playing audio...")
-        PlaySoundUtil.play_sound_async(sound)
+        _, playback_error = PlaySoundUtil.play_sound_async(sound)
+        if not playback_error:
+            printt("Playing audio...")
 
         printt()
         s ="Enter new speed as a percentage (range: 50-200) (50 = half as fast, 200 = twice as fast):"
@@ -127,8 +128,9 @@ class ToolsMenu:
             cleanup()
             return
 
-        printt("Playing new version...")
-        PlaySoundUtil.play_sound_async(new_sound)
+        _, playback_error = PlaySoundUtil.play_sound_async(new_sound)
+        if not playback_error:
+            printt("Playing new version...")
 
         printt()
         printt(f"Saved new file to: {new_path}")

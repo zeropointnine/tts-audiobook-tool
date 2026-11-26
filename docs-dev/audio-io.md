@@ -31,7 +31,7 @@ Callers: export ([concat_util](<../tts_audiobook_tool/concat_util.py>)), enhance
 - Close every container, soundfile handle, and decoder before replacing, deleting, or tagging a file (Windows cannot touch open files). Long-lived objects must not hold a decoder open.
 - Pass `str` paths through unchanged (non-ASCII paths must work).
 
-Playback is separate: `sounddevice` (PortAudio) is imported only when something is played. On Linux, PortAudio is a system library (`libportaudio2`), and some ALSA plugins it loads link system FFmpeg; that is the audio-output stack, not file I/O.
+Local device I/O is separate: the interactive app loads `sounddevice` (PortAudio) only when a device is queried or opened. On Linux, PortAudio is a system library (`libportaudio2`), and some ALSA plugins it loads link system FFmpeg. Neither PortAudio nor a sound device is needed for audio file I/O. On first showing the main menu, the app checks the default output without opening a stream and shows a one-time hint if playback is unavailable.
 
 ## Models
 

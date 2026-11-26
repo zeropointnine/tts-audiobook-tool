@@ -84,14 +84,19 @@ def set_seed(seed: int) -> None:
 
 
 def play_done_sound() -> None:
-    from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
-    path = make_assets_file_path("done.wav")
-    PlaySoundUtil.play_sound_file_async(path)
+    _play_notification_sound("done.wav")
+
 
 def play_fatal_gen_sound() -> None:
+    _play_notification_sound("error.wav")
+
+
+def _play_notification_sound(file_name: str) -> None:
     from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
-    path = make_assets_file_path("error.wav")
-    PlaySoundUtil.play_sound_file_async(path)
+
+    # Chimes are optional; neither a start error nor a later device failure
+    # should interfere with the operation being reported.
+    PlaySoundUtil.play_sound_file_async(make_assets_file_path(file_name))
 
 def make_memory_string(base_color=COL_DIM, accent_color=COL_ACCENT, always_one_decimal=False) -> str:
     """ Makes ANSI-formatted memory string"""

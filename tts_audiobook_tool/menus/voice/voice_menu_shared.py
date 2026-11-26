@@ -274,10 +274,11 @@ class VoiceMenuShared:
             ask.ask_error("Sound file post silence trim must be at least 2 seconds")
             return None
 
-        duration_s = len(sound.data) / sound.sr
-        printt(f"{COL_DIM}Playing selected sound sample ({duration_s:.1f}s)...")
-        printt()
-        PlaySoundUtil.play_sound_async(sound)
+        _, playback_error = PlaySoundUtil.play_sound_async(sound)
+        if not playback_error:
+            duration_s = len(sound.data) / sound.sr
+            printt(f"{COL_DIM}Playing selected sound sample ({duration_s:.1f}s)...")
+            printt()
         return path, sound
 
     @staticmethod

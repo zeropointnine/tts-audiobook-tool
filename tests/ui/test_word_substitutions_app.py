@@ -1,7 +1,8 @@
+import asyncio
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import numpy as np
 import pytest
@@ -399,6 +400,7 @@ def patch_preview_job(
 
     events = [[TtsPreviewFinished("job", status, sound=sound)]]
     patchers = [
+        patch.object(word_subs_module, "get_sound_output_error", return_value=""),
         patch.object(word_subs_module, "make_preview_job", make_job),
         patch.object(
             ModelWorker,
@@ -498,7 +500,7 @@ def test_completed_preview_autoplays_in_memory_sound() -> None:
     async def exercise() -> None:
         with (
             patch.object(
-                PlaySoundUtil, "play_sound_async", return_value="preview-id"
+                PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")
             ) as play,
             patch.object(
                 PlaySoundUtil, "current_sound_id", return_value="preview-id"
@@ -521,6 +523,34 @@ def test_completed_preview_autoplays_in_memory_sound() -> None:
     run_patched(patchers, exercise())
 
 
+@pytest.mark.parametrize("late_failure", [False, True])
+def test_pronunciation_preview_reports_output_failure_after_tts(late_failure) -> None:
+    # Availability can change after the preflight; it must not leave a false Playing badge.
+    app, _ = make_app({"apple": "a"})
+    sound = Sound(np.zeros(240, dtype=np.float32), APP_SAMPLE_RATE)
+    failure = "Output device disconnected"
+    result = ("preview-id", "") if late_failure else ("", failure)
+    _, patchers = patch_preview_job(sound)
+
+    async def exercise() -> None:
+        with (
+            patch.object(PlaySoundUtil, "play_sound_async", return_value=result) as play,
+            patch.object(PlaySoundUtil, "current_sound_id", return_value="preview-id"),
+        ):
+            async with app.run_test() as pilot:
+                await pilot.press("q")
+                await wait_until(pilot, lambda: play.called)
+                if late_failure:
+                    assert app.preview_sound_id == "preview-id"
+                    await asyncio.to_thread(play.call_args.kwargs["on_error"], failure)
+                await wait_until(pilot, lambda: failure in app.toast_status.left)
+                assert app.preview_sound_id == ""
+                assert app.preview_status_timer is None
+                assert not app.selected_status.right.startswith("Playing")
+
+    run_patched(patchers, exercise())
+
+
 def test_overlapping_previews_stop_the_previous_status_timer() -> None:
     # Replacing active playback must retire its timer, so completion only
     # cleans up the current timer rather than leaving an orphan interval.
@@ -533,7 +563,7 @@ def test_overlapping_previews_stop_the_previous_status_timer() -> None:
         patch.object(
             SoundPipeline, "prepare_generated_sound_for_playback", return_value=sound
         ),
-        patch.object(PlaySoundUtil, "play_sound_async", side_effect=["first", "second"]),
+        patch.object(PlaySoundUtil, "play_sound_async", side_effect=[("first", ""), ("second", "")]),
         patch.object(PlaySoundUtil, "current_sound_id", return_value="second") as current,
         patch.object(PlaySoundUtil, "stop_sound_async") as stop_sound,
     ):
@@ -581,7 +611,7 @@ def test_preview_shapes_playback_with_project_settings() -> None:
                 return_value=shaped,
             ) as prepare,
             patch.object(
-                PlaySoundUtil, "play_sound_async", return_value="preview-id"
+                PlaySoundUtil, "play_sound_async", return_value=("preview-id", "")
             ) as play,
             patch.object(
                 PlaySoundUtil, "current_sound_id", return_value="preview-id"
@@ -598,7 +628,7 @@ def test_preview_shapes_playback_with_project_settings() -> None:
                     limit_silence_gaps_duration=1.25,
                     loudness=NormalizationType.DEFAULT.value,
                 )
-                play.assert_called_once_with(shaped)
+                play.assert_called_once_with(shaped, on_error=ANY)
 
     run_patched(patchers, exercise())
 
@@ -808,6 +838,33 @@ def test_q_in_uncommon_words_list_previews_highlighted_word() -> None:
         run_patched(patchers, exercise())
     assert prompts == ["Original word: Yggdrasil"]
     assert project.save_calls == 0
+
+
+@pytest.mark.parametrize("uncommon", [False, True])
+def test_pronunciation_preflight_skips_tts_if_output_is_unavailable(uncommon) -> None:
+    # Both entry points report the device problem without opening the generation modal.
+    app, _ = make_uncommon_app()
+    failure = "No default output"
+    with (
+        patch_uncommon_words(),
+        patch.object(word_subs_module, "get_sound_output_error", return_value=failure),
+        patch.object(word_subs_module, "make_preview_job") as make_job,
+    ):
+        async def exercise() -> None:
+            async with app.run_test(size=(100, 30)) as pilot:
+                status = app.query_one("#status-left", Static)
+                if uncommon:
+                    await pilot.press("u")
+                    assert isinstance(app.screen, UncommonWordsDialog)
+                original_screen = app.screen
+                await pilot.press("q")
+                assert app.screen is original_screen
+                assert not app.modal_session_active
+                make_job.assert_not_called()
+                assert failure in str(status.render())
+                assert app.status_mode == "toast"
+
+        run(exercise())
 
 
 def test_uncommon_words_list_reports_none_found() -> None:

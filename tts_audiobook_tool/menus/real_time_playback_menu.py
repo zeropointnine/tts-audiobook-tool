@@ -4,6 +4,7 @@ from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
 from tts_audiobook_tool.text_ops.range_string_util import RangeStringUtil
 from tts_audiobook_tool import readiness
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
+from tts_audiobook_tool.sound.sound_output import get_sound_output_error
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.textual.real_time_playback_app import (
     run_real_time_playback_modal,
@@ -132,7 +133,12 @@ def do_start(state: State) -> None:
     line_range = get_active_line_range(state)
 
     if not text_groups:
-        print_feedback("No text segments specified")
+        ask.ask_error("No text segments specified")
+        return
+
+    sound_output_error = get_sound_output_error()
+    if sound_output_error:
+        ask.ask_error(sound_output_error)
         return
 
     # Check model and other app blockers (forced remote probe: playback is about to start)

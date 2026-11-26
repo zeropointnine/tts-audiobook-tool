@@ -1,12 +1,15 @@
 """Voice crop Textual app: bar rendering, range clamping, and key flow."""
 import asyncio
 import time
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from rich.console import Console
 from rich.text import Text
+from textual.widgets import Static
 
+from textual_editor_stubs import wait_until
 from tts_audiobook_tool.app_types import Sound
 from tts_audiobook_tool.textual.voice_crop_app import (
     VoiceCropApp,
@@ -18,6 +21,15 @@ from tts_audiobook_tool.textual.voice_crop_app import (
 def make_sound(seconds: float = 10.0, sr: int = 24000) -> Sound:
     rng = np.random.default_rng(0)
     return Sound(rng.uniform(0.01, 0.02, int(seconds * sr)).astype(np.float32), sr)
+
+
+
+def record_playback(played):
+    def play(sound, **_):
+        played.append(sound)
+        return "preview-id", ""
+
+    return play
 
 
 class TestClampCropRange:
@@ -229,7 +241,7 @@ class TestVoiceCropApp:
 
         app = VoiceCropApp(make_sound(10.0), "a", (1.0, 5.0))
         playback_calls = []
-        monkeypatch.setattr(PlaySoundUtil, "play_sound_async", lambda sound: playback_calls.append("play"))
+        monkeypatch.setattr(PlaySoundUtil, "play_sound_async", lambda sound, **kwargs: record_playback(playback_calls)("play", **kwargs))
         monkeypatch.setattr(PlaySoundUtil, "stop_sound_async", lambda: playback_calls.append("stop"))
 
         async def exercise() -> None:
@@ -249,6 +261,34 @@ class TestVoiceCropApp:
         assert app.return_value is not None
         assert app.return_value.saved == (exit_keys == ("escape", "y"))
         assert app.return_value.cleared == (exit_keys == ("x",))
+
+    @pytest.mark.parametrize("key", ["p", "P"])
+    @pytest.mark.parametrize("late_failure", [False, True])
+    def test_preview_reports_output_failure_in_status_bar(self, monkeypatch, key, late_failure):
+        # Both previews leave trim controls available; a late failure also stops the playhead.
+        from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
+
+        app = VoiceCropApp(make_sound(), "a", None)
+        result = ("preview-id", "") if late_failure else ("", "No default output")
+        play = Mock(return_value=result)
+        monkeypatch.setattr(PlaySoundUtil, "play_sound_async", play)
+        monkeypatch.setattr(PlaySoundUtil, "stop_sound_async", Mock())
+
+        async def exercise() -> None:
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press(key)
+                if late_failure:
+                    assert app._preview_timer is not None
+                    await asyncio.to_thread(play.call_args.kwargs["on_error"], "No default output")
+                await wait_until(pilot, lambda: "No default output" in str(
+                    app.query_one("#crop-status", Static).render()
+                ))
+                assert getattr(app, "_preview_timer", None) is None
+                assert app._last_progress is None
+                await pilot.press("s", "escape", "y")
+            assert app.return_value is not None and app.return_value.saved
+
+        asyncio.run(exercise())
 
     def test_cleared(self):
         app = VoiceCropApp(make_sound(10.0), "a", (1.0, 5.0))
@@ -271,7 +311,7 @@ class TestVoiceCropApp:
         sound = make_sound(seconds)
         app = VoiceCropApp(sound, "a", None)
         played = []
-        monkeypatch.setattr(PlaySoundUtil, "play_sound_async", played.append)
+        monkeypatch.setattr(PlaySoundUtil, "play_sound_async", record_playback(played))
         monkeypatch.setattr(PlaySoundUtil, "stop_sound_async", lambda: False)
 
         async def exercise() -> None:
@@ -461,7 +501,7 @@ class TestPreviewPlayhead:
             async with app.run_test(size=(80, 24)) as pilot:
                 monkey_target = play_sound_util.PlaySoundUtil
                 original = monkey_target.play_sound_async
-                monkey_target.play_sound_async = lambda sound: played.append(sound)
+                monkey_target.play_sound_async = record_playback(played)
                 try:
                     await pilot.press("p")
                     await pilot.pause()
@@ -626,7 +666,7 @@ class TestWaveform:
         app.start_s, app.end_s = 1.0, 6.0
         played = []
         original = play_sound_util.PlaySoundUtil.play_sound_async
-        play_sound_util.PlaySoundUtil.play_sound_async = lambda sound: played.append(sound)
+        play_sound_util.PlaySoundUtil.play_sound_async = record_playback(played)
 
         async def exercise() -> None:
             async with app.run_test(size=(80, 24)) as pilot:
@@ -646,7 +686,7 @@ class TestWaveform:
         app = VoiceCropApp(make_sound(0.5), "a", None)
         played = []
         original = play_sound_util.PlaySoundUtil.play_sound_async
-        play_sound_util.PlaySoundUtil.play_sound_async = lambda sound: played.append(sound)
+        play_sound_util.PlaySoundUtil.play_sound_async = record_playback(played)
 
         async def exercise() -> None:
             async with app.run_test(size=(80, 24)) as pilot:
@@ -665,7 +705,7 @@ class TestWaveform:
         app.start_s, app.end_s = 1.0, 7.0  # 6s span; tail = last 1s
         played = []
         original = play_sound_util.PlaySoundUtil.play_sound_async
-        play_sound_util.PlaySoundUtil.play_sound_async = lambda sound: played.append(sound)
+        play_sound_util.PlaySoundUtil.play_sound_async = record_playback(played)
 
         async def exercise() -> None:
             async with app.run_test(size=(80, 24)) as pilot:

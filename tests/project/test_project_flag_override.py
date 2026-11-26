@@ -156,3 +156,29 @@ def test_server_valid_path_is_noop_for_prefs(monkeypatch):
     start.apply_project_override()
 
     assert _stored_project_dir() == "/p/stored"
+
+
+def test_server_start_rejects_invalid_project_before_optional_hint(monkeypatch, tmp_path):
+    from tts_audiobook_tool.app_support import app_hint_util
+
+    start = _make_start(monkeypatch, ["--server", "--project", str(tmp_path / "missing")], "")
+    # Skip machine-specific checks so the real startup ordering is exercised.
+    for check in (
+        "init_tts_or_exit",
+        "exit_on_wrong_torch_flavor_windows",
+        "exit_on_cuda_unavailable_for_cuda_only_model",
+        "exit_on_missing_ffmpeg_libs",
+        "exit_on_incompatible_chatterbox_package",
+        "exit_on_missing_or_outdated_packages",
+    ):
+        monkeypatch.setattr(start, check, lambda: None)
+
+    def unexpected_hint(*args, **kwargs):
+        pytest.fail("Server reached the optional startup hint before rejecting --project")
+
+    monkeypatch.setattr(app_hint_util, "show_shared_startup_hints", unexpected_hint)
+
+    with pytest.raises(SystemExit) as excinfo:
+        start.start()
+
+    assert excinfo.value.code == 1

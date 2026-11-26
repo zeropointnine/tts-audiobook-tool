@@ -1,13 +1,18 @@
+from __future__ import annotations
+
 import signal
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import numpy as np
-import sounddevice as sd
 import threading
 from numpy import ndarray
-from typing import Callable, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional
+from tts_audiobook_tool.sound.sound_output import load_sounddevice
 from tts_audiobook_tool.util import *
+
+if TYPE_CHECKING:
+    import sounddevice as sd
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,8 @@ class SoundDeviceStream:
 
         # The sounddevice stream object. It's None until start() is called.
         self.stream: Optional[sd.OutputStream] = None
+        self._portaudio_error: type[Exception] = OSError
+        self._callback_stop: type[Exception] | None = None
 
         # State flags
         self.is_paused = False
@@ -145,7 +152,9 @@ class SoundDeviceStream:
         """
         if self._stop_requested.is_set():
             outdata.fill(0)
-            raise sd.CallbackStop
+            if self._callback_stop is not None:
+                raise self._callback_stop
+            return
 
         if status.output_underflow:
             # This can happen if the buffer runs out of data.
@@ -264,21 +273,24 @@ class SoundDeviceStream:
         until data is added.
 
         Returns True if the stream is running afterwards (including if it was
-        already running), False if it failed to start (self.stream stays None;
-        the caller is responsible for shut_down() on failure).
+        already running), False if it failed to start.
         """
-        if self.stream and self.stream.active:
-            print("Stream is already running.")
-            return True
-
         # Create and start the output stream, mono unless configured otherwise.
         # Default settings favor a large block size and high latency.
         try:
+            if self.stream is not None:
+                if self.stream.active:
+                    return True
+                self.shut_down()
+
+            backend = load_sounddevice()
+            self._portaudio_error = backend.PortAudioError
+            self._callback_stop = backend.CallbackStop
             # On POSIX, block SIGINT before creating the stream so PortAudio's
             # audio thread inherits the mask — prevents SIGINT from being
             # delivered to that thread and crashing inside a C++ recursive_mutex.
             with SoundDeviceStream.block_sigint_during_stream_start():
-                self.stream = sd.OutputStream(
+                stream: sd.OutputStream = backend.OutputStream(
                     samplerate=self.sample_rate,
                     channels=self.channels,
                     callback=self._callback,
@@ -286,8 +298,10 @@ class SoundDeviceStream:
                     blocksize=self.blocksize,
                     latency=self.latency
                 )
-                self.stream.start()
-        except Exception as e:
+                self.stream = stream
+                stream.start()
+        except Exception:
+            self.shut_down()
             return False
         return True
 
@@ -345,8 +359,12 @@ class SoundDeviceStream:
     @property
     def output_latency(self) -> float:
         """Returns the actual output latency of the PortAudio stream in seconds, or 0 if not started."""
-        if self.stream is not None:
-            return self.stream.latency  # type: ignore
+        stream = self.stream
+        if stream is not None:
+            try:
+                return stream.latency  # type: ignore
+            except (self._portaudio_error, OSError):
+                pass
         return 0.0
 
     @property
@@ -390,7 +408,7 @@ class SoundDeviceStream:
             anchors = tuple(self._anchors)
         try:
             now = stream.time
-        except sd.PortAudioError:
+        except (self._portaudio_error, OSError):
             # Stream may be stopping/closed concurrently while another thread
             # is sampling playback position during Ctrl-C teardown.
             return PlaybackCursor()
@@ -453,7 +471,7 @@ class SoundDeviceStream:
             dac_end = max(self.last_audio_dac_end, self.cleared_audio_dac_end)
         try:
             return buf_empty and stream.time >= dac_end
-        except sd.PortAudioError:
+        except (self._portaudio_error, OSError):
             # Treat a concurrently torn-down stream as effectively done for
             # shutdown/wait logic.
             return True

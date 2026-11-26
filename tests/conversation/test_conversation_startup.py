@@ -7,6 +7,7 @@ from tts_audiobook_tool.tts import Tts
 
 from tts_audiobook_tool.app_types import ReadinessIssue, SttVariant
 from tts_audiobook_tool.conversation.conversation_types import ChatInputMode
+from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.textual import conversation_app
 from tts_audiobook_tool.textual.conversation_app import (
     ConversationAppResult,
@@ -21,6 +22,16 @@ def clean_binding(monkeypatch):
     monkeypatch.setattr(Tts, "_binding_issue", None)
 
 
+@pytest.fixture(autouse=True)
+def available_sound_output(monkeypatch):
+    monkeypatch.setattr(readiness, "get_sound_output_error", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def valid_voices(monkeypatch):
+    monkeypatch.setattr(VoiceMenuShared, "validate_voices", lambda *_args, **_kwargs: True)
+
+
 def make_state(mode: ChatInputMode):
     return SimpleNamespace(
         prefs=SimpleNamespace(
@@ -32,8 +43,11 @@ def make_state(mode: ChatInputMode):
     )
 
 
-def test_text_readiness_does_not_probe_microphone_or_require_stt(monkeypatch) -> None:
+@pytest.mark.parametrize("output_error", ["", "No default audio output device"])
+def test_text_readiness_checks_output_but_not_microphone_or_stt(monkeypatch, output_error) -> None:
+    # Typed input still needs a speaker for the assistant's replies.
     state = make_state(ChatInputMode.TEXT)
+    monkeypatch.setattr(readiness, "get_sound_output_error", lambda: output_error)
     monkeypatch.setattr(
         readiness.SoundInputDeviceInfo,
         "get_check_error",
@@ -44,7 +58,8 @@ def test_text_readiness_does_not_probe_microphone_or_require_stt(monkeypatch) ->
         lambda project: SimpleNamespace(get_blocking_issues=lambda project, voice: []),
     )
 
-    assert readiness.get_chat_blockers(state) == []
+    expected = [ReadinessIssue("sound output", output_error)] if output_error else []
+    assert readiness.get_chat_blockers(state) == expected
 
 
 def test_echo_readiness_does_not_require_llm_endpoint(monkeypatch) -> None:
@@ -83,6 +98,22 @@ def test_microphone_readiness_retains_input_requirements(
     )
 
 
+@pytest.mark.parametrize("input_error", ["backend unavailable", "no microphone"])
+def test_microphone_readiness_reports_shared_backend_failure_once(monkeypatch, input_error) -> None:
+    # Distinct input/output failures remain useful when both devices are needed.
+    output_error = "backend unavailable"
+    state = make_state(ChatInputMode.MIC_ENTER)
+    state.prefs.chat_echo_override = True
+    monkeypatch.setattr(readiness, "get_sound_output_error", lambda: output_error)
+    monkeypatch.setattr(readiness.SoundInputDeviceInfo, "get_check_error", lambda: input_error)
+    monkeypatch.setattr(readiness, "get_tts_blockers", lambda project: [])
+
+    expected = [ReadinessIssue("sound output", output_error)]
+    if input_error != output_error:
+        expected.append(ReadinessIssue("microphone", input_error))
+    assert readiness.get_chat_blockers(state) == expected
+
+
 def test_runner_checks_textual_before_readiness(monkeypatch) -> None:
     errors: list[str] = []
     monkeypatch.setattr(conversation_app, "can_textual", lambda: False)
@@ -104,38 +135,34 @@ def test_runner_checks_textual_before_readiness(monkeypatch) -> None:
     assert errors == [result.message]
 
 
-def test_runner_shows_blockers_in_app_without_console_hints(monkeypatch) -> None:
+def test_runner_reports_all_blockers_without_opening_textual(monkeypatch) -> None:
+    # An unavailable device and a missing endpoint both belong in the same menu error.
     state = make_state(ChatInputMode.TEXT)
-    expected = ConversationAppResult(ConversationAppStatus.COMPLETED)
-    observed: list[tuple[str, ...]] = []
-
-    class FakeApp:
-        _exception = None
-
-        def __init__(self, state, *, blocker_messages):
-            observed.append(blocker_messages)
-            self.runtime = SimpleNamespace(close=lambda: None)
-
-        def run(self, *, inline):
-            assert inline is False
-            return expected
-
+    errors: list[str] = []
     monkeypatch.setattr(conversation_app, "can_textual", lambda: True)
-    monkeypatch.setattr(conversation_app.readiness, "refresh_remote_model_state", lambda project: None)
+    monkeypatch.setattr(readiness, "refresh_remote_model_state", lambda project: None)
+    monkeypatch.setattr(readiness, "get_sound_output_error", lambda: "No audio output")
+    monkeypatch.setattr(readiness, "get_tts_blockers", lambda project: [])
+    state.prefs.llm_url = ""
+    monkeypatch.setattr(conversation_app.ask, "ask_error", errors.append)
     monkeypatch.setattr(
-        conversation_app.readiness,
-        "get_chat_blockers",
-        lambda state: [ReadinessIssue("model", "model unavailable")],
+        VoiceMenuShared, "validate_voices", lambda *_, **__: pytest.fail("voices validated")
     )
     monkeypatch.setattr(
-        conversation_app.app_hint_util,
-        "show_pre_inference_hints",
-        lambda prefs, project: (_ for _ in ()).throw(AssertionError("hints called")),
+        conversation_app.app_hint_util, "show_pre_inference_hints", lambda *_: pytest.fail("hints shown")
     )
-    monkeypatch.setattr(conversation_app, "ConversationTextualApp", FakeApp)
+    monkeypatch.setattr(
+        conversation_app, "ConversationTextualApp", lambda *_: pytest.fail("Textual opened")
+    )
 
-    assert run_conversation_app(state) == expected
-    assert observed == [("model unavailable",)]
+    result = run_conversation_app(state)
+
+    assert result.status is ConversationAppStatus.UNAVAILABLE
+    assert errors == [result.message]
+    assert result.message.splitlines() == [
+        "No audio output",
+        "LLM endpoint URL not set (see Options > LLM Settings)",
+    ]
 
 
 def _install_runner_prerequisites(monkeypatch) -> None:
@@ -159,7 +186,7 @@ def test_runner_classifies_thrown_exception_and_closes_runtime(monkeypatch) -> N
     class FakeApp:
         _exception = None
 
-        def __init__(self, state, *, blocker_messages):
+        def __init__(self, state):
             self.runtime = SimpleNamespace(close=lambda: closed.append(True))
 
         def run(self, *, inline):
@@ -183,7 +210,7 @@ def test_runner_classifies_stylesheet_failure(monkeypatch) -> None:
     class FakeApp:
         _exception = conversation_app.StylesheetError("bad css")
 
-        def __init__(self, state, *, blocker_messages):
+        def __init__(self, state):
             self.runtime = SimpleNamespace(close=lambda: None)
 
         def run(self, *, inline):
@@ -205,7 +232,7 @@ def test_runner_classifies_missing_result(monkeypatch) -> None:
     class FakeApp:
         _exception = None
 
-        def __init__(self, state, *, blocker_messages):
+        def __init__(self, state):
             self.runtime = SimpleNamespace(close=lambda: None)
 
         def run(self, *, inline):
@@ -233,9 +260,8 @@ def test_runner_forces_refresh_before_blockers_hints_and_app(monkeypatch) -> Non
     class FakeApp:
         _exception = None
 
-        def __init__(self, current, *, blocker_messages):
+        def __init__(self, current):
             assert current is state
-            assert blocker_messages == ()
             events.append("app")
             self.runtime = SimpleNamespace(close=lambda: None)
 
@@ -295,13 +321,12 @@ def test_chat_start_recovers_cached_offline_remote_binding(monkeypatch) -> None:
     assert RemoteTtsDiscovery.refresh() is cached_failure
 
     expected = ConversationAppResult(ConversationAppStatus.COMPLETED)
-    blockers = []
 
     class FakeApp:
         _exception = None
 
-        def __init__(self, current, *, blocker_messages):
-            blockers.append(blocker_messages)
+        def __init__(self, current):
+            assert current is state
             self.runtime = SimpleNamespace(close=lambda: None)
 
         def run(self, *, inline):
@@ -313,7 +338,6 @@ def test_chat_start_recovers_cached_offline_remote_binding(monkeypatch) -> None:
 
     assert run_conversation_app(state) == expected
     assert requests == ["/health", "/health", "/v1/models"]
-    assert blockers == [()]
     assert Tts._binding_issue is None
     assert Tts._selected_server_model_id == "recovered-model"
     assert Tts.get_active_type().id == state.project.tts_model_type

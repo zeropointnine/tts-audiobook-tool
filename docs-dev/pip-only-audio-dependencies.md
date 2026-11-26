@@ -32,7 +32,7 @@ Clarifications:
 - FFmpeg code bundled inside a PyAV binary wheel is allowed. The goal is pip-managed installation, not the removal of FFmpeg technology or of all native libraries.
 - No supported format was dropped to make the dependency disappear: FLAC, AAC/M4A/M4B, chapters, ABR metadata, enhancement of arbitrary inputs, previews, and every local model's voice cloning are retained.
 - External model servers (SGL-Omni, audio.cpp) have their own deployment dependencies and are out of scope. This covers the Python app and its in-process local models.
-- Playback is a separate stack. `sounddevice` uses PortAudio, which is a system library on Linux (`libportaudio2`), and some ALSA plugins it loads link system FFmpeg. That is audio output, not file I/O, and is tolerated. `sounddevice` is imported lazily on first playback, so file-I/O modules do not pull it in.
+- Local device I/O is a separate stack. `sounddevice` uses PortAudio, which is a system library on Linux (`libportaudio2`), and some ALSA plugins it loads link system FFmpeg. That is device I/O, not file I/O, and is tolerated. In the interactive app `sounddevice` is imported lazily when a device is first queried or opened, so file-I/O modules do not pull it in.
 
 ## Supported platforms
 

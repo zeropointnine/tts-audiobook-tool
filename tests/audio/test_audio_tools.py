@@ -12,7 +12,8 @@ import soundfile as sf
 from audio_fixture_support import assert_no_handles, dominant_frequency, sine, write_encoded
 from tts_audiobook_tool.app_support.interrupts import Interrupts
 from tts_audiobook_tool.constants import APP_META_FLAC_FIELD, APP_META_MP4_MEAN, APP_META_MP4_TAG
-from tts_audiobook_tool.sound import audio_convert
+from tts_audiobook_tool.menus import tools_menu
+from tts_audiobook_tool.sound import audio_convert, play_sound_util
 from tts_audiobook_tool.sound.audio_convert import choose_output_format
 from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
 from tts_audiobook_tool.sound.mp3_concat import SoundConcatTranscodeUtil
@@ -39,6 +40,23 @@ def write_mixed_inputs(folder: Path) -> list[str]:
         else:
             write_encoded(path, signal, rate, codec="libmp3lame" if path.suffix == ".mp3" else "aac")
     return [name for name, *_ in MIXED_INPUTS]
+
+
+def test_speed_up_still_saves_audio_without_an_output_device(tmp_path, monkeypatch, capsys) -> None:
+    # Neither the original nor converted preview should block saving the new file.
+    path = tmp_path / "sample.wav"
+    sf.write(str(path), sine(300, 22050, 1.0), 22050, subtype="PCM_16")
+    monkeypatch.setattr(play_sound_util, "get_sound_output_error", lambda: "No output device")
+    monkeypatch.setattr(tools_menu.ask, "ask_file_path", lambda *_: str(path))
+    monkeypatch.setattr(tools_menu.ask, "ask_input", lambda: "150")
+    monkeypatch.setattr(tools_menu.ask, "ask_enter_to_continue", lambda: None)
+
+    tools_menu.ToolsMenu.ask_save_speed_up_audio()
+
+    assert (tmp_path / "sample_speed_150_percent.flac").is_file()
+    output = capsys.readouterr().out
+    assert "Saved new file" in output
+    assert "Playing" not in output
 
 
 def test_output_format_takes_highest_rate_and_any_stereo() -> None:

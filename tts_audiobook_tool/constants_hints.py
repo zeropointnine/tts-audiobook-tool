@@ -13,6 +13,12 @@ HINT_TKINTER = Hint(
     "Please install \"tkinter\" if you want OS file requestor functionality (It is not required, though)."
 )
 
+HINT_SOUND_OUTPUT_UNAVAILABLE = Hint(
+    "sound_output_unavailable",
+    "Local audio output is unavailable",
+    "%1\nYou can still generate and export audio files without local playback."
+)
+
 HINT_PROJECT_SUBDIRS = Hint(
     "project_subdirs",
     "Within your newly created project directory...",

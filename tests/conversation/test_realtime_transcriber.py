@@ -13,6 +13,7 @@ from tts_audiobook_tool.conversation.realtime_transcriber import (
     RealtimeTranscriber,
     block_sigint_during_stream_start,
 )
+from tts_audiobook_tool.sound.sound_output import AudioBackendUnavailable
 
 BLOCKS = 1024  # RealtimeTranscriber.BLOCKSIZE
 
@@ -181,14 +182,67 @@ def test_pause_times_out_and_raises_when_stt_never_finishes() -> None:
     assert rt.is_paused
 
 
-def test_audio_callback_stops_when_stop_requested(monkeypatch) -> None:
-    import sounddevice as sd
+def test_start_without_audio_backend_does_not_create_worker(monkeypatch) -> None:
+    # Loading PortAudio is deferred to start, before capture starts a worker.
+    def unavailable():
+        raise AudioBackendUnavailable("PortAudio library not found")
 
+    monkeypatch.setattr(module, "load_sounddevice", unavailable)
     rt = make_transcriber(lambda segments, audio: None)
-    rt._stop_event.set()
 
-    with pytest.raises(sd.CallbackStop):
-        rt._audio_callback(np.zeros((10, 2), dtype=np.float32), 10, None, None)
+    with pytest.raises(AudioBackendUnavailable, match="PortAudio library not found"):
+        rt.start()
+
+    assert rt._worker_thread is None
+    assert rt._stream is None
+
+
+def test_failed_capture_start_closes_device_even_if_stop_fails(monkeypatch) -> None:
+    # A partially opened device must not hide the startup error or leak the worker.
+    class FailingStream:
+        closed = False
+
+        def start(self):
+            raise OSError("could not start")
+
+        def stop(self):
+            raise OSError("could not stop")
+
+        def close(self):
+            self.closed = True
+
+    stream = FailingStream()
+    monkeypatch.setattr(
+        module, "load_sounddevice",
+        lambda: SimpleNamespace(CallbackStop=RuntimeError, InputStream=lambda **_: stream),
+    )
+    rt = make_transcriber(lambda segments, audio: None)
+
+    with pytest.raises(OSError, match="could not start"):
+        rt.start()
+
+    assert stream.closed
+    assert rt._stream is None
+    assert rt._worker_thread is None
+
+
+def test_audio_callback_stops_when_stop_requested(monkeypatch) -> None:
+    class CallbackStop(Exception):
+        pass
+
+    stream = SimpleNamespace(start=lambda: None, stop=lambda: None, close=lambda: None)
+    monkeypatch.setattr(
+        module, "load_sounddevice",
+        lambda: SimpleNamespace(CallbackStop=CallbackStop, InputStream=lambda **_: stream),
+    )
+    rt = make_transcriber(lambda segments, audio: None)
+    rt.start()
+    try:
+        rt._stop_event.set()
+        with pytest.raises(CallbackStop):
+            rt._audio_callback(np.zeros((10, 2), dtype=np.float32), 10, None, None)
+    finally:
+        rt.stop()
 
 
 def test_audio_callback_ignores_audio_while_paused() -> None:

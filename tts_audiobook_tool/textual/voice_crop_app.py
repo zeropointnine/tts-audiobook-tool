@@ -15,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container
 from rich.text import Text
+from textual.timer import Timer
 from textual.widgets import Rule, Static
 
 from tts_audiobook_tool.app_types import Sound
@@ -252,6 +253,12 @@ class VoiceCropApp(App[VoiceCropResult]):
         padding: 0 1 1 1;
         height: auto;
     }
+    #crop-status {
+        height: 1;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     """
 
     def __init__(self, sound: Sound, title: str, initial: tuple[float, float] | None) -> None:
@@ -266,6 +273,8 @@ class VoiceCropApp(App[VoiceCropResult]):
             # Default crop: as much tail audio as the sample allows.
             self.initial = clamp_crop_range(0.0, self.duration, self.duration, min_span)
         self.start_s, self.end_s = self.initial
+        self._preview_request: object | None = None
+        self._status_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         yield Static("", id="crop-header", markup=False)
@@ -275,6 +284,7 @@ class VoiceCropApp(App[VoiceCropResult]):
             with CropCenterContainer(id="crop-center"):
                 yield Static("", id="crop-bar", markup=False)
             yield Static("", id="crop-durations", markup=False)
+        yield Static("", id="crop-status", markup=False)
 
     def on_mount(self) -> None:
         # Match the worker/generation apps' terminal-native palette.
@@ -385,8 +395,7 @@ class VoiceCropApp(App[VoiceCropResult]):
     ]
 
     def action_adjust(self, boundary: str, delta: float) -> None:
-        self._cancel_preview_animation()
-        PlaySoundUtil.stop_sound_async()
+        self._stop_preview()
         min_span = ProjectVoiceUtil.MIN_VOICE_CROP_DURATION_S
         start = self.start_s + delta if boundary == "start" else self.start_s
         end = self.end_s + delta if boundary == "end" else self.end_s
@@ -398,13 +407,13 @@ class VoiceCropApp(App[VoiceCropResult]):
     def action_preview(self) -> None:
         # Play exactly what will be saved: the span plus the same
         # silence-trim post-processing apply_voice_crop_and_save performs.
-        self._cancel_preview_animation()
-        PlaySoundUtil.stop_sound_async()
+        self._stop_preview()
         span = SoundUtil.trim(self.sound, self.start_s, self.end_s)
         preview, leading_trim_s, _ = SilenceUtil.trim_silence_ends(span)
         if not preview.data.size:
             return
-        PlaySoundUtil.play_sound_async(preview)
+        if not self._play_preview(preview):
+            return
 
         # Animate the selected segment's played prefix in COL_DEFAULT using
         # simple time interpolation (no direct play-progress access). The
@@ -450,13 +459,49 @@ class VoiceCropApp(App[VoiceCropResult]):
             timer.stop()
             self._preview_timer = None
 
+    def _stop_preview(self) -> None:
+        self._preview_request = None
+        self._cancel_preview_animation()
+        PlaySoundUtil.stop_sound_async()
+
+    def _play_preview(self, sound: Sound) -> bool:
+        request = self._preview_request = object()
+
+        def on_error(error: str) -> None:
+            # Post to the UI without blocking the playback/cleanup thread.
+            self.call_later(self._show_preview_error, request, error)
+
+        _, error = PlaySoundUtil.play_sound_async(sound, on_error=on_error)
+        if error:
+            self._show_preview_error(request, error)
+            return False
+        self._clear_status_toast()
+        return True
+
+    def _show_preview_error(self, request: object, error: str) -> None:
+        if self._preview_request is not request:
+            return
+        self._preview_request = None
+        self._cancel_preview_animation()
+        self.refresh_bar()
+        self._clear_status_toast()
+        self.query_one("#crop-status", Static).update(
+            Text(f"Couldn't play preview: {error}", style="red")
+        )
+        self._status_timer = self.set_timer(1.5, self._clear_status_toast)
+
+    def _clear_status_toast(self) -> None:
+        if self._status_timer is not None:
+            self._status_timer.stop()
+            self._status_timer = None
+        self.query_one("#crop-status", Static).update("")
+
     def action_preview_tail(self) -> None:
         # Undocumented helper: play the last TAIL_PREVIEW_S seconds of the
         # range raw (no silence trim), for boundary checking. The playhead
         # animates too: the tail starts (span - tail) into the segment, so
         # fraction f maps to progress ((span - tail) + f * tail) / span.
-        self._cancel_preview_animation()
-        PlaySoundUtil.stop_sound_async()
+        self._stop_preview()
         span_duration = self.end_s - self.start_s
         if span_duration <= 0:
             return
@@ -464,7 +509,8 @@ class VoiceCropApp(App[VoiceCropResult]):
         tail_sound = SoundUtil.trim(self.sound, self.end_s - tail, self.end_s)
         if not tail_sound.data.size:
             return
-        PlaySoundUtil.play_sound_async(tail_sound)
+        if not self._play_preview(tail_sound):
+            return
         self._start_preview_animation(
             play_duration=tail_sound.duration,
             progress_at_start=(span_duration - tail) / span_duration,
@@ -474,7 +520,7 @@ class VoiceCropApp(App[VoiceCropResult]):
     def action_revert(self) -> None:
         # Revert an existing crop (the menu flow decides whether a discard
         # is actually warranted when none exists).
-        PlaySoundUtil.stop_sound_async()
+        self._stop_preview()
         self.exit(VoiceCropResult(saved=False, cleared=True))
 
     def is_dirty(self) -> bool:
@@ -495,8 +541,7 @@ class VoiceCropApp(App[VoiceCropResult]):
         return current_samples != initial_samples
 
     def action_finish(self) -> None:
-        self._cancel_preview_animation()
-        PlaySoundUtil.stop_sound_async()
+        self._stop_preview()
         if not self.is_dirty():
             self.exit(VoiceCropResult(saved=False))
             return

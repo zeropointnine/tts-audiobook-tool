@@ -118,8 +118,7 @@ def show_startup_version_messages(prefs: Prefs) -> None:
 
 def show_shared_startup_hints(prefs: Prefs, is_server: bool) -> None:
     """
-    Shows one-time informational startup messages which are not blockers
-    that are relevant to both app mode and server mode.
+    Shows one-time, non-blocking startup hints as applicable to app or server mode.
     """
 
     from tts_audiobook_tool.tts import Tts
@@ -132,6 +131,13 @@ def show_shared_startup_hints(prefs: Prefs, is_server: bool) -> None:
     # Long paths on Windows
     if not is_server and not is_long_path_enabled():
         hints.show_hint_if_necessary(prefs, HINT_LONG_PATHS, and_prompt=is_server)
+
+    if not is_server and not prefs.get_hint(HINT_SOUND_OUTPUT_UNAVAILABLE.key):
+        from tts_audiobook_tool.sound.sound_output import get_sound_output_error
+
+        error = get_sound_output_error()
+        if error:
+            hints.show_hint_if_necessary(prefs, Hint.make_using(HINT_SOUND_OUTPUT_UNAVAILABLE, error))
 
     # SGL-Omni is a venv-level capability: in a local-mode venv without a
     # TTS model, saved SGL-Omni settings cannot be used here

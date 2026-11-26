@@ -110,6 +110,7 @@ class Start:
         self.exit_on_incompatible_chatterbox_package()
         self.exit_on_missing_or_outdated_packages()
 
+        self.apply_project_override()
         if self.is_server:
             from tts_audiobook_tool.app_support import app_hint_util
             from tts_audiobook_tool.prefs import Prefs
@@ -117,7 +118,6 @@ class Start:
             app_hint_util.show_shared_startup_hints(temp_prefs, is_server=True)
             # ... else, gets triggered on main menu first time shown
 
-        self.apply_project_override()
         self.init_logging()
         self.start_app_or_server()
 

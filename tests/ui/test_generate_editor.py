@@ -1,8 +1,9 @@
+import asyncio
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 from rich.style import Style
@@ -12,6 +13,7 @@ from textual.content import Content
 from textual.widgets import Input, OptionList, Static
 
 import tts_audiobook_tool.textual.generate_editor as generate_editor_module
+import tts_audiobook_tool.textual.quick_gen_modal as quick_gen_module
 from tts_audiobook_tool.app_types import Book, BookSection, SttVariant
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
 from tts_audiobook_tool.app_types.voice import Voice
@@ -337,6 +339,7 @@ def patch_quick_job(
     events = [[GenerationFinished("job", status, "")]]
     patches = [
         patch.object(generate_editor_module, "make_generation_job", make_job),
+        patch.object(quick_gen_module, "get_sound_output_error", return_value=""),
         patch.object(generate_editor_module, "accept_staged_segment", accept),
         patch.object(
             ModelWorker,
@@ -417,6 +420,31 @@ def test_q_preflight_problems_show_in_modal_without_saving_or_deleting() -> None
 
     run_with_patches(patches, exercise())
     assert info.indices == []
+
+
+def test_quick_gen_review_playback_failure_uses_editor_status_bar() -> None:
+    # The review panel sits over the live editor; only an explicit play attempt toasts.
+    app, project = make_app(1)
+    _, patches = patch_quick_job(project)
+    failure = "No default output"
+    patches.append(patch.object(PlaySoundUtil, "play_sound_file_async", return_value=("", failure)))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            status = app.query_one("#status-left", Static)
+            await pilot.press("q")
+            await wait_for_quick_gen_result(pilot, app)
+            modal = app.screen
+            assert isinstance(modal, QuickGenModal) and modal.review_pending
+            assert app.status_mode != "toast"
+
+            await pilot.press("2")
+            assert failure in str(status.render())
+            assert app.status_mode == "toast"
+            assert app.screen is modal
+            await pilot.press("escape")
+
+    run_with_patches(patches, exercise())
 
 
 def test_q_leaves_project_untouched_while_job_runs() -> None:
@@ -1344,7 +1372,7 @@ def test_p_plays_highlighted_best_sound_segment() -> None:
         ):
             async with app.run_test() as pilot:
                 await pilot.press("down", "p")
-                play_sound.assert_called_once_with("/project/segments/best.flac")
+                play_sound.assert_called_once_with("/project/segments/best.flac", on_error=ANY)
                 assert app.playing_sound_id == "second-sound-id"
                 assert app.playing_sound_path == "/project/segments/best.flac"
                 assert app.playing_phrase_index == 1
@@ -1374,7 +1402,7 @@ def test_p_on_current_sound_stops_it_instead_of_restarting() -> None:
             async with app.run_test() as pilot:
                 await pilot.press("p")
                 await pilot.press("p")
-                play_sound.assert_called_once_with("/project/segments/segment-0.flac")
+                play_sound.assert_called_once_with("/project/segments/segment-0.flac", on_error=ANY)
                 stop_sound.assert_called_once_with()
                 assert app.playing_sound_id == ""
                 assert app.playing_sound_path == ""
@@ -1393,7 +1421,7 @@ def test_p_on_different_sound_starts_new_playback() -> None:
         def get_current_sound_id() -> str:
             return current_sound_id
 
-        def play_sound(path: str) -> tuple[str, str]:
+        def play_sound(path: str, **_) -> tuple[str, str]:
             nonlocal current_sound_id
             current_sound_id = (
                 "second-sound-id" if path.endswith("segment-1.flac") else "first-sound-id"
@@ -1417,8 +1445,8 @@ def test_p_on_different_sound_starts_new_playback() -> None:
                 await pilot.press("p")
                 await pilot.press("down", "p")
                 assert play_sound.call_args_list == [
-                    (("/project/segments/segment-0.flac",), {}),
-                    (("/project/segments/segment-1.flac",), {}),
+                    (("/project/segments/segment-0.flac",), {"on_error": ANY}),
+                    (("/project/segments/segment-1.flac",), {"on_error": ANY}),
                 ]
                 assert app.playing_sound_id == "second-sound-id"
                 assert app.playing_sound_path == "/project/segments/segment-1.flac"
@@ -1512,13 +1540,44 @@ def test_p_toggles_displayed_segment_playback_without_closing_info_dialog() -> N
             async with app.run_test() as pilot:
                 await pilot.press("down", "i", "p")
                 assert isinstance(app.screen, SegmentInfoDialog)
-                play_sound.assert_called_once_with("/project/segments/segment-1.flac")
+                play_sound.assert_called_once_with("/project/segments/segment-1.flac", on_error=ANY)
                 assert app.playing_phrase_index == 1
 
                 await pilot.press("p")
                 assert isinstance(app.screen, SegmentInfoDialog)
                 stop_sound.assert_called_once_with()
                 assert app.playing_phrase_index is None
+
+    run(exercise())
+
+
+@pytest.mark.parametrize("in_dialog", [False, True])
+@pytest.mark.parametrize("late_failure", [False, True])
+def test_playback_failure_shows_status_bar_toast(in_dialog, late_failure) -> None:
+    # The editor and segment dialog share the same error and playback state handling.
+    app, _ = make_app(1)
+    failure = "Output device disconnected"
+    result = ("sound-id", "") if late_failure else ("", failure)
+
+    async def exercise() -> None:
+        with (
+            patch.object(SegmentTranscriptUtil, "make_info_text_lines", return_value=["Segment info"]),
+            patch.object(PlaySoundUtil, "play_sound_file_async", return_value=result) as play,
+            patch.object(PlaySoundUtil, "current_sound_id", return_value="sound-id"),
+        ):
+            async with app.run_test() as pilot:
+                status_left = app.query_one("#status-left", Static)
+                if in_dialog:
+                    await pilot.press("i")
+                await pilot.press("p")
+                if late_failure:
+                    assert app.playing_phrase_index == 0
+                    await asyncio.to_thread(play.call_args.kwargs["on_error"], failure)
+                await wait_until(pilot, lambda: app.status_mode == "toast")
+                assert failure in str(status_left.render())
+                assert app.playing_phrase_index is None
+                assert not app.playing_sound_id
+                assert isinstance(app.screen, SegmentInfoDialog) == in_dialog
 
     run(exercise())
 

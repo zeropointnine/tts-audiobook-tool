@@ -5,7 +5,7 @@ from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import numpy as np
 import pytest
@@ -670,6 +670,7 @@ def test_staged_job_shows_review_and_returns_decision(monkeypatch, tmp_path, key
     # new sound autoplays, and ENTER keeps / ESC discards the staged take.
     feed_events(monkeypatch, [[GenerationFinished("job", GenerationTerminalStatus.COMPLETED, "")]])
     play = Mock(return_value=("sound", ""))
+    monkeypatch.setattr(quick_gen_module, "get_sound_output_error", lambda: "")
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "play_sound_file_async", play)
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "current_sound_id", lambda: "sound")
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "stop_sound_async", Mock())
@@ -692,7 +693,7 @@ def test_staged_job_shows_review_and_returns_decision(monkeypatch, tmp_path, key
             assert "to keep new sound" in text
             # The review panel carries the prompt; the header row is blank.
             assert "to close" not in header_text(modal)
-            play.assert_called_once_with(staged)
+            play.assert_called_once_with(staged, on_error=ANY)
             await pilot.press(key)
             await pilot.pause()
 
@@ -704,11 +705,62 @@ def test_staged_job_shows_review_and_returns_decision(monkeypatch, tmp_path, key
     assert result.accepted is accepted
 
 
+@pytest.mark.parametrize(("key", "accepted"), [("enter", True), ("escape", False)])
+def test_review_without_output_skips_autoplay_but_preserves_decision(
+    monkeypatch, tmp_path, key, accepted
+) -> None:
+    # Unavailable autoplay stays inline, whereas explicit playback errors toast.
+    feed_events(monkeypatch, [[GenerationFinished("job", GenerationTerminalStatus.COMPLETED, "")]])
+    failure = "No default output"
+    play = Mock(side_effect=[("", failure), ("sound", "")])
+    monkeypatch.setattr(quick_gen_module, "get_sound_output_error", lambda: failure)
+    monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "play_sound_file_async", play)
+    monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "current_sound_id", lambda: "sound")
+    job, staged, original = make_staged_job(tmp_path)
+    app = HostApp()
+    show_toast = Mock()
+    modal = QuickGenModal(make_state(), job, show_playback_error=show_toast)
+
+    async def exercise() -> None:
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.push_screen(modal, app.results.append)
+            await pilot.pause()
+            modal._drain_worker_events()
+            await settle(pilot, app, modal)
+            play.assert_not_called()
+            show_toast.assert_not_called()
+            assert f"Playback unavailable: {failure}" in review_text(modal)
+            assert not modal.review_sound_id
+
+            await pilot.press("1")
+            play.assert_called_once_with(original, on_error=ANY)
+            show_toast.assert_called_once_with(f"Couldn't play sound: {failure}")
+            show_toast.reset_mock()
+
+            # Reconnecting can make an explicit retry succeed; later failure
+            # still clears the playing badge and shows feedback.
+            await pilot.press("2")
+            assert play.call_args.args == (staged,)
+            assert modal.review_playing == "new"
+            assert "Playback unavailable" not in review_text(modal)
+            await asyncio.to_thread(play.call_args.kwargs["on_error"], failure)
+            await wait_until(pilot, lambda: show_toast.called)
+            show_toast.assert_called_once_with(f"Couldn't play sound: {failure}")
+            assert modal.review_playing is None
+            await pilot.press(key)
+            await wait_until(pilot, lambda: app.results)
+
+    run(exercise())
+    result = app.results[0]
+    assert result is not None and result.staged_path == staged and result.accepted is accepted
+
+
 def test_review_keys_switch_and_toggle_playback(monkeypatch, tmp_path) -> None:
     # [1] plays the original over the new sound; pressing it again stops it.
     feed_events(monkeypatch, [[GenerationFinished("job", GenerationTerminalStatus.COMPLETED, "")]])
     play = Mock(return_value=("sound", ""))
     stop = Mock()
+    monkeypatch.setattr(quick_gen_module, "get_sound_output_error", lambda: "")
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "play_sound_file_async", play)
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "current_sound_id", lambda: "sound")
     monkeypatch.setattr(quick_gen_module.PlaySoundUtil, "stop_sound_async", stop)
@@ -735,6 +787,7 @@ def test_review_keys_switch_and_toggle_playback(monkeypatch, tmp_path) -> None:
 def test_review_without_original_shows_it_unavailable(monkeypatch, tmp_path) -> None:
     # A never-generated line has no original to compare against.
     feed_events(monkeypatch, [[GenerationFinished("job", GenerationTerminalStatus.COMPLETED, "")]])
+    monkeypatch.setattr(quick_gen_module, "get_sound_output_error", lambda: "")
     monkeypatch.setattr(
         quick_gen_module.PlaySoundUtil, "play_sound_file_async", Mock(return_value=("s", ""))
     )

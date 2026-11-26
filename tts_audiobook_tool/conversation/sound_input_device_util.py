@@ -5,8 +5,7 @@ import subprocess
 import sys
 from typing import cast
 
-import sounddevice as sd
-
+from tts_audiobook_tool.sound.sound_output import AudioBackendUnavailable, load_sounddevice
 from tts_audiobook_tool.util import make_error_string
 
 
@@ -39,12 +38,13 @@ class SoundInputDeviceInfo:
     @staticmethod
     def get_check_error() -> str:
         try:
-            if SoundInputDeviceInfo.has_input_device():
+            if SoundInputDeviceInfo._get_selected_input_device()[0] is not None:
                 return ""
-            devices = sd.query_devices()
-            if not devices:
+            if not load_sounddevice().query_devices():
                 return "No sound input devices found."
             return "No microphone / sound input device is available."
+        except AudioBackendUnavailable as e:
+            return str(e)
         except Exception as e:
             return f"Couldn't verify sound input device: {make_error_string(e)}"
 
@@ -67,7 +67,7 @@ class SoundInputDeviceInfo:
 
     @staticmethod
     def _get_selected_input_device() -> tuple[int | None, dict[str, object] | None, str]:
-
+        sd = load_sounddevice()
         devices = sd.query_devices()
         if not devices:
             return None, None, "unavailable"
@@ -91,7 +91,7 @@ class SoundInputDeviceInfo:
             if idx is not None:
                 return idx
 
-        default_device = sd.default.device
+        default_device = load_sounddevice().default.device
         if isinstance(default_device, (list, tuple)) and default_device:
             default_input = default_device[0]
             return default_input if isinstance(default_input, int) else None
@@ -101,6 +101,7 @@ class SoundInputDeviceInfo:
     def _get_windows_preferred_default_input_index() -> int | None:
         preferred_order = ["Windows WASAPI", "Windows DirectSound", "Windows WDM-KS", "MME"]
         try:
+            sd = load_sounddevice()
             hostapis = sd.query_hostapis()
         except Exception:
             return None
@@ -202,7 +203,7 @@ class SoundInputDeviceInfo:
         hostapi_name = "Unknown host API"
         if isinstance(hostapi_idx, int):
             try:
-                hostapi_info = sd.query_hostapis(hostapi_idx)
+                hostapi_info = load_sounddevice().query_hostapis(hostapi_idx)
                 if isinstance(hostapi_info, dict):
                     hostapi_name = str(hostapi_info.get("name", hostapi_name))
             except Exception:

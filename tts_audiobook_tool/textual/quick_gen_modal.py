@@ -65,6 +65,7 @@ from tts_audiobook_tool.project_support.segment_staging_util import (
     make_staging_dir_path,
 )
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
+from tts_audiobook_tool.sound.sound_output import get_sound_output_error
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.textual import worker_app
 from tts_audiobook_tool.textual.generation_header import make_cancel_pending_prompt
@@ -326,10 +327,17 @@ class QuickGenModal(WorkerSessionMixin[QuickGenResult], ModalScreen[QuickGenResu
     }
     """
 
-    def __init__(self, state: State, job: QuickGenJob) -> None:
+    def __init__(
+        self,
+        state: State,
+        job: QuickGenJob,
+        *,
+        show_playback_error: Callable[[str], None] | None = None,
+    ) -> None:
         super().__init__()
         self._init_session(state)
         self.job = job
+        self._show_playback_error = show_playback_error
         self.failed_items = 0
         self.errored_items = 0
         self.transcript: GenerationTranscript | None = None
@@ -339,6 +347,8 @@ class QuickGenModal(WorkerSessionMixin[QuickGenResult], ModalScreen[QuickGenResu
         self.review_pending = False
         self.review_sound_id = ""
         self.review_playing: ReviewSound | None = None
+        self.review_output_error = ""
+        self._review_playback_request: object | None = None
 
     # ----------------------------------------------------------------
     # composition and startup
@@ -613,9 +623,12 @@ class QuickGenModal(WorkerSessionMixin[QuickGenResult], ModalScreen[QuickGenResu
         self.review_pending = True
         self.query_one("#quick-gen-review").display = True
         self._update_header()
-        self._update_review_text()
         self.set_interval(REVIEW_PLAYBACK_POLL_SECONDS, self._poll_review_playback)
-        self.action_play_review_sound("new")
+        self.review_output_error = get_sound_output_error()
+        if self.review_output_error:
+            self._update_review_text()
+        else:
+            self._play_review_sound("new", autoplay=True)
 
     def _make_review_line(self, key: str, which: ReviewSound, label: str) -> str:
         path = self._review_path(which)
@@ -636,28 +649,51 @@ class QuickGenModal(WorkerSessionMixin[QuickGenResult], ModalScreen[QuickGenResu
         lines = [
             self._make_review_line("1", "original", "Play original sound"),
             self._make_review_line("2", "new", "Play new sound"),
-            f"Press [{COL_ACCENT}ENTER{COL_DEFAULT}] to keep new sound, "
-            f"[{COL_ACCENT}ESC{COL_DEFAULT}] to discard",
         ]
-        self.query_one("#quick-gen-review-text", Static).update(
-            Text.from_ansi("\n".join(lines))
-        )
+        text = Text.from_ansi("\n".join(lines))
+        if self.review_output_error:
+            text.append(f"\nPlayback unavailable: {self.review_output_error}", style="red")
+        text.append(Text.from_ansi(
+            f"\nPress [{COL_ACCENT}ENTER{COL_DEFAULT}] to keep new sound, "
+            f"[{COL_ACCENT}ESC{COL_DEFAULT}] to discard"
+        ))
+        self.query_one("#quick-gen-review-text", Static).update(text)
 
     def action_play_review_sound(self, which: ReviewSound) -> None:
         """Play the original or new sound; the playing one toggles off."""
+        self._play_review_sound(which, autoplay=False)
+
+    def _play_review_sound(self, which: ReviewSound, *, autoplay: bool) -> None:
         if not self.review_pending:
             return
         was_playing = self.review_playing
         self._stop_review_playback()
         path = self._review_path(which)
         if was_playing != which and path:
-            sound_id, error = PlaySoundUtil.play_sound_file_async(path)
+            request = self._review_playback_request = object()
+
+            def on_error(error: str) -> None:
+                self.call_later(self._handle_review_playback_error, request, error, autoplay)
+
+            sound_id, error = PlaySoundUtil.play_sound_file_async(path, on_error=on_error)
             if error:
-                self.notify(f"Couldn't play sound: {error}", severity="error")
-            else:
-                self.review_sound_id = sound_id
-                self.review_playing = which
+                self._handle_review_playback_error(request, error, autoplay)
+                return
+            self.review_sound_id = sound_id
+            self.review_playing = which
+            self.review_output_error = ""
         self._update_review_text()
+
+    def _handle_review_playback_error(self, request: object, error: str, autoplay: bool) -> None:
+        if not self.review_pending or self._review_playback_request is not request:
+            return
+        self._review_playback_request = None
+        self.review_sound_id = ""
+        self.review_playing = None
+        self.review_output_error = error
+        self._update_review_text()
+        if not autoplay and self._show_playback_error is not None:
+            self._show_playback_error(f"Couldn't play sound: {error}")
 
     def _poll_review_playback(self) -> None:
         if self.review_sound_id and PlaySoundUtil.current_sound_id() != self.review_sound_id:
@@ -666,6 +702,7 @@ class QuickGenModal(WorkerSessionMixin[QuickGenResult], ModalScreen[QuickGenResu
             self._update_review_text()
 
     def _stop_review_playback(self) -> None:
+        self._review_playback_request = None
         if self.review_sound_id and PlaySoundUtil.current_sound_id() == self.review_sound_id:
             PlaySoundUtil.stop_sound_async()
         self.review_sound_id = ""

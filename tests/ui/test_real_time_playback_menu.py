@@ -109,6 +109,7 @@ def test_start_always_passes_project_text_and_range(monkeypatch) -> None:
     calls: list[tuple[State, list[object], tuple[int, int] | None]] = []
 
     # `do_start` gates on the run-readiness report, not the menu-label report.
+    monkeypatch.setattr(menu_module, "get_sound_output_error", lambda: "")
     monkeypatch.setattr(
         menu_module.readiness,
         "get_run_blocker_text",
@@ -135,14 +136,10 @@ def test_start_always_passes_project_text_and_range(monkeypatch) -> None:
 
 def test_start_rejects_missing_project_text(monkeypatch) -> None:
     state = _make_state(phrase_groups=[])
-    feedback: list[tuple[object, ...]] = []
+    errors: list[str] = []
     launches: list[None] = []
 
-    monkeypatch.setattr(
-        menu_module,
-        "print_feedback",
-        lambda *args, **_kwargs: feedback.append(args),
-    )
+    monkeypatch.setattr(menu_module.ask, "ask_error", errors.append)
     monkeypatch.setattr(
         menu_module,
         "run_real_time_playback_modal",
@@ -151,8 +148,36 @@ def test_start_rejects_missing_project_text(monkeypatch) -> None:
 
     do_start(state)
 
-    assert feedback == [("No text segments specified",)]
+    assert errors == ["No text segments specified"]
     assert launches == []
+
+
+def test_start_waits_for_enter_after_reporting_unavailable_sound_output(monkeypatch, capsys) -> None:
+    # No model refresh, confirmation prompt, or playback launch without a speaker.
+    error = "No default audio output device is available."
+    output_before_prompt: list[str] = []
+    monkeypatch.setattr(menu_module, "get_sound_output_error", lambda: error)
+    monkeypatch.setattr(
+        menu_module.ask, "ask_enter_to_continue",
+        lambda: output_before_prompt.append(capsys.readouterr().out),
+    )
+    monkeypatch.setattr(
+        menu_module.readiness, "get_run_blocker_text",
+        lambda *_args, **_kwargs: pytest.fail("unexpected remote/model readiness check"),
+    )
+    monkeypatch.setattr(
+        menu_module.app_hint_util, "show_pre_inference_hints",
+        lambda *_args, **_kwargs: pytest.fail("unexpected confirmation prompt"),
+    )
+    monkeypatch.setattr(
+        menu_module, "run_real_time_playback_modal",
+        lambda **_kwargs: pytest.fail("unexpected launch"),
+    )
+
+    do_start(_make_state())
+
+    assert len(output_before_prompt) == 1
+    assert error in output_before_prompt[0]
 
 
 @pytest.mark.parametrize(
@@ -181,6 +206,7 @@ def test_start_preflight_matches_runtime_range(monkeypatch, line_range, expected
 
     monkeypatch.setattr(menu_module.ProjectVoiceUtil, "get_job_voice_indices", staticmethod(resolve))
     monkeypatch.setattr(VoiceMenuShared, "validate_voices", staticmethod(validate))
+    monkeypatch.setattr(menu_module, "get_sound_output_error", lambda: "")
     monkeypatch.setattr(menu_module.readiness, "get_run_blocker_text", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(menu_module.app_hint_util, "show_pre_inference_hints", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(menu_module.ask, "can_hotkey", False)

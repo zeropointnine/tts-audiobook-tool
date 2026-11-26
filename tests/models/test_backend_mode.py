@@ -152,13 +152,15 @@ def test_get_requirements_file_name_is_mode_aware():
 
 def _show_startup_hints(monkeypatch, prefs):
     """
-    Runs app_hint_util.show_startup_hints() against a controlled prefs
+    Runs app_hint_util.show_shared_startup_hints() against a controlled prefs
     instance and records which hint keys would be shown (both the one-shot
     and direct show paths), without any real prompting.
     """
     from tts_audiobook_tool.app_support import app_hint_util
     from tts_audiobook_tool.app_support import hints as hints_module
+    from tts_audiobook_tool.sound import sound_output
 
+    monkeypatch.setattr(sound_output, "get_sound_output_error", lambda: "")
     shown = []
     monkeypatch.setattr(
         hints_module, "show_hint_if_necessary",

@@ -185,6 +185,7 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         self.playing_sound_id = ""
         self.playing_sound_path = ""
         self.playing_phrase_index: int | None = None
+        self.playback_request: object | None = None
         self.content_initialized_at: float | None = None
 
         super().__init__(
@@ -286,6 +287,7 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
 
     def stop_tracked_playback(self) -> None:
         """Stop playback owned by this editor and clear its tracked state."""
+        self.playback_request = None
         if (
             self.playing_sound_id
             and PlaySoundUtil.current_sound_id() == self.playing_sound_id
@@ -886,14 +888,27 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         ):
             self.stop_tracked_playback()
             return
-        sound_id, error = PlaySoundUtil.play_sound_file_async(sound_path)
+        request = object()
+
+        def on_error(error: str) -> None:
+            self.call_later(self._handle_playback_error, request, error)
+
+        sound_id, error = PlaySoundUtil.play_sound_file_async(sound_path, on_error=on_error)
         if error:
-            self.notify(f"Couldn't play sound segment: {error}", severity="error")
+            self.update_playback_status()
+            self.show_status_toast(left=f"Couldn't play sound segment: {error}")
             return
+        self.playback_request = request
         self.playing_sound_id = sound_id
         self.playing_sound_path = sound_path
         self.playing_phrase_index = phrase_index
         self.show_playback_status()
+
+    def _handle_playback_error(self, request: object, error: str) -> None:
+        if self.playback_request is request:
+            self.playback_request = None
+            self.clear_playback_status()
+            self.show_status_toast(left=f"Couldn't play sound segment: {error}")
 
     def action_quick_generate(self) -> None:
         """Regenerate the highlighted item in a modal over the editor."""
@@ -921,7 +936,11 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         staging_dir = job.review.staging_dir if job.review is not None else ""
         self.modal_session_active = True
         self.push_screen(
-            QuickGenModal(self.state, job),
+            QuickGenModal(
+                self.state,
+                job,
+                show_playback_error=lambda message: self.show_status_toast(left=message),
+            ),
             lambda result: self.handle_quick_gen_result(
                 result, phrase_index, staging_dir
             ),

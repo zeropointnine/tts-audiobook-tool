@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import collections
 import math
 import queue
@@ -5,17 +7,20 @@ import signal
 from contextlib import contextmanager
 import threading
 import time
-from typing import Callable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 import numpy as np
-import sounddevice as sd
 
 from tts_audiobook_tool.app_types import Segment, Sound
 from tts_audiobook_tool.constants import WHISPER_SAMPLERATE
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.model_worker import ModelWorker, discard_console_output
+from tts_audiobook_tool.sound.sound_output import load_sounddevice
 from tts_audiobook_tool.transcriber import Transcriber
+
+if TYPE_CHECKING:
+    import sounddevice
 
 
 class RealtimeTranscriber:
@@ -81,7 +86,8 @@ class RealtimeTranscriber:
         self._paused_event = threading.Event()
         self._transcription_idle = threading.Event()
         self._transcription_idle.set()
-        self._stream: sd.InputStream | None = None
+        self._stream: sounddevice.InputStream | None = None
+        self._callback_stop: type[Exception] | None = None
         self._worker_thread: threading.Thread | None = None
         # A lock-free latest-value mailbox for the UI. The PortAudio callback
         # must never wait for the Textual thread, and replacing a float object
@@ -102,6 +108,8 @@ class RealtimeTranscriber:
         if self._worker_thread and self._worker_thread.is_alive():
             return
 
+        sd = load_sounddevice()
+        self._callback_stop = sd.CallbackStop
         self._stop_event.clear()
 
         self._worker_thread = threading.Thread(
@@ -112,14 +120,15 @@ class RealtimeTranscriber:
 
         try:
             with block_sigint_during_stream_start():
-                self._stream = sd.InputStream(
+                stream: sounddevice.InputStream = sd.InputStream(
                     samplerate=WHISPER_SAMPLERATE,
                     channels=1,
                     dtype=np.float32,
                     blocksize=self.BLOCKSIZE,
                     callback=self._audio_callback,
                 )
-                self._stream.start()
+                self._stream = stream
+                stream.start()
         except Exception:
             self.stop()
             raise
@@ -127,10 +136,18 @@ class RealtimeTranscriber:
     def stop(self) -> None:
         self._stop_event.set()
         self._latest_input_rms = None
-        if self._stream:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream = self._stream
+        self._stream = None
+        if stream is not None:
+            # A device can fail during start or disconnect before teardown.
+            # Still close the stream and unblock the worker if stopping fails.
+            try:
+                try:
+                    stream.stop()
+                finally:
+                    stream.close()
+            except Exception as e:
+                L.w(f"[chat] transcriber: microphone stream teardown failed: {e}")
         self._audio_queue.put(None)  # unblock worker
         if self._worker_thread:
             self._worker_thread.join(timeout=10)
@@ -198,10 +215,12 @@ class RealtimeTranscriber:
         return self._paused_event.is_set()
 
     def _audio_callback(
-        self, indata: np.ndarray, frames: int, time, status: sd.CallbackFlags
+        self, indata: np.ndarray, frames: int, time, status: sounddevice.CallbackFlags
     ) -> None:
         if self._stop_event.is_set():
-            raise sd.CallbackStop
+            if self._callback_stop is not None:
+                raise self._callback_stop
+            return
         if self._paused_event.is_set():
             return
         chunk = indata[:, 0].copy()
