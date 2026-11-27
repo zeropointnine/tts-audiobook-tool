@@ -315,3 +315,134 @@ Phrase, followed by multiple ornamental separator lines, sanity check
 ◆◆◆
 End
 """
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "because I have to keep the rhythm steady and the breath natural while the words"
+            " keep piling up one after another without a place to stop. ",
+            [
+                "because I have to keep the rhythm steady and the breath natural ",
+                "while the words keep piling up one after another without a place to stop. ",
+            ],
+            id="before-conjunction",
+        ),
+        pytest.param(
+            "The first thing I would say is that long sentences are actually a bit of a workout"
+            " for a voice like mine, ",
+            [
+                "The first thing I would say is that long sentences are actually ",
+                "a bit of a workout for a voice like mine, ",
+            ],
+            id="not-after-auxiliary",
+        ),
+    ],
+)
+def test_english_long_phrase_split_moves_to_a_natural_point(text, expected) -> None:
+    # The even word-count split (after "while", after "are") moves one word
+    # to a better place: before a conjunction, or before an article instead
+    # of after an auxiliary verb.
+    result = PhraseSegmenter.text_to_phrases(text, 20, "en")
+
+    assert [phrase.text for phrase in result] == expected
+    assert [phrase.reason for phrase in result[:-1]] == [Reason.WORD] * (len(expected) - 1)
+
+
+def test_long_phrase_split_shift_never_exceeds_word_limit() -> None:
+    # 40 words at a 20-word limit can only split 20/20, so the clause
+    # starters one word either side of the middle can't be used.
+    words = [f"word{i}" for i in range(40)]
+    words[19] = words[21] = "and"
+    text = " ".join(words) + "."
+
+    result = PhraseSegmenter.text_to_phrases(text, 20, "en")
+
+    assert [phrase.num_words for phrase in result] == [20, 20]
+
+
+def test_long_phrase_split_is_even_for_other_languages() -> None:
+    # The word lists are English; other languages keep the even split.
+    text = ("because I have to keep the rhythm steady and the breath natural while the words"
+            " keep piling up one after another without a place to stop.")
+
+    result = PhraseSegmenter.text_to_phrases(text, 20, "de")
+
+    assert [phrase.num_words for phrase in result] == [13, 13]
+
+
+@pytest.mark.parametrize("max_words", [5, 7, 10, 20])
+def test_shifted_long_phrase_splits_preserve_text_and_limits(max_words) -> None:
+    # Whatever the shifts, slices cover the text exactly, in the fewest
+    # slices, each within the limit.
+    text = ("and so the old man walked to the edge of the water because he had always"
+            " wanted to see the boats come in while the light was going down over the hills")
+    words = text.split()
+
+    result = PhraseSegmenter.text_to_phrases(text, max_words, "en")
+
+    assert "".join(phrase.text for phrase in result) == text
+    assert len(result) == -(-len(words) // max_words)
+    assert all(1 <= phrase.num_words <= max_words for phrase in result)
+
+
+def test_english_split_score_normalizes_words() -> None:
+    from tts_audiobook_tool.text_ops.split_points_en import RULES
+
+    # Case, surrounding punctuation, and curly apostrophes don't matter
+    assert RULES.score("The ", "word ") == RULES.score("“the ", "word ") < 0
+    assert RULES.score("don’t ", "know ") < 0
+    assert RULES.score("natural ", "While ") > 0
+    assert RULES.score("natural ", "word ") == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "Siempre pensé que la vida en el campo sería más tranquila que en la ciudad"
+            " pero me equivoqué porque aquí nunca falta trabajo.",
+            [
+                "Siempre pensé que la vida en el campo sería más tranquila ",
+                "que en la ciudad pero me equivoqué porque aquí nunca falta trabajo.",
+            ],
+            id="before-que",
+        ),
+        pytest.param(
+            "Mi abuela me contaba historias de cuando era niña y vivía en un pueblo pequeño"
+            " al lado del río donde todos se conocían.",
+            [
+                "Mi abuela me contaba historias de cuando era niña y vivía ",
+                "en un pueblo pequeño al lado del río donde todos se conocían.",
+            ],
+            id="not-after-preposition",
+        ),
+        pytest.param(
+            "Me pregunto muchas veces qué habría pasado si hubiera aceptado de verdad aquel"
+            " trabajo ¿te acuerdas de lo que me dijiste aquella noche en la playa?",
+            [
+                "Me pregunto muchas veces qué habría pasado si hubiera aceptado de verdad aquel trabajo ",
+                "¿te acuerdas de lo que me dijiste aquella noche en la playa?",
+            ],
+            id="before-inverted-question-mark",
+        ),
+    ],
+)
+def test_spanish_long_phrase_split_moves_to_a_natural_point(text, expected) -> None:
+    # Spanish has its own rules: "que" and prepositions start phrases, a split
+    # after a preposition or determiner is awkward, and ¿ opens a clause.
+    for language_code in ("es", "es-MX"):
+        result = PhraseSegmenter.text_to_phrases(text, 20, language_code)
+
+        assert [phrase.text for phrase in result] == expected
+
+
+def test_spanish_split_score_tells_accented_function_words_apart() -> None:
+    # "el" (the) needs its noun; "él" (he, him) often ends a phrase ("para él")
+    from tts_audiobook_tool.text_ops.split_points_es import RULES
+
+    assert RULES.score("el ", "camino ") < 0
+    assert RULES.score("él ", "camino ") == 0
+    assert RULES.score("trabajo ", "“¡Vamos ") > 0  # ¡ opens a clause, even after a quote
+    assert RULES.score("trabajo ", "vamos ") == 0
+

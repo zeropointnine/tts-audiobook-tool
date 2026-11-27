@@ -71,6 +71,7 @@ through one of these predicates, never by comparing strings:
 | `is_cjk(code)` | base in `CJK_LANGUAGES` = `zh`, `ja`, `ko`, `yue` | word-count batching opt-out |
 | `is_validation_supported(code)` | `not is_cjk(code)` (empty is supported) | STT/validation skip gate, project-menu CJK hint and strictness exemption |
 | `Whitelist.supports_language(code)` | base in `Whitelist.LANGUAGES` (`en`, `es`) — "first-class" | uncommon-word detection, tolerance hints, uncommon-words inspector |
+| `PhraseSegmenter.SPLIT_POINT_RULES` lookup | base in the table (`en`, `es`) | natural split points in phrases over the word limit |
 
 The predicates normalize internally, so callers pass the stored value as-is; hot loops
 should resolve the predicate once outside the loop (as `Validator.get_word_errors`

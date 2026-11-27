@@ -636,7 +636,7 @@ def test_select_first_generation_needs_five_confirmed_words() -> None:
         # The 22-word phrase is still growing: its word-count slices would move
         pytest.param("a voice like", None, id="long-phrase-growing"),
         # Once the comma confirms the phrase, its first slice is a valid cut
-        pytest.param("mine, because I", "Sure. The first thing I would say is that long sentences are ",
+        pytest.param("mine, because I", "Sure. The first thing I would say is that long sentences are actually ",
                      id="long-phrase-complete"),
     ],
 )

@@ -8,7 +8,8 @@ import pysbd
 
 from tts_audiobook_tool.app_types.phrase import Phrase, Reason
 from tts_audiobook_tool.app_support import app_text
-from tts_audiobook_tool.text_ops import language_util
+from tts_audiobook_tool.text_ops import language_util, split_points_en, split_points_es
+from tts_audiobook_tool.text_ops.split_point_rules import SplitPointRules
 from tts_audiobook_tool.text_ops.quote_spans import find_quote_spans
 
 
@@ -71,7 +72,7 @@ class PhraseSegmenter:
             # attaches whitespace to a preceding content phrase. Drop them.
             if phrase.num_words == 0:
                 continue
-            split_phrases = PhraseSegmenter.long_phrase_to_phrases(phrase, max_words)
+            split_phrases = PhraseSegmenter.long_phrase_to_phrases(phrase, max_words, pysbd_lang)
             new_result.extend(split_phrases)
         phrases = new_result
 
@@ -458,25 +459,70 @@ class PhraseSegmenter:
         return offsets
 
     @staticmethod
-    def long_phrase_to_phrases(phrase: Phrase, max_words:int) -> list[Phrase]:
+    def long_phrase_to_phrases(phrase: Phrase, max_words: int, language_code: str = "") -> list[Phrase]:
         """
-        Splits a phrase at arbitrary word if it exceeds max_words
+        Splits a phrase that exceeds max_words into the fewest slices of about
+        equal word counts. The split points have no punctuation to go by, so
+        for a language in SPLIT_POINT_RULES, each may move up to
+        SPLIT_SHIFT_MAX_WORDS words to a more natural place.
         """
-        num_phrases = math.ceil(phrase.num_words / max_words)
-        stride = math.ceil(phrase.num_words / num_phrases)
+        words = phrase.words
+        num_phrases = math.ceil(len(words) / max_words)
+        stride = math.ceil(len(words) / num_phrases)
+        # Word index where each slice ends
+        ends = [min((i + 1) * stride, len(words)) for i in range(num_phrases)]
+        rules = PhraseSegmenter.SPLIT_POINT_RULES.get(language_util.normalize_language_code(language_code))
+        if rules is not None:
+            ends = PhraseSegmenter._shift_split_points(words, ends, max_words, rules)
 
         result = []
-        for i in range(0, num_phrases):
-
-            # TODO: if not at last phrase, if end of phrase is from a set of certain common words, move split point back 1 (eg, common particles, prepositions, pronouns, conjunction words...)
-
-            start = (i + 0) * stride
-            end   = (i + 1) * stride
-            words = phrase.words[start:end]
+        start = 0
+        for i, end in enumerate(ends):
             reason = phrase.reason if (i == num_phrases - 1) else Reason.WORD
-            new_phrase = Phrase("".join(words), reason)
-            result.append(new_phrase)
+            result.append(Phrase("".join(words[start:end]), reason))
+            start = end
         return result
+
+    # Split-point heuristics by base language code (see split_point_rules.py).
+    # Add a language here, with its rules module, to give it natural split points.
+    SPLIT_POINT_RULES: dict[str, SplitPointRules] = {
+        "en": split_points_en.RULES,
+        "es": split_points_es.RULES,
+    }
+    # How far a split point may move from the even split
+    SPLIT_SHIFT_MAX_WORDS = 2
+    # Score cost per word of moving, so the even split wins ties
+    SPLIT_SHIFT_COST_PER_WORD = 0.5
+
+    @staticmethod
+    def _shift_split_points(
+        words: list[str], ends: list[int], max_words: int, rules: SplitPointRules
+    ) -> list[int]:
+        """
+        Moves each split point (all of ends but the last) to the best-scoring
+        nearby position, left to right. Each move keeps the slice before it,
+        and the slice after it as currently split, within 1..max_words words,
+        so an unmoved split point always remains valid.
+        """
+        ends = list(ends)
+        for i in range(len(ends) - 1):
+            start, end, next_end = ends[i - 1] if i else 0, ends[i], ends[i + 1]
+            best, best_score = end, float("-inf")
+            for offset in sorted(
+                range(-PhraseSegmenter.SPLIT_SHIFT_MAX_WORDS, PhraseSegmenter.SPLIT_SHIFT_MAX_WORDS + 1),
+                key=abs,
+            ):
+                candidate = end + offset
+                if not (1 <= candidate - start <= max_words and 1 <= next_end - candidate <= max_words):
+                    continue
+                score = (
+                    rules.score(words[candidate - 1], words[candidate])
+                    - PhraseSegmenter.SPLIT_SHIFT_COST_PER_WORD * abs(offset)
+                )
+                if score > best_score:
+                    best, best_score = candidate, score
+            ends[i] = best
+        return ends
 
     @staticmethod
     def merge_ornamental_lines(phrases: list[Phrase]) -> list[Phrase]:

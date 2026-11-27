@@ -203,6 +203,8 @@ For the last phrase in each sentence string, trailing line-feed count determines
 
 A phrase exceeding `max_words` is divided into approximately balanced word slices. Intermediate slices receive `WORD`; the final slice retains the original reason.
 
+For English and Spanish, each split point may then move up to two words to a more natural place, while every slice stays within `max_words`. `SplitPointRules` in `split_point_rules.py` scores a split; `split_points_en.py` and `split_points_es.py` provide each language's word lists, registered by base code in `PhraseSegmenter.SPLIT_POINT_RULES`. A split gains before a word that starts a clause (`and`, `because`, `while`; `porque`, `cuando`, `pero`) or, less, a noun or prepositional phrase (`the`, `with`; `el`, `con`, `que`). It loses after a word that needs the next one: an article, a preposition, an auxiliary verb, a conjunction, and for Spanish an object pronoun such as `se` or `lo`. Spanish `¿` and `¡` open a clause wherever they start a word. Each word moved costs a little, so the even split wins ties. For example, `…the breath natural while | the words keep…` becomes `…the breath natural | while the words keep…`. Other languages keep the even split.
+
 ## Structural cleanup
 
 ### Ornamental lines
@@ -356,6 +358,8 @@ Changes to segmentation should preserve these properties:
 |---|---|
 | `tts_audiobook_tool/text_ops/quote_spans.py` | Shared balanced quote-span detection |
 | `tts_audiobook_tool/text_ops/phrase_segmenter.py` | Sentence offsets, quote-interior boundaries, phrases, reasons, and structural cleanup |
+| `tts_audiobook_tool/text_ops/split_point_rules.py` | Split-point scoring for phrases over the word limit |
+| `tts_audiobook_tool/text_ops/split_points_en.py`, `split_points_es.py` | English and Spanish split-point word lists |
 | `tts_audiobook_tool/text_ops/phrase_grouper.py` | Strategy-based prompt grouping and max-word enforcement |
 | `tts_audiobook_tool/text_ops/dialog_segmenter.py` | Optional dialog qualification, quote-edge splitting, dialog flagging, and attribution reason |
 | `tts_audiobook_tool/app_types/phrase.py` | `Phrase`, `PhraseGroup`, and ordered `Reason` definitions |
