@@ -25,6 +25,17 @@ class SoundUtil:
         return Sound(new_data, target_sr)
 
     @staticmethod
+    def warm_up_resampler() -> None:
+        """
+        librosa sets up resampling on its first call, which takes about a
+        second. Call this ahead of latency-sensitive playback.
+        """
+        librosa.resample(
+            np.zeros(64, dtype=np.float32),
+            orig_sr=APP_SAMPLE_RATE // 2, target_sr=APP_SAMPLE_RATE, res_type="soxr_hq",
+        )
+
+    @staticmethod
     def seconds_to_sample_index(seconds: float, sample_rate: int) -> int:
         """Round a boundary to the nearest sample, tolerating float drift."""
         return round(seconds * sample_rate)

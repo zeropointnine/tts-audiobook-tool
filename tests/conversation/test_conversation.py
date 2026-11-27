@@ -102,10 +102,18 @@ def test_cancel_initialization_marks_closing_hard_resets_and_cleans_resources(
     assert reset_saw_closing == [True]
 
 
-def test_create_response_uses_project_max_words(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("can_stream", "streaming_enabled", "expected_max_words"),
+    [(True, True, 40), (True, False, 20), (False, True, 20)],
+)
+def test_create_response_uses_chat_max_words_for_effective_tts_mode(
+    monkeypatch, can_stream, streaming_enabled, expected_max_words
+) -> None:
     import tts_audiobook_tool.conversation.conversation as conversation_module
 
-    project = Project.model_validate({"max_words": 73})
+    # The text-import limit is ignored, and the toggle alone can't enable streaming.
+    project = Project.model_validate({"max_words": 73, "streaming_chat": streaming_enabled})
+    monkeypatch.setattr(Tts, "get_info", lambda _project: SimpleNamespace(can_stream=can_stream))
     state = SimpleNamespace(
         prefs=SimpleNamespace(
             chat_input_mode=ChatInputMode.TEXT,
@@ -130,7 +138,8 @@ def test_create_response_uses_project_max_words(monkeypatch) -> None:
 
     chunking_config = captured["chunking_config"]
     assert isinstance(chunking_config, ChunkingConfig)
-    assert chunking_config.max_words == 73
+    assert chunking_config.streaming_tts is (can_stream and streaming_enabled)
+    assert chunking_config.max_words == expected_max_words
     # Generated assistant audio must not be sent back through Whisper by
     # default. Text chat does not warm STT, and the redundant output alignment
     # can otherwise load it after the first TTS chunk and exhaust VRAM later.

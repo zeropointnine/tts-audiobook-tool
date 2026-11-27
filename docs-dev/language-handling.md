@@ -164,14 +164,13 @@ After segmentation, the text menu shows the first-class-tolerance hint when
 
 ### 4. Pre-generation text flows (enhance / conversation)
 
-The LLM enhance flow and the streaming conversation flow both carry the project
-language into their text chunking:
+The LLM enhance flow and voice chat both carry the project language into their
+text chunking:
 
 - `enhance/enhance_flow.py` passes `language_code=state.project.language_code` into
   its chunking/segmentation calls.
-- `conversation/conversation.py` builds `ChunkingConfig(language_code=...)` once from
-  the project, and `conversation_internals.py` uses it for pysbd-driven sentence
-  splitting of streamed LLM output.
+- Voice chat takes the language from the project for pySBD sentence splitting of
+  streamed LLM output, but uses its own [response chunking policy](<text-segmentation.md#voice-chat-response-chunking>).
 
 ### 5. Prompt preprocessing
 

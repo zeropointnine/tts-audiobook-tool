@@ -105,12 +105,6 @@ ConversationEntry.entry-gap {
     color: $col-dim;
 }
 
-/* "Please wait" during an interrupt: default color, set via Rich style,
-   unlike the blank disabled view which stays dim. */
-#conversation-input-area.is-waiting #conversation-disabled-input {
-    color: ansi_default;
-}
-
 #conversation-input-level {
     width: 15;
     min-width: 15;
@@ -498,7 +492,6 @@ class ConversationInputArea(Horizontal):
         self.mic_view.refresh_draft()
 
     def show_disabled(self) -> None:
-        self.remove_class("is-waiting")
         self.add_class("is-inactive")
         self.prefix.display = False
         self.text_editor.display = False
@@ -507,14 +500,6 @@ class ConversationInputArea(Horizontal):
         self.level_meter.display = False
         self.level_meter.set_level(None)
         self.text_editor.disabled = True
-        self.disabled_view.update("")
-
-    def show_waiting(self) -> None:
-        self.show_disabled()
-        # The color comes from the is-waiting CSS rule (ansi_default); the
-        # Rich style carries the italics.
-        self.add_class("is-waiting")
-        self.disabled_view.update(Text("Please wait", style="italic"))
 
     def set_input_level(self, level_db: float | None) -> None:
         if self.level_meter.display:

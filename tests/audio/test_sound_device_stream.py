@@ -206,6 +206,25 @@ def test_clear_buffer_keeps_scheduled_tail_for_silence_detection() -> None:
     assert stream.is_playback_complete is True
 
 
+def test_silence_duration_measures_time_since_audio_ran_out() -> None:
+    # Playback gaps are measured on the stream clock against the DAC end of
+    # the last consumed audio, and only once the buffer is empty.
+    stream = SoundDeviceStream(sample_rate=48000)
+    stream.stream = cast(sd.OutputStream, SimpleNamespace(time=10.5))
+    assert stream.silence_duration() == 0.0  # nothing played yet
+
+    stream.add_data(np.zeros(4800, dtype=np.float32))
+    assert stream.silence_duration() == 0.0  # buffered
+    _callback(stream, dac_time=10.0)  # consumed; heard until 10.1
+    stream.stream = cast(sd.OutputStream, SimpleNamespace(time=10.05))
+    assert stream.silence_duration() == 0.0  # still playing
+    stream.stream = cast(sd.OutputStream, SimpleNamespace(time=10.5))
+    assert stream.silence_duration() == pytest.approx(0.4)
+
+    stream.clear_buffer()
+    assert stream.silence_duration() == 0.0
+
+
 def _cursor_at(stream: SoundDeviceStream, now: float) -> PlaybackCursor:
     stream.stream = cast(sd.OutputStream, SimpleNamespace(time=now))
     return stream.cursor()

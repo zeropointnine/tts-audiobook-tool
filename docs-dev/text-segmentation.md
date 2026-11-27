@@ -237,6 +237,65 @@ Initially groups through paragraph boundaries rather than sentence boundaries, t
 
 All strategies receive a final max-word grouping pass. An already indivisible phrase that exceeds the limit remains as one non-empty group.
 
+## Voice chat response chunking
+
+Voice chat groups streamed LLM output with `SENTENCE_PLUS` and uses the project's
+language for sentence detection. It does not inherit the text-import strategy
+or word limit. A model must support streaming **and** the project's Voice chat
+**Streaming** option must be enabled to use the streaming policy:
+
+| TTS output | Max words per segment | First batch before the LLM finishes |
+|---|---:|---|
+| Streaming | 40 | Wait for a confirmed sentence boundary and at least five words across the batch. Audio can play while the model is still generating the segment. |
+| Non-streaming | 20 | Same sentence rule, with the low-latency fallback below. Shorter segments reduce the wait for the model to finish generating a segment before playback. |
+
+In both modes, text is *confirmed* once the splitter sees the next sentence
+begin, or when the LLM reply ends. The normal policy sends only confirmed text,
+and the first chunk of a reply needs at least five confirmed words until the
+reply ends, so `Sure.` is still spoken. The word limits govern how confirmed
+text is split, not how many words chat waits to collect.
+
+Streaming chat queues confirmed sentences as each LLM delta arrives, and
+groups and queues the rest when the reply ends.
+
+Non-streaming chat keeps the LLM text in a buffer. The TTS worker chooses each
+chunk only when it is ready to synthesize it, so the choice reflects the audio
+buffer at that moment, not when the text arrived. It uses the **aggressive**
+policy before the first generation, and when the app's audio buffer has
+**less than 2.0 seconds** remaining. That policy shortens the next normal chunk
+to its shortest safe phrase prefix of 5–20 words. When nothing is confirmed
+yet, it takes such a prefix of the unconfirmed text, but never cuts within
+that text's last phrase, which may still be growing. That includes the
+word-count slices of a last phrase over the word limit, whose boundaries
+move as text arrives. Slices of completed phrases are valid cut points. If no safe prefix exists, it uses the
+normal chunk, or waits for more text. While the worker holds text because at
+least 2.0 seconds remain, it rechecks once the buffer may have dropped below
+the threshold, even if no new text arrives.
+
+The word limits govern text sent to TTS, not the model's audio packet sizes.
+
+[`ChatTtsLog`](<../tts_audiobook_tool/conversation/chat_tts_log.py>) writes
+the `[chat] tts` log lines for each turn:
+
+- **chunk N start:** `wake` (why the worker chose a chunk now: `text`,
+  `recheck`, `reply done`, `ready` when text was already waiting, or `queued`
+  for streaming), `waited` (worker idle time before it), the audio `buffer`,
+  and `policy`: `normal`, or `aggressive (first generation|low buffer)` with
+  `cut` or `no safe cut` (the normal chunk was sent).
+- **chunk N done:** `audio`, `synth`, their ratio `rtf`, `post` (processing
+  before playback), `align` (phrase STT, when it ran), then `runway` (audio
+  still buffered when the chunk was queued) or `gap>=` (how long playback
+  had already been silent, measured on the stream clock; a lower bound).
+- **hold:** buffered text the worker is not sending yet, why, and when it
+  will recheck the buffer. Logged once per reason while the worker is idle.
+- **turn summary:** chunk counts by policy outcome, audio and synthesis
+  totals, gaps, holds, and first-audio latency.
+
+[`ConversationRuntime`](<../tts_audiobook_tool/conversation/conversation.py>)
+selects the mode for each response;
+[`_ResponseEngine`](<../tts_audiobook_tool/conversation/conversation_internals.py>)
+uses it for both chunking and synthesis.
+
 ## Interaction with dialog segmentation
 
 Dialog segmentation is optional and runs after normal grouping. Its detailed behavior is documented in [dialog-segmentation.md](dialog-segmentation.md).

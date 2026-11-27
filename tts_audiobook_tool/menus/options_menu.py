@@ -116,7 +116,7 @@ class OptionsMenu:
 
             # Unload models
             items.append(MenuItem(
-                "Unload local models", on_unload,
+                "Unload local models" if remote_mode else "Unload models", on_unload,
                 superlabel="Speech-to-text model" if remote_mode and use_mlx_whisper else "",
             ))
 

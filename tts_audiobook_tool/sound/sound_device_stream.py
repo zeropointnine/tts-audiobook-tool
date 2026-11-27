@@ -379,6 +379,28 @@ class SoundDeviceStream:
             # Duration = number of samples / sample rate
             return len(self.buffer) / self.sample_rate
 
+    def silence_duration(self) -> float:
+        """
+        Seconds since the last consumed audio finished playing, by the stream
+        clock: 0 while audio is buffered or still playing, and before any
+        audio (or since clear_buffer()). Paused time counts as silence.
+
+        Read just before add_data(), it's a lower bound on the audible gap
+        before the new audio, which still needs to reach the device.
+        """
+        stream = self.stream
+        if stream is None:
+            return 0.0
+        with self.lock:
+            if len(self.buffer) or not self._anchors:
+                return 0.0
+            dac_end = self.last_audio_dac_end
+        try:
+            now = stream.time
+        except (self._portaudio_error, OSError):
+            return 0.0
+        return max(0.0, now - dac_end)
+
     @property
     def played_samples(self) -> int:
         """

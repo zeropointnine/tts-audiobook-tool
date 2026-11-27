@@ -6,6 +6,10 @@ from enum import Enum
 from tts_audiobook_tool.app_types import SegmentationStrategy
 
 
+CHAT_NON_STREAMING_MAX_WORDS_PER_SEGMENT = 20
+CHAT_STREAMING_MAX_WORDS_PER_SEGMENT = 40
+
+
 class ChatInputMode(Enum):
     MIC_IMMEDIATE = "mic_immediate"
     MIC_ENTER = "mic_enter"
@@ -26,8 +30,16 @@ class ChatInputMode(Enum):
 @dataclass(frozen=True)
 class ChunkingConfig:
     language_code: str
-    max_words: int = 40
+    streaming_tts: bool = False
     strategy: SegmentationStrategy = SegmentationStrategy.SENTENCE_PLUS
+
+    @property
+    def max_words(self) -> int:
+        return (
+            CHAT_STREAMING_MAX_WORDS_PER_SEGMENT
+            if self.streaming_tts
+            else CHAT_NON_STREAMING_MAX_WORDS_PER_SEGMENT
+        )
 
 
 @dataclass(frozen=True)

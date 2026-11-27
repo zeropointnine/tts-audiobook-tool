@@ -35,6 +35,7 @@ from tts_audiobook_tool.model_worker import (
     discard_console_output,
 )
 from tts_audiobook_tool.sound.sound_device_stream import SoundDeviceStream
+from tts_audiobook_tool.sound.sound_util import SoundUtil
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts import Tts
 
@@ -86,6 +87,14 @@ def open_chat_output_stream(
         return stream, STEREO_FALLBACK_WARNING
     stream.shut_down()
     return None, STEREO_FALLBACK_WARNING
+
+
+def _warm_up_resampler() -> None:
+    try:
+        SoundUtil.warm_up_resampler()
+    except Exception as e:
+        # Best effort: the first chunk then pays the setup cost instead
+        L.w(f"[chat] resampler warm-up failed: {e}")
 
 
 class ConversationRuntime:
@@ -141,6 +150,10 @@ class ConversationRuntime:
         return is_immediate_input_mode(self.input_mode)
 
     @property
+    def _uses_streaming_tts(self) -> bool:
+        return self.project.streaming_chat and Tts.get_info(self.project).can_stream
+
+    @property
     def should_align_output_phrases(self) -> bool:
         """Whether generated assistant audio should be re-transcribed by STT."""
         if self.phrase_stt_enabled is not None:
@@ -177,6 +190,13 @@ class ConversationRuntime:
         self._worker_touched = True
         L.i(f"[chat] initialize: mode={self.input_mode.id} inspecting TTS")
         t0 = time.monotonic()
+        if not self._uses_streaming_tts:
+            # Non-streaming chunks are resampled for playback. Take the
+            # resampler's one-time setup (~1s) off the first chunk's latency,
+            # while the worker initializes.
+            threading.Thread(
+                target=_warm_up_resampler, name="chat-resampler-warm-up", daemon=True
+            ).start()
         # Warm up through the shared generation business logic so chat emits
         # the same worker init output ("Warming up models...", the STT model's
         # own init line) that the generation session shows.
@@ -209,10 +229,9 @@ class ConversationRuntime:
             raise RuntimeError(reset_error)
         L.i(f"[chat] initialize: worker ready in {time.monotonic() - t0:.1f}s")
 
-        use_streaming = Tts.get_info(self.project).can_stream and self.project.streaming_chat
         sample_rate = (
             Tts.get_model_support(self.project).get_output_sample_rate(self.project)
-            if use_streaming
+            if self._uses_streaming_tts
             else APP_SAMPLE_RATE
         )
         # Stereo only for the room reverb stereo effect (the response engine
@@ -307,7 +326,7 @@ class ConversationRuntime:
                 state=self.state,
                 chunking_config=ChunkingConfig(
                     language_code=self.project.language_code,
-                    max_words=self.project.max_words,
+                    streaming_tts=self._uses_streaming_tts,
                 ),
                 stt_variant=self.prefs.stt_variant,
                 stt_config=self.prefs.stt_config,

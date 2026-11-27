@@ -294,7 +294,7 @@ def test_local_options_order(monkeypatch, model_id, has_gpu, use_mlx_whisper):
         if has_gpu:
             model_labels.append("TTS model - Force CPU (currently: False default)")
         model_labels.append("TTS model - About Chatterbox TTS")
-    model_labels.append("Unload local models")
+    model_labels.append("Unload models")
     various_start = model_start + len(model_labels)
     assert labels[model_start:various_start] == model_labels
     assert items[various_start].superlabel == "Various"

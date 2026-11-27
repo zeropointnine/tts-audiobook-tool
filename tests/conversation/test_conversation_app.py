@@ -107,9 +107,9 @@ def test_app_initializes_after_mount_and_has_fixed_shell() -> None:
             assert isinstance(title, Text)
             assert title.plain == "Voice chat"
             assert str(title.spans[0].style) == "#ffaa44"
-            exit_line = app.query_one("#header-line-1", Static).content
+            exit_line = app.query_one("#escape-hint", Static).content
             assert isinstance(exit_line, Text)
-            assert exit_line.plain == "- Press [ESC] to interrupt/close"
+            assert exit_line.plain == "Press [ESC] to close"
             assert str(exit_line.spans[0].style) == "#888888"
             assert app.query_one("#conversation-input-area").size.height == 3
             # The worker emitted no initialization console output, so there
@@ -199,9 +199,9 @@ def test_microphone_immediate_header_matches_content_app_conventions() -> None:
             assert isinstance(title, Text)
             assert title.plain == "Voice chat"
             assert str(title.spans[0].style) == "#ffaa44"
-            exit_line = app.query_one("#header-line-1", Static).content
+            exit_line = app.query_one("#escape-hint", Static).content
             assert isinstance(exit_line, Text)
-            assert exit_line.plain == "- Press [ESC] to interrupt/close"
+            assert exit_line.plain == "Press [ESC] to close"
             assert str(exit_line.spans[0].style) == "#888888"
 
     run(exercise())
@@ -226,14 +226,15 @@ def test_mic_phrase_header_matches_content_app_conventions() -> None:
             assert app.input_area.level_meter.content == "████████  -5 dB"
             lines = [
                 app.query_one(f"#header-line-{index}", Static).content
-                for index in range(4)
+                for index in range(3)
             ]
+            lines.append(app.query_one("#escape-hint", Static).content)
             assert all(isinstance(line, Text) for line in lines)
             assert [line.plain for line in lines] == [
                 "Voice chat",
                 "Speak into the microphone to build your prompt",
                 "- Press [ENTER] to submit  - [LEFT/RIGHT/DEL] Edit transcribed chunks",
-                "- Press [ESC] to interrupt/close",
+                "Press [ESC] to close",
             ]
             assert str(lines[0].spans[0].style) == "#ffaa44"
             assert all(str(line.spans[0].style) == "#888888" for line in lines[1:])
@@ -556,11 +557,14 @@ def test_ctrl_c_cancels_initialization_then_next_key_exits(
                     break
             assert runtime.initialization_started.is_set()
             assert app.phase == ConversationPhase.INITIALIZING
+            hint = app.query_one("#escape-hint", Static)
+            assert str(hint.content) == ""
 
             await pilot.press("ctrl+c")
             await pilot.pause()
             assert runtime.cancel_started.wait(1.0)
             assert app.phase == ConversationPhase.CANCELLING_INITIALIZATION
+            assert str(hint.content) == ""
             assert [entry.raw_content for entry in app.transcript.entries] == [
                 f"{COL_DIM_ITALICS}\nCancelling..."
             ]
@@ -579,6 +583,7 @@ def test_ctrl_c_cancels_initialization_then_next_key_exits(
                 if app.phase == ConversationPhase.INITIALIZATION_CANCELLED:
                     break
             assert app.phase == ConversationPhase.INITIALIZATION_CANCELLED
+            assert str(hint.content) == "Press [ESC] to close"
             assert runtime.cancel_calls == 1
             expected_contents = [
                 f"{COL_DIM_ITALICS}\nCancelling...",
@@ -603,8 +608,12 @@ def test_ctrl_c_cancels_initialization_then_next_key_exits(
 
 
 class FakeDelayedInterruptRuntime(FakeRuntime):
-    def __init__(self) -> None:
+    def __init__(self, *, mic_enter: bool) -> None:
         super().__init__()
+        if mic_enter:
+            self.input_mode = ChatInputMode.MIC_ENTER
+            self.is_text_input = False
+            self.is_microphone_input = True
         self.interrupt_started = threading.Event()
         self.interrupt_can_return = threading.Event()
 
@@ -615,38 +624,40 @@ class FakeDelayedInterruptRuntime(FakeRuntime):
         self.interrupt_can_return.wait(2.0)
 
 
-def test_escape_shows_italic_waiting_message_until_response_finishes() -> None:
+@pytest.mark.parametrize("mic_enter", [False, True])
+def test_escape_shows_waiting_on_second_header_line_until_response_finishes(mic_enter: bool) -> None:
     async def exercise() -> None:
-        runtime = FakeDelayedInterruptRuntime()
+        runtime = FakeDelayedInterruptRuntime(mic_enter=mic_enter)
         app = ConversationTextualApp(make_state(), runtime=runtime)  # type: ignore[arg-type]
         async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause()
-            await pilot.pause()
+            await wait_until(pilot, lambda: app.phase == ConversationPhase.AWAITING_INPUT)
             app._submit(PromptSubmission("hello"))
             await pilot.pause()
             assert app.phase == ConversationPhase.RESPONDING
+            hint = app.query_one("#escape-hint", Static)
+            assert str(hint.content) == "Press [ESC] to interrupt"
+            header = app.query_one("#header")
+            second_line = header.query_one("#header-line-1", Static) if mic_enter else hint
+            original_instruction = str(second_line.content)
 
             await pilot.press("escape")
-            await pilot.pause()
-            assert runtime.interrupt_started.wait(1.0)
+            await wait_until(pilot, runtime.interrupt_started.is_set)
             assert app.phase == ConversationPhase.RESPONDING
+            # Even with extra mic instructions, the status replaces the second row.
+            assert second_line.region.y == header.region.y + 1
+            assert second_line.content == Text.from_ansi(f"{Ansi.RESET}{COL_DIM_ITALICS}Please wait...")
+            if mic_enter:
+                assert str(hint.content) == ""
             assert not app.input_area.prefix.display
-            assert (
-                app.input_area.disabled_view.region.x == app.input_area.region.x
-            )
-            assert app.input_area.has_class("is-waiting")
-            waiting = app.input_area.disabled_view.content
-            assert isinstance(waiting, Text)
-            assert waiting.plain == "Please wait"
-            assert str(waiting.style) == "italic"
+            assert app.input_area.disabled_view.display
+            assert app.input_area.disabled_view.content == ""
 
             runtime.interrupt_can_return.set()
             runtime.release.set()
-            for _ in range(100):
-                await pilot.pause()
-                if app.phase == ConversationPhase.AWAITING_INPUT:
-                    break
-            assert app.phase == ConversationPhase.AWAITING_INPUT
+            await wait_until(pilot, lambda: app.phase == ConversationPhase.AWAITING_INPUT)
+            assert str(hint.content) == "Press [ESC] to close"
+            if mic_enter:
+                assert str(second_line.content) == original_instruction
             assert not app.input_area.disabled_view.display
 
     run(exercise())
@@ -908,6 +919,8 @@ def test_runtime_initialization_failure_can_exit(exit_key) -> None:
         app = ConversationTextualApp(make_state(), runtime=runtime)  # type: ignore[arg-type]
         async with app.run_test(size=(60, 18)) as pilot:
             await wait_until(pilot, lambda: app.phase == ConversationPhase.FAILED)
+            hint = app.query_one("#escape-hint", Static)
+            assert str(hint.content) == "Press [ESC] to close"
             assert any(
                 entry.error and "output device disappeared" in entry.raw_content
                 for entry in app.transcript.entries

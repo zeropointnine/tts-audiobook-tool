@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import os
 import queue
-import re
 import threading
 import time
-from typing import Callable, Protocol
+from dataclasses import dataclass, replace
+from typing import Callable, Iterator, Literal, Protocol
 
 import numpy as np
 
 from tts_audiobook_tool.app_types import Sound, SttConfig, SttVariant
 from tts_audiobook_tool.constants import *
+from tts_audiobook_tool.conversation.chat_tts_log import ChatTtsLog
 from tts_audiobook_tool.conversation.conversation_types import ChunkingConfig, ResponseSnapshot
 from tts_audiobook_tool.app_types.force_align_util import ForceAlignUtil
 from tts_audiobook_tool.conversation.llm_session import LlmSession
@@ -32,6 +33,39 @@ from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.app_types.timed_phrase import TimedPhrase
 from tts_audiobook_tool.transcriber import Transcriber
 from tts_audiobook_tool.util import make_error_string
+
+
+CHAT_LOW_AUDIO_BUFFER_SECONDS = 2.0
+# While the worker holds text back with enough audio buffered, it rechecks
+# this long after the buffer is expected to cross the threshold
+_LOW_BUFFER_RECHECK_MARGIN_SECONDS = 0.05
+_ChunkSource = Literal["llm stream", "final flush"]
+# Non-streaming wake-ups for the TTS worker, which chunks the text buffer itself:
+# "text" means new LLM text, "final flush" means the LLM reply is complete
+_BufferSignal = Literal["text", "final flush"]
+# Minimum size of a first chunk, and of any aggressive prefix
+_MIN_EARLY_CHUNK_WORDS = 5
+# Why the aggressive chunking policy applies; no trigger means the normal policy
+_AggressiveTrigger = Literal["first generation", "low buffer"]
+# Why the TTS worker chose a chunk now: a ready-made streaming chunk ("queued"),
+# new LLM text, a low-buffer recheck timer, the end of the reply, or the
+# previous chunk finishing with text already waiting ("ready")
+_WorkerWake = Literal["queued", "text", "recheck", "reply done", "ready"]
+
+
+@dataclass(frozen=True)
+class _TtsChunk:
+    text: str
+    reason: Reason
+    source: _ChunkSource = "llm stream"
+    trigger: _AggressiveTrigger | None = None
+    # With a trigger: whether a safe phrase prefix was found. If not, the
+    # chunk is the normal one.
+    cut: bool = False
+
+
+def _word_count(chunks: list[_TtsChunk]) -> int:
+    return sum(len(chunk.text.split()) for chunk in chunks)
 
 
 class ResponseUi(Protocol):
@@ -196,7 +230,14 @@ class _ResponseEngine:
         # so an interrupt requested before run() (or during construction
         # races) persists into the turn instead of being wiped by run().
         self.state_lock = threading.Lock()
-        self.tts_q: queue.Queue[tuple[str, Reason] | None] = queue.Queue()
+        self.tts_q: queue.Queue[_TtsChunk | _BufferSignal | None] = queue.Queue()
+        # At most one "text" signal waits in tts_q; the worker clears this on taking it
+        self._text_signal_queued = False
+        # Set when the LLM reply is complete: all buffered text is then confirmed
+        self._llm_text_done = False
+        # Why the worker took its current chunk (see _WorkerWake), for the log
+        self.worker_wake: _WorkerWake = "queued"
+        self.tts_log = ChatTtsLog()
         self.interrupt_requested = threading.Event()
         self.spoken_segments: list[tuple[str, int, int]] = []
         self.saved_turn_sounds: list[Sound] = []
@@ -208,8 +249,6 @@ class _ResponseEngine:
         self.llm_content_received = False
         self.first_audio_latency_logged = False
         self.output_turn_tts_started_at: float | None = None
-        self.output_turn_tts_mode: str | None = None
-        self.output_turn_tts_preview_text: str = ""
         # Room reverb (voice 0's setting; see Project.get_voice_chat_room_reverb),
         # created lazily on the TTS worker thread. One per turn: an
         # interrupted turn clears the buffered audio, so a tail carried over
@@ -354,12 +393,12 @@ class _ResponseEngine:
             self.spoken_segments = []
             self.pending_sentences = []
             self.llm_content_received = False
+            self._llm_text_done = False
         self.saved_turn_sounds = []
         self.playback_done = False
         self.first_audio_latency_logged = False
         self.output_turn_tts_started_at = None
-        self.output_turn_tts_mode = None
-        self.output_turn_tts_preview_text = ""
+        self.tts_log = ChatTtsLog()
 
         self.worker = threading.Thread(target=self.tts_worker, daemon=True)
         self.worker.start()
@@ -379,21 +418,7 @@ class _ResponseEngine:
                     interrupt_event=self.interrupt_requested,
                     on_reasoning=self.on_reasoning_chunk,
                 )
-            L.i(
-                f"[chat] engine: response text ready in {time.monotonic() - t0:.1f}s,"
-                f" flushing {len(self.pending_sentences)} pending chunk(s) to TTS"
-            )
-
-            final_text = ""
-            with self.state_lock:
-                if self.tts_buffer.strip():
-                    final_text = self.tts_buffer
-                    self.pending_sentences.append(self.tts_buffer)
-                self.tts_buffer = ""
-                self.render_buffer = ""
-            if final_text:
-                self.tts_q.put((final_text, Reason.SENTENCE))
-            self.tts_q.put(None)
+            self._finish_llm_text(time.monotonic() - t0)
             self.worker.join()
             L.i(f"[chat] engine: TTS worker done in {time.monotonic() - t0:.1f}s, waiting for playback")
             wait_logged = time.monotonic()
@@ -420,17 +445,128 @@ class _ResponseEngine:
             L.i(f"[chat] engine: aborting response (failed={llm_failed}, interrupted={was_interrupted})")
             self._settle_interrupted_turn()
 
+        self.tts_log.summary(interrupted=llm_failed or was_interrupted)
         self.playback_done = True
         if not llm_failed and not was_interrupted:
             self.save_chat_output_if_needed()
         L.i(f"[chat] engine: turn complete in {time.monotonic() - t0:.1f}s")
 
-    def tts_worker(self) -> None:
+    def _finish_llm_text(self, elapsed: float) -> None:
+        if not self.chunking_config.streaming_tts:
+            # The text stays in the buffer; the worker chunks the confirmed
+            # tail one chunk at a time.
+            with self.state_lock:
+                self._llm_text_done = True
+                has_tail = bool(self.tts_buffer.strip())
+                self.render_buffer = self.tts_buffer if has_tail else ""
+            L.i(
+                f"[chat] engine: response text ready in {elapsed:.1f}s, "
+                + ("deferring final chunk selection to TTS" if has_tail else "no final text to flush")
+            )
+            self.tts_q.put("final flush" if has_tail else None)
+            return
+
+        with self.state_lock:
+            final_chunks = self.segment_text_to_chunks(
+                self.tts_buffer, self.chunking_config, source="final flush"
+            )
+            self.pending_sentences.extend(chunk.text for chunk in final_chunks)
+            self.tts_buffer = ""
+            self.render_buffer = ""
+        L.i(
+            f"[chat] engine: response text ready in {elapsed:.1f}s,"
+            f" flushing {len(final_chunks)} final chunk(s) to TTS"
+        )
+        for chunk in final_chunks:
+            self.tts_q.put(chunk)
+        self.tts_q.put(None)
+
+    def _take_buffered_chunk(self) -> tuple[_TtsChunk | None, float | None]:
+        """Choose the next non-streaming chunk from the text buffer.
+
+        Called by the worker when it's about to synthesize, so the choice uses
+        the current audio buffer reading. Returns the chunk (or None if the
+        text should wait) and, when the text waits only because enough audio
+        is buffered, how many seconds until a low-buffer recheck.
+        """
+        with self.state_lock:
+            if self.interrupt_requested.is_set() or not self.tts_buffer.strip():
+                return None, None
+            final = self._llm_text_done
+            first_generation = not self.spoken_segments and not self.pending_sentences
+            buffer_duration = None if first_generation else self.sound_stream.buffer_duration
+            chunk, self.tts_buffer = self.select_buffered_chunk(
+                self.tts_buffer, self.chunking_config,
+                final=final, buffer_duration=buffer_duration,
+            )
+            if chunk is not None:
+                self.pending_sentences.append(chunk.text)
+                self.render_buffer = (
+                    self.tts_buffer if final
+                    else self.make_buffer_preview(self.tts_buffer, self.chunking_config)
+                )
+                return chunk, None
+            buffered_words = len(self.tts_buffer.split())
+
+        # Held: only mid-stream, as the final policy always takes a chunk
+        trigger = self.aggressive_trigger(buffer_duration)
+        recheck_after = None
+        if trigger is None:
+            waiting_for = "a sentence end"
+            assert buffer_duration is not None
+            recheck_after = (
+                buffer_duration - CHAT_LOW_AUDIO_BUFFER_SECONDS + _LOW_BUFFER_RECHECK_MARGIN_SECONDS
+            )
+        elif trigger == "first generation":
+            waiting_for = f"{_MIN_EARLY_CHUNK_WORDS} confirmed words or a safe cut"
+        else:
+            waiting_for = "a sentence end or a safe cut"
+        self.tts_log.hold(waiting_for, trigger, buffer_duration, buffered_words, recheck_after)
+        return None, recheck_after
+
+    def _iter_tts_chunks(self) -> Iterator[_TtsChunk]:
+        """Yield the TTS worker's chunks in order.
+
+        Streaming TTS chunks arrive ready-made in tts_q. Non-streaming text
+        stays in tts_buffer until the worker is ready for it, and tts_q only
+        carries signals that it changed.
+        """
+        recheck_after: float | None = None
         while True:
-            item = self.tts_q.get()
+            try:
+                item = self.tts_q.get(timeout=recheck_after)
+                wake: _WorkerWake = "reply done" if item == "final flush" else "text"
+            except queue.Empty:
+                item = "text"  # the audio buffer may have run low meanwhile
+                wake = "recheck"
             if item is None:
-                break
-            text, reason = item
+                return
+            if isinstance(item, _TtsChunk):
+                self.worker_wake = "queued"
+                yield item
+                continue
+            if item == "text":
+                with self.state_lock:
+                    self._text_signal_queued = False
+            try:
+                while True:
+                    chunk, recheck_after = self._take_buffered_chunk()
+                    if chunk is None:
+                        break
+                    self.worker_wake = wake
+                    yield chunk
+                    wake = "ready"
+            except Exception as exc:
+                error = make_error_string(exc)
+                L.e(f"[chat] engine: text chunking failed: {error}")
+                self.ui.println(f"[TTS chunking error: {error}]")
+                return
+            if item == "final flush":
+                return
+
+    def tts_worker(self) -> None:
+        for item in self._iter_tts_chunks():
+            text, reason = item.text, item.reason
             if self.interrupt_requested.is_set():
                 # Cancellation cleanup belongs to run(), after this worker exits.
                 continue
@@ -443,10 +579,14 @@ class _ResponseEngine:
                 if self.output_turn_tts_started_at is None:
                     self.output_turn_tts_started_at = time.monotonic()
 
-                if Tts.get_info(self.project).can_stream and self.project.streaming_chat:
+                streaming = self.chunking_config.streaming_tts
+                self.tts_log.chunk_start(
+                    text=text, source=item.source, trigger=item.trigger, cut=item.cut,
+                    wake=self.worker_wake, buffer=self.sound_stream.buffer_duration,
+                )
+                if streaming:
                     streamed_segment_idx: int | None = None
                     first_audio_callback_registered = False
-                    self.log_tts_inference_start(mode="streaming", text=text)
 
                     def on_segment_range(start: int, end: int) -> None:
                         nonlocal streamed_segment_idx, first_audio_callback_registered
@@ -455,9 +595,6 @@ class _ResponseEngine:
                             and not self.first_audio_latency_logged
                         ):
                             first_audio_callback_registered = True
-                            self.output_turn_tts_mode = "streaming"
-                            if not self.output_turn_tts_preview_text:
-                                self.output_turn_tts_preview_text = text
                             self.sound_stream.set_first_audio_output_callback(
                                 start,
                                 self.log_tts_first_audio_latency,
@@ -497,6 +634,7 @@ class _ResponseEngine:
                         continue
 
                     if err is not None:
+                        self.tts_log.chunk_failed(err)
                         self._reset_chat_session("TTS recovery")
                         if not self.interrupt_requested.is_set():
                             self.ui.println(
@@ -514,6 +652,7 @@ class _ResponseEngine:
                     if saved_sound is not None:
                         self.saved_turn_sounds.append(saved_sound)
                     start, end = stream_range
+                    self.tts_log.audio_queued((end - start) / self.sound_stream.sample_rate)
                     with self.state_lock:
                         if self.pending_sentences and self.pending_sentences[0] == text:
                             self.pending_sentences.pop(0)
@@ -525,9 +664,9 @@ class _ResponseEngine:
                                 start,
                                 end,
                             )
+                    self.tts_log.chunk_done()
                     continue
 
-                self.log_tts_inference_start(mode="non-streaming", text=text)
                 result, tts_error = ModelWorker.synthesize_chat_blocking(
                     self.state,
                     text,
@@ -536,11 +675,13 @@ class _ResponseEngine:
                     interrupt_event=self.interrupt_requested,
                     console_handler=discard_console_output,
                 )
+                self.tts_log.synthesized()
                 if self.interrupt_requested.is_set():
                     # Preserve the accepted LLM text for the final transcript;
                     # only its audio generation was interrupted.
                     continue
                 if tts_error or result is None:
+                    self.tts_log.chunk_failed(tts_error or "no result")
                     if not self.interrupt_requested.is_set():
                         self.ui.println(
                             f"[TTS error: {tts_error}]"
@@ -556,6 +697,7 @@ class _ResponseEngine:
                     continue
 
                 if sound.data.size == 0:
+                    self.tts_log.chunk_failed("empty/silent output")
                     self._reset_chat_session("TTS recovery")
                     if not self.interrupt_requested.is_set():
                         self.ui.println(
@@ -598,11 +740,11 @@ class _ResponseEngine:
                 self.saved_turn_sounds.append(sound)
 
                 if not self.interrupt_requested.is_set():
+                    runway = self.sound_stream.buffer_duration
+                    silence = self.sound_stream.silence_duration()
                     start, end = self.sound_stream.add_data(sound.data)
+                    self.tts_log.audio_queued(sound.duration, runway=runway, silence=silence)
                     if not self.first_audio_latency_logged:
-                        self.output_turn_tts_mode = "non-streaming"
-                        if not self.output_turn_tts_preview_text:
-                            self.output_turn_tts_preview_text = text
                         self.sound_stream.set_first_audio_output_callback(
                             start,
                             self.log_tts_first_audio_latency,
@@ -626,11 +768,13 @@ class _ResponseEngine:
                             self.spoken_segments[segment_idx:segment_idx + 1] = (
                                 spoken_segments
                             )
+                    self.tts_log.chunk_done()
                 # On interruption, preserve accepted text; run() owns cleanup.
 
             except Exception as e:
                 interrupted = self.interrupt_requested.is_set()
                 if not interrupted:
+                    self.tts_log.chunk_failed(make_error_string(e))
                     self._reset_chat_session("TTS recovery")
                     self.ui.println(f"[TTS exception: {e}]")
                     with self.state_lock:
@@ -641,20 +785,10 @@ class _ResponseEngine:
         if self.first_audio_latency_logged or self.output_turn_tts_started_at is None:
             return
         self.first_audio_latency_logged = True
-        elapsed_ms = (time.monotonic() - self.output_turn_tts_started_at) * 1000.0
-        preview = re.sub(r"\s+", " ", self.output_turn_tts_preview_text).strip()
-        if len(preview) > 80:
-            preview = preview[:80] + "..."
-        L.i(
-            f"TTS first-audio latency ({self.output_turn_tts_mode or 'unknown'}): {elapsed_ms:.1f} ms | "
-            f"chars={len(self.output_turn_tts_preview_text)} | text='{preview}'"
-        )
-
-    def log_tts_inference_start(self, mode: str, text: str) -> None:
-        preview = re.sub(r"\s+", " ", text).strip()
-        if len(preview) > 80:
-            preview = preview[:80] + "..."
-        L.i(f"TTS inference start ({mode}) | chars={len(text)} | text='{preview}'")
+        # Called from the audio callback thread
+        elapsed = time.monotonic() - self.output_turn_tts_started_at
+        self.tts_log.first_audio_seconds = elapsed
+        L.i(f"[chat] tts first audio heard {elapsed:.2f}s after chunk 1 started")
 
     def on_reasoning_chunk(self, delta: str) -> None:
         """Show a thinking indicator while a reasoning model works before content."""
@@ -672,8 +806,6 @@ class _ResponseEngine:
         if self.interrupt_requested.is_set():
             return
 
-        to_send: list[tuple[str, Reason]] = []
-        use_streaming_tts = Tts.get_info(self.project).can_stream and self.project.streaming_chat
         with self.state_lock:
             if not self.llm_content_received:
                 L.i(f"[chat] engine: first LLM content received ({len(delta)} chars)")
@@ -683,23 +815,32 @@ class _ResponseEngine:
             ):
                 self.render_buffer = ""
             self.llm_content_received = True
-            complete_chunks, self.tts_buffer, self.render_buffer = (
-                _ResponseEngine.consume_tts_delta(
-                    tts_buffer=self.tts_buffer,
-                    delta=delta,
-                    config=self.chunking_config,
-                    has_pending_sentences=bool(self.pending_sentences),
-                    has_spoken_segments=bool(self.spoken_segments),
-                    allow_first_chunk_latency_split=not use_streaming_tts,
+            if not self.chunking_config.streaming_tts:
+                # The worker chunks the buffer when it's ready to synthesize,
+                # so each chunk's policy sees the current audio buffer.
+                self.tts_buffer += delta
+                self.render_buffer = self.make_buffer_preview(self.tts_buffer, self.chunking_config)
+                signal_worker = not self._text_signal_queued
+                self._text_signal_queued = True
+                complete_chunks = []
+            else:
+                signal_worker = False
+                complete_chunks, self.tts_buffer, self.render_buffer = (
+                    _ResponseEngine.consume_tts_delta(
+                        tts_buffer=self.tts_buffer,
+                        delta=delta,
+                        config=self.chunking_config,
+                        has_pending_sentences=bool(self.pending_sentences),
+                        has_spoken_segments=bool(self.spoken_segments),
+                    )
                 )
-            )
-            for s, reason in complete_chunks:
-                self.pending_sentences.append(s)
-                to_send.append((s, reason))
-            if to_send:
-                self.render_buffer = ""
-        for s, reason in to_send:
-            self.tts_q.put((s, reason))
+                self.pending_sentences.extend(chunk.text for chunk in complete_chunks)
+                if complete_chunks:
+                    self.render_buffer = ""
+        if signal_worker:
+            self.tts_q.put("text")
+        for chunk in complete_chunks:
+            self.tts_q.put(chunk)
 
     def save_chat_output_if_needed(self) -> None:
         if (
@@ -875,8 +1016,8 @@ class _ResponseEngine:
 
     @staticmethod
     def segment_text_to_chunks(
-        text: str, config: ChunkingConfig
-    ) -> list[tuple[str, Reason]]:
+        text: str, config: ChunkingConfig, *, source: _ChunkSource = "llm stream"
+    ) -> list[_TtsChunk]:
         groups = PhraseGrouper.text_to_groups(
             text=text,
             max_words=config.max_words,
@@ -884,13 +1025,14 @@ class _ResponseEngine:
             pysbd_lang=config.language_code,
         )
         return [
-            (group.text, group.last_reason) for group in groups if group.text.strip()
+            _TtsChunk(group.text, group.last_reason, source=source)
+            for group in groups if group.text.strip()
         ]
 
     @staticmethod
     def extract_complete_chunks(
         text: str, config: ChunkingConfig
-    ) -> tuple[list[tuple[str, Reason]], str]:
+    ) -> tuple[list[_TtsChunk], str]:
         sentences = PhraseSegmenter.string_to_sentence_strings(
             text, config.language_code
         )
@@ -904,8 +1046,18 @@ class _ResponseEngine:
     def make_stable_chunk_preview(text: str, config: ChunkingConfig) -> str:
         chunks = _ResponseEngine.segment_text_to_chunks(text, config)
         if len(chunks) >= 2:
-            return "".join(t for t, _ in chunks[:-1])
+            return "".join(chunk.text for chunk in chunks[:-1])
         return ""
+
+    @staticmethod
+    def make_buffer_preview(text: str, config: ChunkingConfig) -> str:
+        """Display text for a non-streaming buffer: confirmed sentences, then
+        the stable part of the trailing sentence."""
+        sentences = PhraseSegmenter.string_to_sentence_strings(text, config.language_code)
+        if not sentences:
+            return ""
+        confirmed = "".join(sentences[:-1])
+        return confirmed + _ResponseEngine.make_stable_chunk_preview(sentences[-1], config)
 
     @staticmethod
     def consume_tts_delta(
@@ -914,13 +1066,12 @@ class _ResponseEngine:
         config: ChunkingConfig,
         has_pending_sentences: bool,
         has_spoken_segments: bool,
-        allow_first_chunk_latency_split: bool = True,
-    ) -> tuple[list[tuple[str, Reason]], str, str]:
+    ) -> tuple[list[_TtsChunk], str, str]:
         """
-        Fold a newly streamed LLM delta into the TTS buffer.
+        Fold a newly streamed LLM delta into the TTS buffer (streaming TTS).
 
         Returns:
-        - chunks ready to send to TTS (each paired with its Reason for pause/silence)
+        - chunks ready for TTS, with pause reasons and chunking origins
         - updated tts_buffer remainder
         - render_buffer preview text
 
@@ -930,42 +1081,111 @@ class _ResponseEngine:
         to be spoken/displayed as "toask".
         """
         next_buffer = tts_buffer + delta
-        full_buffer = next_buffer
-        to_send, next_buffer = _ResponseEngine.extract_complete_chunks(
-            next_buffer, config
-        )
-
+        to_send, remainder = _ResponseEngine.extract_complete_chunks(next_buffer, config)
         is_first_chunk = not has_pending_sentences and not has_spoken_segments
-
-        if to_send:
-            if is_first_chunk and sum(len(t.split()) for t, _ in to_send) < 5:
-                # First chunk must be >= 5 words. Hold the boundary, restore full buffer.
-                to_send = []
-                next_buffer = full_buffer
-            else:
-                return to_send, next_buffer, ""
-
-        if is_first_chunk and allow_first_chunk_latency_split:
-            # Use phrase-level boundaries (commas, semicolons, etc.) rather than
-            # PhraseGrouper, which merges short sentences and would hide the
-            # boundary inside a single group. Cut at the smallest phrase prefix
-            # with >= 5 words, leaving a non-empty remainder.
-            phrases = PhraseSegmenter.text_to_phrases(
-                next_buffer,
-                max_words=config.max_words,
-                pysbd_lang=config.language_code,
-            )
-            if len(phrases) >= 2:
-                cumulative_text = ""
-                cumulative_words = 0
-                for i in range(len(phrases) - 1):
-                    cumulative_text += phrases[i].text
-                    cumulative_words += phrases[i].num_words
-                    if cumulative_words >= 5:
-                        remainder = "".join(p.text for p in phrases[i + 1 :])
-                        if remainder.strip():
-                            return [(cumulative_text, phrases[i].reason)], remainder, ""
-                        break
-
+        if to_send and not (is_first_chunk and _word_count(to_send) < _MIN_EARLY_CHUNK_WORDS):
+            return to_send, remainder, ""
+        # Nothing confirmed, or the first chunk is too short: hold the boundary
         render_buffer = _ResponseEngine.make_stable_chunk_preview(next_buffer, config)
         return [], next_buffer, render_buffer
+
+    @staticmethod
+    def select_buffered_chunk(
+        text: str,
+        config: ChunkingConfig,
+        *,
+        final: bool,
+        buffer_duration: float | None,
+    ) -> tuple[_TtsChunk | None, str]:
+        """
+        Choose the next non-streaming TTS chunk from buffered LLM text.
+
+        `buffer_duration` is the buffered audio in seconds, or None before the
+        first generation. `final` means the LLM reply is complete.
+
+        Normal chunking takes the first group of confirmed text: complete
+        sentences mid-stream (at least five words for the first generation),
+        or any text once the reply is complete. Aggressive chunking applies
+        before the first generation or below the low-buffer threshold. It
+        shortens the normal chunk to its shortest safe phrase prefix, or, when
+        nothing is confirmed, takes such a prefix from the unconfirmed text.
+
+        Returns the chunk, or None if the text should wait, and the new buffer.
+        """
+        source: _ChunkSource = "final flush" if final else "llm stream"
+        first_generation = buffer_duration is None
+        if final:
+            chunks = _ResponseEngine.segment_text_to_chunks(text, config, source=source)
+            if not chunks:
+                return None, ""
+            remainder = ""
+        else:
+            chunks, remainder = _ResponseEngine.extract_complete_chunks(text, config)
+            if first_generation and _word_count(chunks) < _MIN_EARLY_CHUNK_WORDS:
+                chunks, remainder = [], text
+
+        trigger = _ResponseEngine.aggressive_trigger(buffer_duration)
+        if trigger is not None:
+            # Shorten the next normal chunk, never cut into a later one. Without
+            # one, cut the unconfirmed text, but not within its last phrase.
+            prefix = _ResponseEngine._split_aggressive_prefix(
+                chunks[0].text if chunks else text, config, trigger,
+                source=source, growing_tail=not chunks,
+            )
+            if prefix is not None:
+                chunk, prefix_rest = prefix
+                if chunks:
+                    prefix_rest += "".join(item.text for item in chunks[1:]) + remainder
+                return chunk, prefix_rest
+
+        if not chunks:
+            return None, text
+        return (
+            replace(chunks[0], trigger=trigger),
+            "".join(item.text for item in chunks[1:]) + remainder,
+        )
+
+    @staticmethod
+    def aggressive_trigger(buffer_duration: float | None) -> _AggressiveTrigger | None:
+        """The chunking policy for a buffer reading (None before the first generation)."""
+        if buffer_duration is None:
+            return "first generation"
+        if buffer_duration < CHAT_LOW_AUDIO_BUFFER_SECONDS:
+            return "low buffer"
+        return None
+
+    @staticmethod
+    def _split_aggressive_prefix(
+        text: str, config: ChunkingConfig, trigger: _AggressiveTrigger, *,
+        source: _ChunkSource = "llm stream", growing_tail: bool = False,
+    ) -> tuple[_TtsChunk, str] | None:
+        """
+        Cut at the smallest phrase prefix that has at least five words, fits
+        the word limit, and leaves a nonempty remainder.
+
+        Phrases over the word limit come as word-count slices: every slice but
+        the last has reason WORD. With growing_tail, the text's last phrase may
+        still be growing, so none of its slices is a cut point: their
+        boundaries move as text arrives.
+        """
+        phrases = PhraseSegmenter.text_to_phrases(
+            text, max_words=config.max_words, pysbd_lang=config.language_code
+        )
+        candidates = len(phrases) - 1
+        if growing_tail:
+            while candidates > 0 and phrases[candidates - 1].reason == Reason.WORD:
+                candidates -= 1
+        cumulative_text = ""
+        cumulative_words = 0
+        for i, phrase in enumerate(phrases[:candidates]):
+            cumulative_text += phrase.text
+            cumulative_words += phrase.num_words
+            if cumulative_words > config.max_words:
+                break
+            if cumulative_words >= _MIN_EARLY_CHUNK_WORDS:
+                remainder = "".join(p.text for p in phrases[i + 1 :])
+                if remainder.strip():
+                    chunk = _TtsChunk(cumulative_text, phrase.reason, source, trigger, cut=True)
+                    return chunk, remainder
+                break
+        return None

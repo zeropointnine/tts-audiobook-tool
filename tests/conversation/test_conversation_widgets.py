@@ -213,16 +213,6 @@ def test_manual_mic_draft_rendering_and_disabled_view() -> None:
             assert not area.prefix.display
             assert area.has_class("is-inactive")
             assert area.disabled_view.content == ""
-            area.show_waiting()
-            await pilot.pause()
-            assert area.disabled_view.region.x == area.region.x
-            assert area.has_class("is-waiting")
-            waiting = area.disabled_view.content
-            assert isinstance(waiting, Text)
-            assert waiting.plain == "Please wait"
-            assert str(waiting.style) == "italic"
-            area.show_disabled()
-            assert area.disabled_view.content == ""
             area.show_microphone()
             assert not area.has_class("is-inactive")
 

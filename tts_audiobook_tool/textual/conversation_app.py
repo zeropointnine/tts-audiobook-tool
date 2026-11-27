@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, Callable, cast
+from typing import ClassVar, Callable, Literal, cast
 
 import numpy as np
 from rich.text import Text
@@ -210,12 +210,57 @@ class ConversationTextualApp(App[ConversationAppResult]):
             on_transcription_error=self._post_transcription_error,
         )
         self.header_lines = self.make_header_lines()
+        self._instruction_widgets = [
+            Static(
+                Text.from_ansi(f"{Ansi.RESET}{line}"),
+                id=f"header-line-{index}",
+                classes="header-line",
+                markup=False,
+            )
+            for index, line in enumerate(self.header_lines)
+        ]
+        self._escape_hint = Static(id="escape-hint", classes="header-line", markup=False)
 
     def _set_phase(self, phase: ConversationPhase, note: str = "") -> None:
         if self.phase is phase:
             return
         L.i(f"[chat] phase {self.phase.value} -> {phase.value}" + (f" ({note})" if note else ""))
         self.phase = phase
+        self._update_header()
+
+    def _escape_action(self) -> Literal["close", "interrupt"] | None:
+        if self.phase in (ConversationPhase.AWAITING_INPUT, ConversationPhase.FAILED):
+            return "close"
+        if (
+            self.phase == ConversationPhase.RESPONDING
+            and self.active_turn_id is not None
+            and self._interrupt_requested_turn_id != self.active_turn_id
+        ):
+            return "interrupt"
+        return None
+
+    def _update_header(self) -> None:
+        # In the cancelled phase, ESC exits via on_key like any other key.
+        action = (
+            "close"
+            if self.phase == ConversationPhase.INITIALIZATION_CANCELLED
+            else self._escape_action()
+        )
+        hint = f"{COL_DIM}Press [ESC] to {action}" if action is not None else ""
+        interrupt_pending = (
+            self.phase == ConversationPhase.RESPONDING
+            and self.active_turn_id is not None
+            and self._interrupt_requested_turn_id == self.active_turn_id
+        )
+        wait_status = f"{COL_DIM_ITALICS}Please wait..." if interrupt_pending else ""
+        # The manual mic mode has an instruction on line two; in other modes
+        # the ESC hint itself occupies that row.
+        if len(self._instruction_widgets) > 1:
+            line = wait_status or self.header_lines[1]
+            self._instruction_widgets[1].update(Text.from_ansi(f"{Ansi.RESET}{line}"))
+        else:
+            hint = wait_status or hint
+        self._escape_hint.update(Text.from_ansi(f"{Ansi.RESET}{hint}"))
 
     @property
     def transcript(self) -> ConversationTranscript:
@@ -230,39 +275,21 @@ class ConversationTextualApp(App[ConversationAppResult]):
         title = "Voice chat (echo only)" if getattr(
             self.runtime, "echo_override", False
         ) else "Voice chat"
-        match self.runtime.input_mode:
-            case ChatInputMode.TEXT:
-                return [
-                    f"{COL_ACCENT}{title}",
-                    f"{COL_DIM}- Press [ESC] to interrupt/close",
-                ]
-            case ChatInputMode.MIC_IMMEDIATE:
-                return [
-                    f"{COL_ACCENT}{title}",
-                    f"{COL_DIM}- Press [ESC] to interrupt/close",
-                ]
-            case ChatInputMode.MIC_ENTER:
-                return [
-                    f"{COL_ACCENT}{title}",
-                    f"{COL_DIM}Speak into the microphone to build your prompt",
-                    f"{COL_DIM}- Press [{COL_ACCENT}ENTER{COL_DIM}] to submit  - [LEFT/RIGHT/DEL] Edit transcribed chunks",
-                    f"{COL_DIM}- Press [ESC] to interrupt/close",
-                ]
+        lines = [f"{COL_ACCENT}{title}"]
+        if self.runtime.input_mode == ChatInputMode.MIC_ENTER:
+            lines.extend([
+                f"{COL_DIM}Speak into the microphone to build your prompt",
+                f"{COL_DIM}- Press [{COL_ACCENT}ENTER{COL_DIM}] to submit  - [LEFT/RIGHT/DEL] Edit transcribed chunks",
+            ])
+        return lines
 
     def compose(self) -> ComposeResult:
         header = Vertical(
-            *(
-                Static(
-                    Text.from_ansi(f"{Ansi.RESET}{line}"),
-                    id=f"header-line-{index}",
-                    classes="header-line",
-                    markup=False,
-                )
-                for index, line in enumerate(self.header_lines)
-            ),
+            *self._instruction_widgets,
+            self._escape_hint,
             id="header",
         )
-        header.styles.height = len(self.header_lines)
+        header.styles.height = len(self.header_lines) + 1
         yield header
         yield Rule(id="header-divider")
         yield ConversationTranscript()
@@ -761,16 +788,16 @@ class ConversationTextualApp(App[ConversationAppResult]):
                 self._submit(submission)
 
     def action_escape(self) -> None:
-        if self.phase in (ConversationPhase.AWAITING_INPUT, ConversationPhase.FAILED):
+        action = self._escape_action()
+        if action == "close":
             L.i("[chat] esc: exiting session")
             self._begin_exit()
-        elif self.phase == ConversationPhase.RESPONDING:
+        elif action == "interrupt":
             turn_id = self.active_turn_id
-            if turn_id is None or self._interrupt_requested_turn_id == turn_id:
-                return
+            assert turn_id is not None
             L.i(f"[chat] esc: interrupting turn {turn_id}")
             self._interrupt_requested_turn_id = turn_id
-            self.input_area.show_waiting()
+            self._update_header()
             # Closing an HTTP response can block until the provider releases
             # its stream. Keep that work off Textual's event loop so the
             # waiting message is painted immediately.

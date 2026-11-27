@@ -1745,10 +1745,8 @@ class ModelWorker:
         interrupt_event: threading.Event | None = None,
         console_handler: ConsoleEventHandler | None = None,
     ) -> tuple[Any | None, str]:
+        # Chunk start/completion is logged by the chat TTS log (ChatTtsLog)
         t0 = time.monotonic()
-        L.i(
-            f"[worker] chat synthesis start: streaming={streaming} chars={len(text)}"
-        )
         error = cls._start_with_console_handler(console_handler)
         if error:
             return None, error
@@ -1797,10 +1795,6 @@ class ModelWorker:
                     if on_chunk is not None:
                         on_chunk(event.data)
                 elif isinstance(event, ChatSynthesisFinished):
-                    L.i(
-                        f"[worker] chat synthesis finished in {time.monotonic() - t0:.1f}s:"
-                        f" {'ok' if not event.error else event.error}"
-                    )
                     return event.sound, event.error
                 elif isinstance(event, WorkerCommandFailed):
                     L.w(f"[worker] chat synthesis command failed: {event.message}")
