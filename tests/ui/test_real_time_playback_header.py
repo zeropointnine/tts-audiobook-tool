@@ -1,8 +1,10 @@
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.content import Content
 from textual.geometry import Size
 from textual.widgets import Rule, Static
 
+from tts_audiobook_tool.constants import COL_DIM
 from tts_audiobook_tool.textual.real_time_playback_header import (
     RealTimePlaybackHeader,
     RealTimePlaybackSourceText,
@@ -46,14 +48,15 @@ def test_header_composes_and_updates_realtime_stats() -> None:
             assert isinstance(zero_buffer, Content)
             assert len(zero_buffer.spans) > 0
 
-            header.update_stats(2, 5, 0.0, zero_buffer_is_error=False)
+            header.update_stats(2, 5, None)
             finished_buffer = header.query_one("#realtime-stats", Static).render()
             assert isinstance(finished_buffer, Content)
-            # A finished (expected) zero buffer shows the same text but is
-            # rendered dimmed rather than being flagged as an error.
-            assert str(finished_buffer) == str(zero_buffer)
+            # Once no more audio is coming and the buffer has drained, its
+            # duration is not applicable rather than an underrun.
+            assert str(finished_buffer) == "Processed: 2/5  Buffer: ----"
+            dim_placeholder = Content.from_rich_text(Text.from_ansi(f"{COL_DIM}----"))
             assert len(finished_buffer.spans) == 1
-            assert len(zero_buffer.spans) == 1
+            assert finished_buffer.spans[0].style == dim_placeholder.spans[0].style
             assert finished_buffer.spans[0].style != zero_buffer.spans[0].style
 
             header.update_hotkey("awaiting_continue")

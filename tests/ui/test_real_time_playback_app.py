@@ -184,6 +184,9 @@ def test_realtime_awaiting_continue_releases_sleep_lock(fake_worker) -> None:
 def test_p_toggles_pause_and_header_without_stealing_find_input(
     monkeypatch, fake_worker, awaiting_continue: bool
 ) -> None:
+    # Control the blink phase without changing Textual's timer clock.
+    now = 100.0
+    monkeypatch.setattr(playback_app_module, "time", SimpleNamespace(monotonic=lambda: now))
     pause_calls: list[tuple[str, bool]] = []
     monkeypatch.setattr(
         ModelWorker,
@@ -198,6 +201,7 @@ def test_p_toggles_pause_and_header_without_stealing_find_input(
     )
 
     async def exercise() -> None:
+        nonlocal now
         app = RealTimePlaybackApp(make_state(), [], None)
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -208,10 +212,20 @@ def test_p_toggles_pause_and_header_without_stealing_find_input(
                 else "Press [ESC] to interrupt"
             )
             hotkey = app.query_one("#realtime-hotkey", Static)
-            assert str(hotkey.render()) == prefix + "  - [P] to pause"
+            pause_prompt = prefix + "  - [P] to pause"
+            await wait_until(pilot, lambda: str(hotkey.render()) == pause_prompt)
             await pilot.press("p")
             assert app.is_paused
-            assert str(hotkey.render()) == prefix + "  - [P] to unpause"
+            visible = prefix + "  - [P] to unpause"
+            hidden = prefix + "  - [ ] to unpause"
+            assert str(hotkey.render()) == hidden
+            now += 0.25
+            await wait_until(pilot, lambda: str(hotkey.render()) == visible)
+            # An event-driven header refresh in the same phase must not flip it.
+            app._handle_update(RealTimePlaybackBuffer(3.0))
+            assert str(hotkey.render()) == visible
+            now += 0.25
+            await wait_until(pilot, lambda: str(hotkey.render()) == hidden)
             await pilot.press("P")
             assert not app.is_paused
             assert str(hotkey.render()) == prefix + "  - [P] to pause"
@@ -325,6 +339,11 @@ def test_app_receives_structured_progress_buffer_and_waiting_events(monkeypatch,
         "continue_realtime_playback",
         staticmethod(lambda operation_id: continued.append(operation_id) or True),
     )
+    pause_calls: list[bool] = []
+    monkeypatch.setattr(
+        ModelWorker, "set_realtime_playback_paused",
+        staticmethod(lambda _, paused: pause_calls.append(paused) or True),
+    )
 
     async def exercise() -> None:
         app = RealTimePlaybackApp(make_state(), [], None)
@@ -345,6 +364,19 @@ def test_app_receives_structured_progress_buffer_and_waiting_events(monkeypatch,
             assert any("Press" in line and "to finish" in line for line in appended_lines)
             assert app.waiting_for_continue
             assert app.prompt_mode == "awaiting_continue"
+            stats = app.query_one("#realtime-stats", Static)
+            # Finishing generation doesn't hide the remaining playback time.
+            assert str(stats.render()).endswith("s")
+            app.buffer_updated_at -= 6.0
+            app._update_header()
+            assert "Buffer: ----" in str(stats.render())
+            # A drained session can still be dismissed, but P has no job to do.
+            hotkey = str(app.query_one("#realtime-hotkey", Static).render())
+            assert "[ENTER]" in hotkey
+            assert "pause" not in hotkey
+            await pilot.press("p", "P")
+            assert not pause_calls
+            assert not app.is_paused
             rendered_status = str(
                 app.query_one("#realtime-status", Static).render()
             )
@@ -1048,6 +1080,67 @@ def test_start_impl_submits_completed_sound_when_cancelled_during_generation(
     ]
     assert len(awaiting) == 1
     assert awaiting[0].interrupted is True
+
+
+def test_double_escape_clears_playback_ui_before_worker_restart_finishes(
+    monkeypatch, fake_worker,
+) -> None:
+    # A cooperative cancel leaves buffered playback visible; a hard reset
+    # discards it without waiting for the replacement worker to start.
+    release_reset = threading.Event()
+
+    def blocking_reset() -> str:
+        release_reset.wait()
+        return ""
+
+    monkeypatch.setattr(ModelWorker, "request_cancel", staticmethod(lambda _: True))
+    monkeypatch.setattr(ModelWorker, "reset", staticmethod(blocking_reset))
+
+    async def exercise() -> None:
+        app = RealTimePlaybackApp(make_state(), [], None)
+        async with app.run_test() as pilot:
+            stats = app.query_one("#realtime-stats", Static)
+            status = app.query_one("#realtime-status", Static)
+            source = app.query_one("#realtime-source-text", Static)
+            waveform = app.query_one(RealTimePlaybackWaveform)
+            buffer = RealTimePlaybackBuffer(30.0)
+            segment = RealTimePlaybackSegmentText(0, "Playing segment", 0, 1440000, 0, b"\xff\xff")
+            try:
+                app._handle_update(buffer)
+                app._handle_update(segment)
+                await wait_until(pilot, lambda: str(waveform.render()).strip())
+                await pilot.press("escape")
+                assert app.cancel_requested
+                assert "Buffer: 0.0s" not in str(stats.render())
+                assert "Buffer: ----" not in str(stats.render())
+                assert str(source.render()) == segment.text
+                assert str(waveform.render()).strip()
+
+                await pilot.press("escape")
+                assert app.reset_in_progress
+                assert app.terminal_result is None
+                assert "Hard-resetting" in str(status.render())
+                assert "Buffer: ----" in str(stats.render())
+                assert "pause" not in str(app.query_one("#realtime-hotkey", Static).render())
+                assert not str(source.render()).strip()
+                assert not str(waveform.render()).strip()
+
+                # Late events from the terminated operation cannot revive the UI.
+                app._handle_update(buffer)
+                app._handle_update(segment)
+                app._update_header()
+                app._update_waveform()
+                assert "Buffer: ----" in str(stats.render())
+                assert not str(source.render()).strip()
+                assert not str(waveform.render()).strip()
+            finally:
+                release_reset.set()
+
+            await wait_until(pilot, lambda: app.terminal_result is not None)
+            assert app.terminal_result is not None
+            assert app.terminal_result.status is RealTimePlaybackTerminalStatus.WORKER_RESET
+
+    run(exercise())
 
 
 def test_gen_timeout_update_hard_resets_worker_even_with_cancel_pending(

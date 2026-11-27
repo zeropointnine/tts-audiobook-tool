@@ -51,9 +51,10 @@ _PROMPT_BY_MODE: dict[PromptMode, str] = {
 }
 
 
-def _pause_prompt(paused: bool) -> str:
+def _pause_prompt(paused: bool, hide_pause_key: bool = False) -> str:
     action = "unpause" if paused else "pause"
-    return f"  - [{COL_ACCENT}P{COL_DEFAULT}] to {action}"
+    key = " " if paused and hide_pause_key else "P"
+    return f"  - [{COL_ACCENT}{key}{COL_DEFAULT}] to {action}"
 
 
 def _cancel_pending_prompt() -> str:
@@ -131,26 +132,30 @@ class RealTimePlaybackHeader(Vertical):
         self,
         processed: int,
         total: int,
-        buffer_seconds: float,
-        zero_buffer_is_error: bool = True,
+        buffer_seconds: float | None,
     ) -> None:
-        buffer_value = duration_string(buffer_seconds, include_tenth=True)
-        if buffer_seconds <= 0.0:
-            # An empty buffer is an underrun while generation is still live;
-            # once the run is over (finished, cancelled, terminal) it is just
-            # the drained remainder, so it is shown dimmed.
-            buffer_color = COL_ERROR if zero_buffer_is_error else COL_DIM
+        if buffer_seconds is None:
+            buffer_value = "----"
+            buffer_color = COL_DIM
         else:
-            buffer_color = COL_OK
+            buffer_value = duration_string(buffer_seconds, include_tenth=True)
+            buffer_color = COL_OK if buffer_seconds > 0.0 else COL_ERROR
         stats = f"Processed: {processed}/{total}  Buffer: {buffer_color}{buffer_value}{COL_DEFAULT}"
         self.query_one("#realtime-stats", Static).update(Text.from_ansi(stats))
 
-    def update_hotkey(self, mode: PromptMode, paused: bool = False) -> None:
+    def update_hotkey(
+        self,
+        mode: PromptMode,
+        paused: bool = False,
+        *,
+        hide_pause_key: bool = False,
+        pause_available: bool = True,
+    ) -> None:
         text = _cancel_pending_prompt() if mode == "cancel_pending" else _PROMPT_BY_MODE[mode]
-        if mode in ("default", "awaiting_continue"):
-            text += _pause_prompt(paused)
+        if pause_available and mode in ("default", "awaiting_continue"):
+            text += _pause_prompt(paused, hide_pause_key)
         self.query_one("#realtime-hotkey", Static).update(
-            Text.from_ansi(text)
+            Text.from_ansi(text), layout=False
         )
 
 

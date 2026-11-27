@@ -39,7 +39,7 @@ from tts_audiobook_tool.textual.worker_app import (
     session_failure_result,
     worker_app_css,
 )
-from tts_audiobook_tool.worker_reset import HardResetCause
+from tts_audiobook_tool.worker_reset import HardResetCause, HardResetRequest
 
 if TYPE_CHECKING:
     from tts_audiobook_tool.app_types.phrase import PhraseGroup
@@ -101,6 +101,7 @@ class RealTimePlaybackApp(WorkerTextualApp[RealTimePlaybackModalResult]):
         self.total = 0
         self.buffer_seconds = 0.0
         self.is_paused = False
+        self._pause_started_at: float | None = None
         self.buffer_updated_at = self.started_at
         # (text, start_sample, end_sample, envelope) for each segment whose
         # audio was added to the stream; used to show which source text is
@@ -306,6 +307,15 @@ class RealTimePlaybackApp(WorkerTextualApp[RealTimePlaybackModalResult]):
     def _suppress_terminal_summary_ui(self) -> bool:
         return self.teardown_in_progress
 
+    def _begin_hard_reset(self, request: HardResetRequest) -> None:
+        # The worker owns the audio stream; its buffered audio won't survive
+        # the reset. Drop the local playback estimates before refreshing the UI.
+        self._record_buffer_duration(0.0)
+        self.spoken_segments.clear()
+        self.play_anchor = None
+        super()._begin_hard_reset(request)
+        self._update_waveform()
+
     def make_worker_reset_result(
         self,
         message: str,
@@ -351,6 +361,19 @@ class RealTimePlaybackApp(WorkerTextualApp[RealTimePlaybackModalResult]):
             else max(0.0, time.monotonic() - self.buffer_updated_at)
         )
         return max(0.0, self.buffer_seconds - elapsed_since_update)
+
+    @property
+    def _display_buffer_seconds(self) -> float | None:
+        """None when playback has stopped, not when it is waiting for more audio."""
+        seconds = self.interpolated_buffer_seconds
+        if seconds <= 0.0 and (
+            self.waiting_for_continue
+            or self.exit_after_terminal
+            or self.reset_in_progress
+            or self.terminal_result is not None
+        ):
+            return None
+        return seconds
 
     def _record_segment(self, update: RealTimePlaybackSegmentText) -> None:
         anchor = self.play_anchor
@@ -468,32 +491,38 @@ class RealTimePlaybackApp(WorkerTextualApp[RealTimePlaybackModalResult]):
         header = self.query_one(RealTimePlaybackHeader)
         header.update_memory_text()
         header.update_status(self.phase)
-        header.update_stats(
-            self.processed,
-            self.total,
-            self.interpolated_buffer_seconds,
-            zero_buffer_is_error=(
-                not self.waiting_for_continue
-                and not self.exit_after_terminal
-                and self.terminal_result is None
-            ),
-        )
+        buffer_seconds = self._display_buffer_seconds
+        header.update_stats(self.processed, self.total, buffer_seconds)
         # The source-text band renders in one uniform color, so the finished flag
         # (playhead past the last segment) no longer affects rendering.
         playing_text, _ = self._current_playing_text()
         self.query_one(RealTimePlaybackSourceText).update_playing_text(playing_text)
-        header.update_hotkey(self.prompt_mode, paused=self.is_paused)
+        # Start with a blank key; elapsed time keeps extra worker refreshes
+        # from speeding up the flash.
+        hide_pause_key = (
+            self._pause_started_at is not None
+            and int((time.monotonic() - self._pause_started_at) / self.HEADER_UPDATE_SECONDS) % 2 == 0
+        )
+        header.update_hotkey(
+            self.prompt_mode,
+            paused=self.is_paused,
+            hide_pause_key=hide_pause_key,
+            pause_available=self._can_pause_playback(buffer_seconds),
+        )
+
+    def _can_pause_playback(self, buffer_seconds: float | None) -> bool:
+        return (
+            buffer_seconds is not None
+            and self.operation_id is not None
+            and not self.reset_in_progress
+            and not self.finishing
+            and not self.teardown_in_progress
+            and self.terminal_result is None
+        )
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "toggle_pause":
-            return (
-                not self.find_active
-                and self.operation_id is not None
-                and not self.reset_in_progress
-                and not self.finishing
-                and not self.teardown_in_progress
-                and self.terminal_result is None
-            )
+            return not self.find_active and self._can_pause_playback(self._display_buffer_seconds)
         return super().check_action(action, parameters)
 
     def action_toggle_pause(self) -> None:
@@ -513,6 +542,7 @@ class RealTimePlaybackApp(WorkerTextualApp[RealTimePlaybackModalResult]):
         if self.play_anchor is not None and played_samples is not None:
             self.play_anchor = (now, played_samples, self.play_anchor[2])
         self.is_paused = paused
+        self._pause_started_at = now if paused else None
         self._update_header()
 
     def action_continue(self) -> None:
