@@ -223,7 +223,7 @@ def run_apply(
         return False
 
     # The Apply label already gives the line count
-    if not ask.ask_confirm():
+    if not ask.ask_confirm(echo_yes=True):
         return False
 
     previous = plan.apply(book)

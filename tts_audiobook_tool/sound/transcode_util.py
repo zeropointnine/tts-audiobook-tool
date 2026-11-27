@@ -63,7 +63,7 @@ class TranscodeUtil:
         printt("Will transcode the following files:")
         printt("\n".join(flac_paths))
         printt()
-        if not ask.ask_confirm():
+        if not ask.ask_confirm(echo_yes=True):
             return
 
         for flac_path in flac_paths:

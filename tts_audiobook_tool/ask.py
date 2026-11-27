@@ -140,13 +140,17 @@ def ask_enter_to_continue(value: str="", is_replacement: bool=False) -> None:
         ask_input(message)
 
 
-def ask_confirm(message: str="") -> bool:
+def ask_confirm(message: str="", *, echo_yes: bool=False) -> bool:
+    """Accept Y or y, optionally echoing it after the prompt in hotkey mode."""
     if not message:
         message = f"Press {make_hotkey_string('Y')} to confirm: "
-    inp = ask_hotkey(message)
+    key = ask_hotkey(message, lower=False)
+    confirmed = key.lower() == "y"
     if can_hotkey:
+        if confirmed and echo_yes:
+            printt(key)
         printt()
-    return inp == "y"
+    return confirmed
 
 
 def ask_error(error_message: str) -> None:

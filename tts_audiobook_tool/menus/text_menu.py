@@ -153,7 +153,7 @@ class TextMenu:
             link = text_util.make_terminal_hyperlink(epub_path, epub_path, is_file=True)
             printt(f"Source: {link}")
             printt()
-            if not ask.ask_confirm(f"Press {make_hotkey_string('Y')} to continue: "):
+            if not ask.ask_confirm(f"Press {make_hotkey_string('Y')} to continue: ", echo_yes=True):
                 return
         else:
             printt("The project's copy of the imported EPUB was not found.")
@@ -398,9 +398,9 @@ def on_select_import(state: State, item: MenuItem) -> bool:
             raise Exception("Bad value")
     MenuUtil.print_screen_heading(state, heading)
 
-    # Confirm before invalidating text-dependent project data
+    # Confirm before invalidating text-dependent project data. Manual entry opens a full-screen editor.
     confirm_message = make_text_replacement_confirm_message(state.project)
-    if confirm_message and not ask.ask_confirm(confirm_message):
+    if confirm_message and not ask.ask_confirm(confirm_message, echo_yes=item.data in ("text", "epub")):
         return False
 
     epub_path = ""
@@ -549,7 +549,7 @@ def ask_assign_dialog_voice(state: State, dialog_line_count: int) -> None:
         f"Assign the {dialog_line_count} dialog {lines_noun} to voice sample 2?\n"
         f"Press {make_hotkey_string('Y')} to confirm: "
     )
-    if not ask.ask_confirm(prompt):
+    if not ask.ask_confirm(prompt, echo_yes=True):
         return
 
     dialog_groups = [group for group in state.project.phrase_groups if group.is_dialog]

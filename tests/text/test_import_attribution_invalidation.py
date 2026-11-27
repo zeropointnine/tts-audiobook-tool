@@ -103,7 +103,10 @@ def run_import(monkeypatch, project, source, accept, save_error=""):
     monkeypatch.setattr(text_menu.MenuUtil, "print_screen_heading", lambda *_: None)
     monkeypatch.setattr(text_menu, "printt", lambda *_: None)
     monkeypatch.setattr(text_menu.ask, "ask_error", lambda msg: events.append(("error", msg)))
-    monkeypatch.setattr(text_menu.ask, "ask_confirm", lambda msg: events.append(("confirm", msg)) or accept)
+    monkeypatch.setattr(
+        text_menu.ask, "ask_confirm",
+        lambda msg, *, echo_yes: events.append(("confirm", (msg, echo_yes))) or accept,
+    )
     monkeypatch.setattr(text_menu.ask, "ask_enter_to_continue", lambda *_: None)
     monkeypatch.setattr(text_menu.hints, "show_hint_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(type(project.sound_segments), "num_generated", lambda _: 0)
@@ -134,7 +137,10 @@ def test_import_confirms_assignment_loss_before_asking_for_text(
     events = run_import(monkeypatch, project, source, accept, save_error)
     kinds = [kind for kind, _ in events]
     assert kinds[0] == "confirm"
-    message = strip_ansi_codes(cast(str, events[0][1]))
+    prompt, echo_yes = cast(tuple[str, bool], events[0][1])
+    # Only file imports continue with console output; manual entry opens the editor.
+    assert echo_yes is (source != "manual")
+    message = strip_ansi_codes(prompt)
     assert "- Saved dialog assignments (2 chunks)\n" in message
     assert "roster and voice mappings will be preserved" in message
     if not accept:

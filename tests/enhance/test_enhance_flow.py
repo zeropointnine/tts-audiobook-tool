@@ -169,7 +169,7 @@ def test_select_text_atomically_replaces_book_then_invalidates_timed_cache(tmp_p
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(source))
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "import_source_book", lambda *_args: replacement)
     monkeypatch.setattr(state.prefs, "save", lambda: "")
 
@@ -197,7 +197,7 @@ def test_failed_book_save_preserves_old_book_and_timed_cache(tmp_path: Path, mon
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(source))
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "import_source_book", lambda *_args: make_book())
     monkeypatch.setattr(state.prefs, "save", lambda: "")
     monkeypatch.setattr(enhance_flow, "save_book", lambda *_args: "disk full")
@@ -215,7 +215,7 @@ def test_transcription_heading_has_exactly_one_blank_line_before_progress(
 ) -> None:
     state, _ = prepare(tmp_path)
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: False)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: False)
 
     def show_first_progress(*_args):
         print("TRANSCRIPTION_START")
@@ -241,7 +241,7 @@ def test_transcription_success_saves_sibling_and_invalidates_timing(tmp_path: Pa
         enhance_flow.enhance_alignment, "transcribe_to_words",
         lambda *args: calls.append(args) or words,
     )
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: False)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
     silence_ui(monkeypatch)
 
@@ -262,7 +262,7 @@ def test_transcription_prompt_chains_alignment_and_output_only_if_accepted(tmp_p
     monkeypatch.setattr(enhance_flow.enhance_alignment, "transcribe_to_words", lambda *_args: words)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: (timed, False))
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda _state, _artifacts, path, _meta: outputs.append(path) or "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message: prompts.append(message) or True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message, *, echo_yes=False: prompts.append(message) or True)
     monkeypatch.setattr(enhance_flow.hints, "show_hints_if_necessary", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
     silence_ui(monkeypatch)
@@ -283,7 +283,7 @@ def test_transcription_declined_chain_saves_only_transcription(tmp_path: Path, m
     prompts: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.enhance_alignment, "transcribe_to_words", lambda *_args: [ConcreteWord(0, 0.5, "hello", 1)])
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message: prompts.append(message) or False)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message, *, echo_yes: prompts.append(message) or False)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: pytest.fail("must not align"))
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
     silence_ui(monkeypatch)
@@ -300,7 +300,7 @@ def test_transcription_chained_alignment_interruption_preserves_existing_output(
     artifacts.flat_output_path.write_bytes(b"old output")
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.enhance_alignment, "transcribe_to_words", lambda *_args: [ConcreteWord(0, 0.5, "hello", 1)])
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: ([], True))
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: pytest.fail("must not write"))
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
@@ -336,7 +336,7 @@ def test_transcription_error_preserves_previous_cache(tmp_path: Path, monkeypatc
     before = artifacts.transcription_path.read_bytes()
     errors: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         enhance_flow.enhance_alignment,
         "transcribe_to_words",
@@ -539,7 +539,7 @@ def test_manual_alignment_declines_output_and_saves_timed_phrases(tmp_path: Path
     assert save_transcription(artifacts, [ConcreteWord(0, 0.5, "hello", 1)]) == ""
     prompts: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message: prompts.append(message) or False)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message, *, echo_yes: prompts.append(message) or False)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: ([TimedPhrase("Hello.", 0, 0.5)], False))
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: pytest.fail("must not write"))
     silence_ui(monkeypatch)
@@ -558,9 +558,12 @@ def test_alignment_without_create_still_prompts_orphan_review_after_save(tmp_pat
     prompts: list[str] = []
     reviewed = []
     timed = [TimedPhrase("Hello.", 0.0, 0.5), TimedPhrase("orphan", 0.0, 0.0)]
-    def confirm(message: str) -> bool:
+    def confirm(message: str, *, echo_yes: bool=False) -> bool:
         prompts.append(message)
-        return message.startswith("Review") and review_now  # always decline Create
+        is_review = message.startswith("Review")
+        # Review opens a full-screen editor; Create prints alignment progress.
+        assert echo_yes is not is_review
+        return is_review and review_now  # always decline Create
 
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.ask, "ask_confirm", confirm)
@@ -598,7 +601,7 @@ def test_manual_alignment_yes_creates_epub_output(tmp_path: Path, monkeypatch) -
     prompts: list[str] = []
     outputs: list[Path] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message: prompts.append(message) or True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message, *, echo_yes=False: prompts.append(message) or True)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: ([TimedPhrase("Hello.", 0, 0.5)], False))
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda _state, _artifacts, path, _meta: outputs.append(path) or "")
     monkeypatch.setattr(enhance_flow.hints, "show_hints_if_necessary", lambda *_args, **_kwargs: None)
@@ -663,7 +666,7 @@ def test_align_interruption_preserves_prior_cache_and_does_not_create_output(tmp
     assert save_timed_phrases(artifacts, old) == ""
     before = artifacts.timed_phrases_path.read_bytes()
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: ([], True))
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: pytest.fail("must not write"))
     silence_ui(monkeypatch)
@@ -722,7 +725,7 @@ def test_create_existing_output_requires_confirmation(tmp_path: Path, monkeypatc
     artifacts.flat_output_path.write_bytes(b"old output")
     confirmations: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message: confirmations.append(message) or False)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda message, *, echo_yes: confirmations.append(message) or False)
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: pytest.fail("must not write"))
 
     enhance_flow.create_output(state)
@@ -739,7 +742,7 @@ def test_align_failure_and_save_failure_preserve_existing_cache(tmp_path: Path, 
     artifacts.flat_output_path.write_bytes(b"old output")
     errors: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
-    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: True)
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.ask, "ask_error", errors.append)
     monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: pytest.fail("must not write"))
     monkeypatch.setattr(enhance_flow.enhance_text, "align_book", lambda *_args: (_ for _ in ()).throw(RuntimeError("align failed")))

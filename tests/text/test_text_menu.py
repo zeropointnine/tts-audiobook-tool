@@ -378,7 +378,7 @@ def run_dialog_import(
     project = cast(SimpleNamespace, state.project)
     remaining = list(answers)
 
-    def fake_confirm(message: str) -> bool:
+    def fake_confirm(message: str, *, echo_yes: bool) -> bool:
         record["prompts"].append(strip_ansi_codes(message))
         return remaining.pop(0)
 
@@ -442,7 +442,7 @@ def test_dialog_voice_prompt_rolls_back_when_saving_fails(monkeypatch) -> None:
     errors: list[str] = []
     monkeypatch.setattr(text_menu_module.ask, "ask_error", errors.append)
     monkeypatch.setattr(text_menu_module.ProjectTextIOUtil, "save_book", lambda project: "disk full")
-    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", lambda message: True)
+    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", lambda message, *, echo_yes: True)
     monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: None)
 
     text_menu_module.ask_assign_dialog_voice(state, 1)
@@ -490,7 +490,7 @@ def run_manual_import(
     delete_calls: list[bool] = []
     commit_calls: list[dict] = []
 
-    def fake_confirm(message: str) -> bool:
+    def fake_confirm(message: str, *, echo_yes: bool) -> bool:
         confirm_calls.append(message)
         return confirm_answer
 

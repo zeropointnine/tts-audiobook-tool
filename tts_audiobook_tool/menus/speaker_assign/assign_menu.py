@@ -124,7 +124,7 @@ def assign_menu(state: State) -> None:
             return False
         printt("Existing dialog assignments will be replaced.")
         printt()
-        if not ask.ask_confirm(""):
+        if not ask.ask_confirm(echo_yes=True):
             return False
         if run_assign(state, start_over=True):
             return True
@@ -134,7 +134,7 @@ def assign_menu(state: State) -> None:
     def on_clear(_: State, __: MenuItem) -> None:
         printt("Existing dialog assignments will be deleted.")
         printt()
-        if not ask.ask_confirm(""):
+        if not ask.ask_confirm(echo_yes=True):
             return
         error = SpeakerAssignFileUtil.delete_attributions_file(state.project.dir_path)
         refresh()

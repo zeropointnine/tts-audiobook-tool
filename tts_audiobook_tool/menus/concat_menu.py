@@ -610,7 +610,7 @@ def ask_output_indices_and_make(state: State) -> None:
         print_enabled_option_confirmation_lines(state)
         printt()
 
-        b = ask.ask_confirm()
+        b = ask.ask_confirm(echo_yes=True)
         if not b:
             return
         ProjectUtil.persist_concat_files_range_string(state.project, range_string)
@@ -632,7 +632,7 @@ def ask_output_indices_and_make(state: State) -> None:
         print_enabled_option_confirmation_lines(state)
         printt()
 
-        b = ask.ask_confirm()
+        b = ask.ask_confirm(echo_yes=True)
         if not b:
             return
 

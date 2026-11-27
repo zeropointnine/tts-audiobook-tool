@@ -1454,7 +1454,7 @@ class VoiceMenuShared:
         is_only = len(voices) == 1
         if not (is_only and state.project.voice_references[index].is_default):
             printt(f"Reset {label} to default?" if is_only else f"Remove {label}?")
-            if not ask.ask_confirm():
+            if not ask.ask_confirm(echo_yes=True):
                 return False
         ProjectVoiceUtil.remove_voice_at_index_and_save(state.project, tts_type, index)
         print_feedback(f"Reset {label} to default" if is_only else f"Removed {label}")
@@ -1469,7 +1469,7 @@ class VoiceMenuShared:
         count = len(project.voice_references)
         printt(f"Clear the voice list? {make_noun('Its voice', f'All {count:,} voices', count)} "
                f"will be replaced by a single default voice.")
-        if not ask.ask_confirm():
+        if not ask.ask_confirm(echo_yes=True):
             return False
         had_sample = ProjectVoiceUtil.has_any_voice_sample(project)
         error = ProjectVoiceUtil.clear_voices_and_save(project)

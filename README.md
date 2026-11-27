@@ -105,10 +105,12 @@ The project also includes an optional stand-alone REST service that runs the app
 Check that your platform is supported:
 
 - Windows x86_64
-- Linux x86_64, aarch64 (glibc 2.28 or later)
-- macOS Apple Silicon, macOS 14 (Sonoma) or later
+- Linux x86_64
+- macOS 14 or later, Apple Silicon
 
 On Linux, in-app audio playback requires PortAudio (Debian/Ubuntu: `sudo apt install libportaudio2`).
+
+Local TTS requirements vary by model. Some require CUDA. Check the respective venv install instructions below.
 
 ### Step 2
 
@@ -143,7 +145,6 @@ Or, if you have multiple virtual environments installed, you can use `launch.py`
 
     python launch.py # searches the project root for venv subdirectories by default
     python launch.py path/to/venvs-parent-dir # searches for venv subdirectories from the given path
-
 
 
 <details>

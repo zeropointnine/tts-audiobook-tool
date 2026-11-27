@@ -99,7 +99,7 @@ def test_view_puts_stale_warning_first_and_provenance_last(monkeypatch, expanded
     lines = print_characters(monkeypatch, book, roster_file, expanded=expanded, strip=False)
 
     assert lines[:2] == [
-        f"{COL_ERROR}* {COL_DIM_ITALICS}The project text has changed since this roster was created", "",
+        f"{COL_ERROR}* {COL_DIM_ITALICS}This roster was generated from a different version of the text.", "",
     ]
     assert lines[-3:] == [
         "",

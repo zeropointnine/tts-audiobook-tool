@@ -18,14 +18,14 @@ from tts_audiobook_tool.speaker_assign.roster_util import NormalizedRoster, Rost
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.speaker_assign.utterance_util import UtteranceUtil
 from tts_audiobook_tool.state import State
+from tts_audiobook_tool.text_util import strip_ansi_codes
 from tests.speaker_assign.speaker_assign_test_support import DIALOG, make_book
 
 
 @pytest.mark.parametrize("status", ["current", "stale", "unreadable", "missing"])
 def test_roster_menu_labels_mark_only_known_stale_data(monkeypatch, status):
-    # Step 1 and the "View character/dialog results" item expose stale provenance without
-    # marking missing/unreadable data; the view item needs a saved roster, and
-    # step 1 offers "Start over" and "Clear" once one exists.
+    # Both marked items link to a submenu that explains the asterisk before
+    # the user selects an action. Missing or unreadable rosters aren't marked.
     book = make_book([('"Hello."', Reason.PHRASE_QUOTE_END, DIALOG)])
     book.segmentation_settings = book.segmentation_settings._replace(dialog_segmentation=True)
     hashes = ("old text",) if status == "stale" else UtteranceUtil.section_text_hashes(book)
@@ -37,32 +37,38 @@ def test_roster_menu_labels_mark_only_known_stale_data(monkeypatch, status):
     monkeypatch.setattr(SpeakerAssignFileUtil, "load_roster_file", lambda _: (
         "Cannot load roster" if status in ("unreadable", "missing") else roster
     ))
-    captured = []
+    menus = {}
 
-    def capture_menu(state, *, items, **kwargs):
-        expected_heading = "Auto-identify characters" if not captured else "Character roster"
-        assert kwargs["heading"] == expected_heading
-        assert kwargs["breadcrumb"] == expected_heading
-        captured.append([
-            item.label(state) if callable(item.label) else item.label
-            for item in (items(state) if callable(items) else items)
-        ])
+    def capture_menu(state, *, heading, items, subheading=None, **kwargs):
+        assert kwargs["breadcrumb"] == heading
+        menus[heading] = (items(state) if callable(items) else items, subheading)
+
+    def check_notice(heading):
+        _, subheading = menus[heading]
+        text = subheading(state) if callable(subheading) else subheading
+        notice = "* This roster was generated from a different version of the text."
+        assert (notice in strip_ansi_codes(text or "")) == (status == "stale")
 
     monkeypatch.setattr(MenuUtil, "menu", capture_menu)
     SpeakerAssignMenu.menu(state)
-    roster_menu(state)
 
+    items, _ = menus["Auto-identify characters"]
     marker = f"{COL_ERROR}*" if status == "stale" else ""
     expected_step = (
         "Step 1: Character roster" if status == "missing" else
         f"Step 1: Character roster {COL_DIM}(completed{marker}{COL_DIM})"
     )
-    assert captured[0][0] == expected_step
-    assert len(captured[0]) == (3 if status == "missing" else 4)
-    if status != "missing":
-        assert captured[0][-1] == "View character/dialog results" + marker
+    assert items[0].label(state) == expected_step
+    assert len(items) == (3 if status == "missing" else 4)
+    items[0].handler(state, items[0])
+    check_notice("Character roster")
     # An existing roster (even an unreadable one) can be replaced or cleared
-    assert captured[1] == (["Start"] if status == "missing" else ["Start over", "Clear"])
+    roster_items, _ = menus["Character roster"]
+    assert [item.label for item in roster_items] == (["Start"] if status == "missing" else ["Start over", "Clear"])
+    if status != "missing":
+        assert items[-1].label(state) == "View character/dialog results" + marker
+        items[-1].handler(state, items[-1])
+        check_notice("Character/dialog results")
 
 
 @pytest.mark.parametrize("dialog_segmentation", [False, True])
@@ -128,8 +134,29 @@ def test_roster_menu_omits_discard_notice(monkeypatch, tmp_path, has_assignments
 
     roster_menu(state)
 
+    subheading = captured[0](state) if callable(captured[0]) else captured[0]
     notice = "Re-creating the roster discards any dialog assignments from step 2."
-    assert notice not in captured[0]
+    assert notice not in subheading
+
+
+def test_stale_notice_disappears_after_clearing_roster(monkeypatch, tmp_path):
+    # Clear leaves the user in Step 1; its next redraw must reflect the deletion.
+    book = make_book([('"Hello."', Reason.PHRASE_QUOTE_END, DIALOG)])
+    project_dir = str(tmp_path)
+    state = cast(State, SimpleNamespace(project=SimpleNamespace(book=book, dir_path=project_dir)))
+    roster = RosterFile(Roster(()), section_text_hashes=("old text",))
+    assert not SpeakerAssignFileUtil.save_roster_file(project_dir, roster)
+    monkeypatch.setattr(roster_menu_module.ask, "ask_confirm", lambda *, echo_yes: True)
+
+    def clear_and_redraw(state, *, items, subheading, **kwargs):
+        notice = "* This roster was generated from a different version of the text."
+        assert notice in strip_ansi_codes(subheading(state))
+        clear = next(item for item in items(state) if item.label == "Clear")
+        assert clear.handler(state, clear) is None
+        assert notice not in strip_ansi_codes(subheading(state))
+
+    monkeypatch.setattr(MenuUtil, "menu", clear_and_redraw)
+    roster_menu(state)
 
 
 @pytest.mark.parametrize("outcome, expected", [
@@ -211,7 +238,7 @@ def test_clear_roster_deletes_roster_and_dependents_after_confirmation(monkeypat
     printed: list[str] = []
     feedback: list[str] = []
     monkeypatch.setattr(roster_menu_module, "printt", lambda s="": printed.append(s))
-    monkeypatch.setattr(roster_menu_module.ask, "ask_confirm", lambda *_: confirmed)
+    monkeypatch.setattr(roster_menu_module.ask, "ask_confirm", lambda *, echo_yes: confirmed)
     monkeypatch.setattr(roster_menu_module, "print_feedback", lambda s, **_: feedback.append(s))
 
     roster_menu_module.clear_roster(state)
@@ -265,13 +292,13 @@ def test_roster_replacement_is_confirmed_only_when_data_would_be_lost(monkeypatc
         write_dependents(tmp_path)
     monkeypatch.setattr(SpeakerAssignFileUtil, "has_roster", lambda _: existing == "roster")
     printed: list[str] = []
-    asked: list[str] = []
+    echoed: list[bool] = []
     monkeypatch.setattr(roster_menu_module, "printt", lambda s="": printed.append(s))
-    monkeypatch.setattr(roster_menu_module.ask, "ask_confirm", lambda *_: asked.append("asked") or False)
+    monkeypatch.setattr(roster_menu_module.ask, "ask_confirm", lambda *, echo_yes: echoed.append(echo_yes) or False)
 
     confirmed = roster_menu_module.confirm_roster_replacement(state)
 
     assert confirmed == (existing == "nothing")
-    assert asked == ([] if existing == "nothing" else ["asked"])
+    assert echoed == ([] if existing == "nothing" else [True])
     assert any("already exists" in line for line in printed) == (existing == "roster")
     assert any("Voice mappings from step 3" in line for line in printed) == (existing == "dependents")

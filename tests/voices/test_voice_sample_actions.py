@@ -205,7 +205,7 @@ def test_remove_requires_confirmation(monkeypatch, confirmed):
     saved = Mock(return_value="")
     monkeypatch.setattr(Project, "save", saved)
     errors, prompts, feedback = capture(monkeypatch, [])
-    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *_: confirmed)
+    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *, echo_yes: confirmed)
     assert menu.VoiceMenuShared.remove_voice_sample_from_menu(
         state, state.project.get_tts_model_type(), 1,
     ) is confirmed
@@ -282,7 +282,7 @@ def test_submenu_remove_exits_and_clears_when_no_sample_remains(monkeypatch, cou
     state = make_state(count)
     monkeypatch.setattr(Project, "save", Mock(return_value=""))
     capture(monkeypatch, [])
-    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *_: confirmed)
+    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *, echo_yes: confirmed)
     events = []
     captured = open_submenu(monkeypatch, state, 0, lambda: events.append("clear"))
     label = menu.LABEL_REMOVE_VOICE_SAMPLE if count > 1 else menu.LABEL_RESET_VOICE_SAMPLE
@@ -313,7 +313,7 @@ def test_resetting_sole_voice_with_values_confirms(monkeypatch):
     state.project.voice_references = [Voice(pan=0.5)]
     monkeypatch.setattr(Project, "save", Mock(return_value=""))
     _, prompts, _ = capture(monkeypatch, [])
-    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *_: True)
+    monkeypatch.setattr(menu.ask, "ask_confirm", lambda *, echo_yes: True)
     assert menu.VoiceMenuShared.remove_voice_sample_from_menu(state, state.project.get_tts_model_type(), 0)
     assert prompts == ["Reset Voice 1 to default?"]
     assert state.project.voice_references == [Voice()]

@@ -183,7 +183,8 @@ def select_text(state: State) -> None:
         return
 
     if artifacts.book_path.exists() and not ask.ask_confirm(
-        "Replace the existing imported source text? "
+        "Replace the existing imported source text? ",
+        echo_yes=True,
     ):
         return
 
@@ -226,7 +227,8 @@ def transcribe(state: State) -> None:
         return
     snapshot = make_enhance_state(state.prefs.enhance_audio_path)
     if snapshot.transcription_valid and not ask.ask_confirm(
-        "Replace the existing transcription? "
+        "Replace the existing transcription? ",
+        echo_yes=True,
     ):
         return
     from tts_audiobook_tool.enhance import enhance_menu
@@ -238,7 +240,8 @@ def transcribe(state: State) -> None:
     if snapshot.book is not None:
         suffix = enhance_menu.output_suffix(snapshot)
         align_when_finished = ask.ask_confirm(
-            f"When transcription is finished, perform force-alignment step and create the \"{suffix}\" file? "
+            f"When transcription is finished, perform force-alignment step and create the \"{suffix}\" file? ",
+            echo_yes=True,
         )
 
     transcribing_line = (
@@ -307,7 +310,8 @@ def align_source_text(state: State, *, create_when_finished: bool | None = None)
 
         suffix = enhance_menu.output_suffix(snapshot)
         create_when_finished = ask.ask_confirm(
-            f"Create the \"{suffix}\" file when alignment is finished? "
+            f"Create the \"{suffix}\" file when alignment is finished? ",
+            echo_yes=True,
         )
 
     alignment_line = "Performing forced alignment..."
@@ -427,7 +431,8 @@ def create_output(state: State, overwrite: bool = False) -> None:
         ask.ask_error(str(exception))
         return
     if not overwrite and destination.exists() and not ask.ask_confirm(
-        f"Replace the existing enhanced audiobook at {destination}? "
+        f"Replace the existing enhanced audiobook at {destination}? ",
+        echo_yes=True,
     ):
         return
 

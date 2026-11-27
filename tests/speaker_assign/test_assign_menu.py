@@ -82,7 +82,7 @@ def test_clear_deletes_saved_assignments_and_drops_the_item(monkeypatch, tmp_pat
     monkeypatch.setattr(SpeakerAssignFileUtil, "has_roster", lambda _: True)
     monkeypatch.setattr(assign_menu, "load_assign_data", load)
     monkeypatch.setattr(assign_menu, "printt", lambda *_: None)
-    monkeypatch.setattr(assign_menu.ask, "ask_confirm", lambda *_: True)
+    monkeypatch.setattr(assign_menu.ask, "ask_confirm", lambda *, echo_yes: echo_yes)
     feedback: list[str] = []
     monkeypatch.setattr(assign_menu, "print_feedback", lambda s, **_: feedback.append(s))
     monkeypatch.setattr(MenuUtil, "print_heading", lambda *_, **__: None)

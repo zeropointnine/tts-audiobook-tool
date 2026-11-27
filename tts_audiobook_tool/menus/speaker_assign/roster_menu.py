@@ -9,7 +9,7 @@ from tts_audiobook_tool.app_support.interrupts import Interrupts
 from tts_audiobook_tool.app_types import Book
 from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM, COL_ERROR
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
-from tts_audiobook_tool.menus.speaker_assign.characters_view import print_characters_info
+from tts_audiobook_tool.menus.speaker_assign.characters_view import make_roster_stale_notice, print_characters_info
 from tts_audiobook_tool.menus.speaker_assign.speaker_assign_menu_shared import (
     CHARS_PER_TOKEN,
     OutputUsage,
@@ -41,9 +41,14 @@ def roster_menu(state: State) -> None:
     # Computed once on entry (walks the whole book), not on every redraw
     tokens = estimate_roster_input_tokens(state.project.book)
     # Always in thousands, rounded up, as the context it needs
-    subheading = ROSTER_DESC.replace(
+    description = ROSTER_DESC.replace(
         "%1", f"{COL_ACCENT}~{math.ceil(tokens / 1000):,}k{COL_DEFAULT}"
     )
+
+    def make_subheading(state: State) -> str:
+        # Clear can delete the roster without leaving this menu.
+        notice = make_roster_stale_notice(state)
+        return f"{description}\n\n{notice}" if notice else description
 
     def items_maker(_: State) -> list[MenuItem]:
         if not SpeakerAssignFileUtil.has_roster(state.project.dir_path):
@@ -54,7 +59,7 @@ def roster_menu(state: State) -> None:
         state,
         heading="Character roster",
         items=items_maker,
-        subheading=subheading,
+        subheading=make_subheading,
         breadcrumb="Character roster",
     )
 
@@ -83,7 +88,7 @@ def confirm_roster_replacement(state: State) -> bool:
         printt("A roster already exists and will be replaced.")
     dependents.print_warnings()
     printt()
-    return ask.ask_confirm("")
+    return ask.ask_confirm(echo_yes=True)
 
 
 def on_select_roster_clear(state: State, _item: MenuItem) -> None:
@@ -98,7 +103,7 @@ def clear_roster(state: State) -> None:
     printt("The character roster will be deleted.")
     dependents.print_warnings()
     printt()
-    if not ask.ask_confirm(""):
+    if not ask.ask_confirm(echo_yes=True):
         return
     # Dependents first: they're meaningless without the roster they were made against
     error = dependents.delete(project_dir) or SpeakerAssignFileUtil.delete_roster_file(project_dir)

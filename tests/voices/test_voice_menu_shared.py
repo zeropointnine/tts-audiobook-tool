@@ -311,11 +311,11 @@ def test_clear_resets_voice_list_after_confirmation(monkeypatch):
     clear = make_items()[-1]
     assert get_string_from(state, clear.label) == voice_menu_shared.LABEL_CLEAR_VOICES
 
-    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *_: False)
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *, echo_yes: False)
     assert clear.handler(state, clear) is False
     assert len(state.project.voice_references) == 2
 
-    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *_: True)
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *, echo_yes: True)
     assert clear.handler(state, clear) is False  # The first page stays open
     assert state.project.voice_references == [Voice()]
     assert events == ["clear"]
@@ -328,7 +328,7 @@ def test_clear_restores_voice_list_when_saving_fails(monkeypatch):
     original = list(state.project.voice_references)
     errors = []
     monkeypatch.setattr(voice_menu_shared.Project, "save", lambda _: "disk full")
-    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *_: True)
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *, echo_yes: True)
     monkeypatch.setattr(voice_menu_shared.ask, "ask_error", errors.append)
 
     assert VoiceMenuShared.clear_voices_from_menu(state) is False
@@ -341,7 +341,7 @@ def test_clear_on_a_later_page_closes_it_and_the_pages_before(monkeypatch):
     state = make_clear_state(monkeypatch, [{"file_name": "", "name": f"v{i}"} for i in range(5)])
     monkeypatch.setattr(voice_menu_shared, "VOICES_PER_PAGE", 2)
     monkeypatch.setattr(voice_menu_shared.Project, "save", lambda _: "")
-    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *_: True)
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_confirm", lambda *, echo_yes: True)
     results = []
 
     def run_page(**kwargs):

@@ -345,8 +345,8 @@ def test_ask_output_indices_and_make_single_file_uses_markers_as_bookmarks_for_s
     with patch.object(
         concat_menu.ask,
         "ask_confirm",
-        side_effect=lambda: events.append("confirm") or True,
-    ), patch.object(
+        side_effect=lambda **_: events.append("confirm") or True,
+    ) as confirm_mock, patch.object(
         concat_menu.OutputRangeInfo,
         "make_single_info",
         return_value=SimpleNamespace(num_files_exist=1, num_segments=3),
@@ -373,6 +373,7 @@ def test_ask_output_indices_and_make_single_file_uses_markers_as_bookmarks_for_s
     )
     assert events.index("heading") < events.index("Will create a single AAC/M4B file:")
     assert events.index("Will create a single AAC/M4B file:") < events.index("confirm")
+    confirm_mock.assert_called_once_with(echo_yes=True)
     make_files_mock.assert_called_once_with(
         state=state,
         file_cut_indices=[],

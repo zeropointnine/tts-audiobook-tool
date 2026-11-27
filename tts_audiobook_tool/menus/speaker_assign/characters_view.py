@@ -26,14 +26,20 @@ from tts_audiobook_tool.util import printt
 
 RESULTS_HEADING = "Character/dialog results"
 VIEW_RESULTS_LABEL = "View character/dialog results"
+ROSTER_STALE_MARKER = f"{COL_ERROR}*"
+ROSTER_STALE_NOTICE = f"{ROSTER_STALE_MARKER} {COL_DIM_ITALICS}This roster was generated from a different version of the text."
 
 
 def make_roster_stale_marker(state: State) -> str:
     """Mark known stale roster data; unreadable data has no known provenance."""
     roster_file = SpeakerAssignFileUtil.load_roster_file(state.project.dir_path)
     if not isinstance(roster_file, str) and RosterUtil.is_stale(roster_file.section_text_hashes, state.project.book):
-        return f"{COL_ERROR}*"
+        return ROSTER_STALE_MARKER
     return ""
+
+
+def make_roster_stale_notice(state: State) -> str:
+    return ROSTER_STALE_NOTICE if make_roster_stale_marker(state) else ""
 
 
 def characters_menu(state: State) -> None:
@@ -60,6 +66,7 @@ def characters_menu(state: State) -> None:
             MenuItem("Summary", on_summary),
             MenuItem(f"Expanded {COL_DIM}(possible spoilers)", on_expanded),
         ],
+        subheading=make_roster_stale_notice,
         breadcrumb=RESULTS_HEADING,
     )
 
@@ -101,7 +108,7 @@ def print_characters_info(state: State, expanded: bool = False) -> bool:
             printt()
 
     if RosterUtil.is_stale(roster_file.section_text_hashes, book):
-        printt(f"{COL_ERROR}* {COL_DIM_ITALICS}The project text has changed since this roster was created")
+        printt(ROSTER_STALE_NOTICE)
         has_printed = True
 
     narration = roster.narration

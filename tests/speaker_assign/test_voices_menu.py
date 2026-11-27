@@ -273,7 +273,10 @@ def quiet_apply(monkeypatch):
     printed feedback and, after it, the confirmation prompts."""
     feedback, prompts = [], []
     monkeypatch.setattr(voices_menu, "print_feedback", lambda message, **_: feedback.append(message))
-    monkeypatch.setattr(voices_menu.ask, "ask_confirm", lambda message="": prompts.append(message) or True)
+    monkeypatch.setattr(
+        voices_menu.ask, "ask_confirm",
+        lambda message="", *, echo_yes=False: prompts.append((message, echo_yes)) or True,
+    )
     return feedback, prompts
 
 
@@ -286,7 +289,7 @@ def test_run_apply_confirms_then_sets_voices_and_saves_text(monkeypatch, quiet_a
 
     assert run_apply(state, characters("ALICE", "BOB", "CAROL"), attributions, VoiceMapFile({"ALICE": 2}))
 
-    assert prompts == [""]  # ie, ask_confirm's default message
+    assert prompts == [("", True)]  # Default confirmation message, with echo enabled.
     groups = state.project.book.flat_phrase_groups
     assert [groups[line].voice_index for line in (1, 2, 3)] == [2, 2, 1]
     assert saved == ["text"]
@@ -310,7 +313,7 @@ def test_apply_label_counts_changing_lines_of_those_covered() -> None:
 
 def test_run_apply_declined_changes_nothing(monkeypatch, quiet_apply) -> None:
     state, attributions, saved = make_apply_state()
-    monkeypatch.setattr(voices_menu.ask, "ask_confirm", lambda *args: False)
+    monkeypatch.setattr(voices_menu.ask, "ask_confirm", lambda *, echo_yes: False)
     monkeypatch.setattr(ProjectTextIOUtil, "save_book", lambda project: pytest.fail("must not save"))
 
     assert not run_apply(state, characters("ALICE", "BOB", "CAROL"), attributions, VoiceMapFile({"ALICE": 2}))

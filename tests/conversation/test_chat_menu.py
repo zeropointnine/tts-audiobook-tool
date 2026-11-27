@@ -64,6 +64,31 @@ def test_echo_override_is_orthogonal_to_chat_input_mode(monkeypatch) -> None:
     assert saves == [True, True]
 
 
+@pytest.mark.parametrize(
+    "show_menu, description",
+    [
+        (ChatMenu.save_menu, "Saves generated sound output to:"),
+        (ChatMenu.save_mic_menu, "Saves microphone input to:"),
+    ],
+)
+def test_save_menus_link_output_directory_before_it_exists(
+    monkeypatch, tmp_path, show_menu, description
+) -> None:
+    state = SimpleNamespace(
+        project=SimpleNamespace(dir_path=str(tmp_path)),
+        prefs=SimpleNamespace(chat_save=False, chat_save_mic=False),
+    )
+    options: dict = {}
+    monkeypatch.setattr(chat_menu.MenuUtil, "options_menu", lambda **kwargs: options.update(kwargs))
+
+    show_menu(state)
+
+    assert options["subheading"].splitlines() == [
+        description,
+        text_util.make_terminal_hyperlink(str(tmp_path / "chat"), is_file=True),
+    ]
+
+
 @pytest.mark.parametrize("valid", [True, False])
 def test_chat_preflight_uses_literal_scope(monkeypatch, valid) -> None:
     expected_scope = [0]

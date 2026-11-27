@@ -192,6 +192,11 @@ class ChatMenu:
         )
 
     @staticmethod
+    def _chat_output_link(state: State) -> str:
+        dir_path = os.path.join(state.project.dir_path, PROJECT_CHAT_OUTPUT_SUBDIR)
+        return text_util.make_terminal_hyperlink(dir_path, is_file=True)
+
+    @staticmethod
     def save_menu(state: State) -> None:
 
         def on_select(value: bool) -> None:
@@ -199,20 +204,10 @@ class ChatMenu:
             state.prefs.save()
             print_feedback("Set to:", state.prefs.chat_save)
 
-        dir_path = os.path.join(state.project.dir_path, PROJECT_CHAT_OUTPUT_SUBDIR)
-        if os.path.exists(dir_path):
-            path_text = text_util.make_terminal_hyperlink(dir_path, is_file=True)
-        else:
-            path_text = dir_path
-        subheading = (
-            f"Saves sound segment FLAC files generated while using LLM Chat will be saved to\n"
-            f"{path_text}"
-        )
-
         MenuUtil.options_menu(
             state=state,
             heading_text="Save output to files",
-            subheading=subheading,
+            subheading=f"Saves generated sound output to:\n{ChatMenu._chat_output_link(state)}",
             labels=["True", "False"],
             values=[True, False],
             current_value=state.prefs.chat_save,
@@ -231,7 +226,8 @@ class ChatMenu:
 
         MenuUtil.options_menu(
             state=state,
-            heading_text="Save mic input as well",
+            heading_text="Save mic input",
+            subheading=f"Saves microphone input to:\n{ChatMenu._chat_output_link(state)}",
             labels=["True", "False"],
             values=[True, False],
             current_value=state.prefs.chat_save_mic,
