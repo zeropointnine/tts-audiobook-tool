@@ -415,6 +415,14 @@ class ConversationTextualApp(App[ConversationAppResult]):
             self._fail(message.error)
             return
         assert message.result is not None
+        if message.result.tts_voice:
+            self.transcript.append_entry(
+                ConversationRole.SYSTEM,
+                Text.from_ansi(
+                    f"{COL_DIM}TTS audio will be generated using {message.result.tts_voice}"
+                ),
+                gap=True,
+            )
         for warning in message.result.warnings:
             self.transcript.append_entry(ConversationRole.SYSTEM, warning)
         if message.result.input_device:

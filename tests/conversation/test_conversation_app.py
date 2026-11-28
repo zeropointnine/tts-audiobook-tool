@@ -126,6 +126,30 @@ def test_app_initializes_after_mount_and_has_fixed_shell() -> None:
     run(exercise())
 
 
+def test_initialization_names_the_tts_voice_before_warnings() -> None:
+    # The runtime reports the voice chat synthesizes with; the app shows it
+    # once initialization finishes, ahead of the warnings and "Ready".
+    async def exercise() -> None:
+        runtime = FakeRuntime()
+        runtime.initialize = lambda console_handler=None: ConversationInitialization(  # type: ignore[method-assign]
+            ("startup warning",), "", "Voice 1 (mc-narr)"
+        )
+        app = ConversationTextualApp(make_state(), runtime=runtime)  # type: ignore[arg-type]
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            contents = [str(entry.raw_content) for entry in app.transcript.entries]
+            assert contents == [
+                "TTS audio will be generated using Voice 1 (mc-narr)",
+                "startup warning",
+                "Ready",
+            ]
+            # Followed by a blank line (bottom margin)
+            assert app.transcript.entries[0].has_class("entry-gap")
+
+    run(exercise())
+
+
 def test_echo_mode_header_initial_notice_and_response_label() -> None:
     async def exercise() -> None:
         runtime = FakeRuntime()

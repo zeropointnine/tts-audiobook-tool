@@ -219,7 +219,7 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     assert any(label.startswith(voice_menu_shared.LABEL_CROP_VOICE_SAMPLE) for label in labels)
     remove = find_item(state, menus[-1]["items"](state), voice_menu_shared.LABEL_RESET_VOICE_SAMPLE)
     assert remove.handler(state, remove) is True  # exits the voice submenu, not Voice clone
-    # The only voice was reset: one default voice, Add, voice/line selections
+    # The only voice was reset: one default voice, Add, Voice/line editor
     # and auto-assign.
     assert state.project.voice_references == [Voice()]
     assert len(main["items"](state)) == 4

@@ -914,6 +914,55 @@ def test_best_segment_word_error_count_replaces_queue_status() -> None:
     assert str(app.format_line(2)) == "00003 [generated] Line 3"
 
 
+def test_voice_column_shown_only_when_a_line_uses_a_voice_above_one() -> None:
+    # The column is decided at init: hidden when all lines use voice 1,
+    # otherwise padded to the widest label so the text stays aligned.
+    single_voice_app, _ = make_app(2)
+    assert str(single_voice_app.format_line(0)) == "00001 [generated] Line 1"
+
+    project = StubProject(
+        [
+            StubPhraseGroup("Line 1"),
+            StubPhraseGroup("Line 2", voice_index=11),
+        ],
+        StubSoundSegments({0: [StubSoundSegment("segment-0.flac")]}),
+    )
+    app = GenerateEditor(make_state(project))
+    app.load_content()
+
+    assert str(app.format_line(0)) == "00001 [generated] Voice1:  Line 1"
+    assert str(app.format_line(1)) == "00002 [         ] Voice12: Line 2"
+
+
+def test_out_of_range_voice_label_is_struck_through() -> None:
+    # Only the label of an assignment beyond the project's voices is struck
+    # (not its padding); voice 1 is the fallback and never struck.
+    project = StubProject(
+        [
+            StubPhraseGroup("Line 1"),
+            StubPhraseGroup("Line 2", voice_index=1),
+            StubPhraseGroup("Line 3", voice_index=11),
+        ],
+        StubSoundSegments({}),
+    )
+    app = GenerateEditor(make_state(project))
+    app.voice_sample_count = 2
+    app.load_content()
+
+    def struck_text(index: int) -> list[str]:
+        line = app.format_line(index)
+        return [
+            str(line)[span.start : span.end]
+            for span in line.spans
+            if isinstance(span.style, Style) and span.style.strike
+        ]
+
+    assert struck_text(0) == []
+    assert struck_text(1) == []
+    assert struck_text(2) == ["Voice12:"]
+    assert str(app.format_line(2)) == "00003 [         ] Voice12: Line 3"
+
+
 def test_failed_word_error_count_has_error_colored_asterisk() -> None:
     app, project = make_app(1)
     failed_segment = StubSoundSegment("failed.flac", num_errors=2)

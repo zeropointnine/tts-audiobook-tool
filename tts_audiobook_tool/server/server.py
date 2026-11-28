@@ -278,7 +278,7 @@ class Server:
 
             # Get and log TTS model warnings if any, now that the model instance exists
             model = Tts.get_instance_if_exists()
-            # No line assignment here (voice 1 unless auto-advancing), as in the pre-flight
+            # No line assignment here (always voice 1), as in the pre-flight
             warnings = get_run_warnings(self._project, model, None) if model else []
             for warning in warnings:
                 logger.warning(warning)

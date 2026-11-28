@@ -218,7 +218,8 @@ def make_project(model_type: TtsModelType, voices: list[tuple[str, str, str]]):
     Builds the Project the trace generates against: the voice lists land
     in the model's registry-declared voice storage, so per-voice selection
     in generate_using_project(voice_selection_index=...) picks A/B/C in
-    turn, exactly as the app's round-robin does. Requires the model type to
+    turn, as the app does when consecutive lines are assigned different
+    voices. Requires the model type to
     have been initialized first (main() calls Tts.init_local_model_type()),
     since Project's load-time normalization consults it.
     """

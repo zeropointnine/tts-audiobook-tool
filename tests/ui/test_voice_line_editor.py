@@ -129,7 +129,7 @@ def test_single_section_lists_only_phrase_group_rows() -> None:
 
 
 def test_voice_column_shows_truncated_name_and_dialog_marker() -> None:
-    # Once any voice is named, the voice column holds the first 5 characters of
+    # Once any voice is named, the voice column holds the first 6 characters of
     # each voice's name (padded blank when unnamed), then a 💬 for dialog lines
     # or matching-width blanks. Unnamed projects omit the name column entirely.
     project = StubProject(
@@ -143,9 +143,9 @@ def test_voice_column_shows_truncated_name_and_dialog_marker() -> None:
     app = make_editor(project, voice_sample_count=3)
 
     assert [str(app.format_line(index)) for index in range(3)] == [
-        "00001 [#1 Alexa]     Narration.",
-        '00002 [#2 Bo   ] 💬  "Hi."',
-        '00003 [#3      ] 💬  "Yo."',
+        "00001 [#1 Alexan]     Narration.",
+        '00002 [#2 Bo    ] 💬  "Hi."',
+        '00003 [#3       ] 💬  "Yo."',
     ]
     # Search uses the displayed label without its padding
     assert app.find_text_strings(1) == ["00002", "#2 Bo", '"Hi."']

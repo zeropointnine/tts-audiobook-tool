@@ -290,7 +290,7 @@ def test_qwen_voice_menu_has_no_model_global_instruction_controls(monkeypatch, m
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"]]
     assert not any(label.startswith(("Instructions", "Clear instructions")) for label in labels)
     # Shared voice rows may still preview this voice's instructions.
-    # The voice, Add, Clear, then Edit voice/line selections and Auto-assign
+    # The voice, Add, Clear, then Voice/line editor and Auto-assign
     # character voices (speakers are per voice).
     assert len(labels) == 5
     assert labels[-2].startswith(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)

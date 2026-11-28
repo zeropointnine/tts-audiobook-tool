@@ -34,6 +34,7 @@ from tts_audiobook_tool.model_worker import (
     ModelWorker,
     discard_console_output,
 )
+from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
 from tts_audiobook_tool.sound.sound_device_stream import SoundDeviceStream
 from tts_audiobook_tool.sound.sound_util import SoundUtil
 from tts_audiobook_tool.state import State
@@ -44,6 +45,8 @@ from tts_audiobook_tool.tts import Tts
 class ConversationInitialization:
     warnings: tuple[str, ...] = ()
     input_device: str = ""
+    # Eg "Voice 1 (mc-narr)"; "" unless the project has multiple voices
+    tts_voice: str = ""
 
 
 # After an interrupted turn's playback is cleared, frames PortAudio already
@@ -183,7 +186,9 @@ class ConversationRuntime:
                     if self.is_microphone_input
                     else ""
                 )
-                return ConversationInitialization(warnings, device)
+                return ConversationInitialization(
+                    warnings, device, self._tts_voice_description()
+                )
             if self.closing:
                 raise RuntimeError("Conversation is closing")
 
@@ -306,8 +311,22 @@ class ConversationRuntime:
             f" (llm={llm_description}, mic={'on' if transcriber is not None else 'off'})"
         )
         return ConversationInitialization(
-            tuple(inspection.warnings) + output_warnings, device
+            tuple(inspection.warnings) + output_warnings,
+            device,
+            self._tts_voice_description(),
         )
+
+    def _tts_voice_description(self) -> str:
+        """Name the voice chat synthesizes with: always voice slot 0, as chat
+        lines have no voice assignment. "" unless there are multiple voices
+        (with only one, which voice is used goes without saying)."""
+        voices = ProjectVoiceUtil.get_voice_values(
+            self.project, self.project.get_tts_model_type()
+        )
+        if len(voices) < 2:
+            return ""
+        name = self.project.voice_references[0].name.strip()
+        return f"Voice 1 ({name})" if name else "Voice 1"
 
     def create_response(
         self, on_error: Callable[[str], None] | None = None

@@ -227,7 +227,7 @@ detected dialog lines have been marked as dialog.
 
 To generate dialog using voices other than the narrator's:
 (1) Add more voice samples
-(2) Assign voices to the dialog lines: in Voices > Edit voice/line selections
+(2) Assign voices to the dialog lines: in Voices > Voice/line editor
     (press [D] to select all dialog lines), or per character using
     Voices > Auto-identify characters."""
 )

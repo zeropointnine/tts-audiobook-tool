@@ -131,18 +131,3 @@ def test_line_voice_multi_item_batch_without_explicit_voice_raises() -> None:
             [0, 1],
             ["voice-a.flac", "voice-b.flac"],
         )
-
-
-def test_line_voice_selection_is_stable_across_realtime_style_retries() -> None:
-    first = run_generation(
-        [make_phrase_group(1)],
-        [0],
-        ["voice-a.flac", "voice-b.flac"],
-    )
-    retry = run_generation(
-        [make_phrase_group(1)],
-        [0],
-        ["voice-a.flac", "voice-b.flac"],
-    )
-
-    assert first == retry == (1, "voice-1")

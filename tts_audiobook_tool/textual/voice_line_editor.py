@@ -36,11 +36,11 @@ from tts_audiobook_tool.textual.voice_select_dialog import (
 from tts_audiobook_tool.util import make_error_string
 
 # The editor title intentionally matches the voice menu item label that opens it
-TITLE_EDIT_VOICE_SELECTIONS = "Edit voice/line selections"
+TITLE_EDIT_VOICE_SELECTIONS = "Voice/line editor"
 
 # Voice column: number, truncated/padded voice name, then a dialog marker
 # (the marker column only when the text was segmented with dialog detection)
-VOICE_NAME_WIDTH = 5
+VOICE_NAME_WIDTH = 6
 
 # Character column: the line's attributed speaker id (from Auto-assign
 # character voices), truncated; only shown when any line has one

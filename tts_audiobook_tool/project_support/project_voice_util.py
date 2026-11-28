@@ -186,7 +186,7 @@ class ProjectVoiceUtil:
 
     @staticmethod
     def get_job_voice_indices(project: Project, phrase_indices: Iterable[int] | None = None) -> list[int]:
-        """Voice slots to pre-flight, without changing the list or advancing rotation.
+        """Voice slots to pre-flight (read-only).
 
         Uses the job's effective line assignments. None denotes a literal
         prompt/chat with no line assignment (slot 0); an explicitly empty job

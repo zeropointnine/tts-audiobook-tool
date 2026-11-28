@@ -40,7 +40,7 @@ LABEL_VOICE_SAMPLES_SUPERLABEL = "Voice list"
 LABEL_ADD_VOICE_SAMPLE = "Add"  # Follows the listed voices; adds a default (sample-less) voice
 LABEL_CLEAR_VOICES = "Clear"  # Follows Add; resets the list to one default voice
 LABEL_MORE_VOICES = "More voices..."  # Opens the next page of voices
-LABEL_EDIT_VOICE_SELECTIONS = "Edit voice/line selections"
+LABEL_EDIT_VOICE_SELECTIONS = "Voice/line editor"
 LABEL_AUTO_ASSIGN_CHARACTER_VOICES = "Auto-identify characters"
 
 # Per-voice submenu labels
@@ -710,7 +710,7 @@ class VoiceMenuShared:
 
     @staticmethod
     def make_voice_selection_items(state: State, tts_type: TtsModelType) -> list[MenuItem]:
-        """The closing group of every Voices menu: Edit voice/line selections
+        """The closing group of every Voices menu: Voice/line editor
         and Auto-identify characters. Added by `menu_wrapper`."""
         items: list[MenuItem] = []
         items.append(VoiceMenuShared.make_assign_voice_samples_to_text_lines_item(tts_type))

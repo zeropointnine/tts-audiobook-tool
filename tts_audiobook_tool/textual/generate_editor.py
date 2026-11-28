@@ -172,6 +172,9 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         )
         self.voice_names = [voice.name.strip() for voice in project.voice_references]
         self.all_phrase_indices: list[int] = []
+        # Width of the voice-number column; 0 hides the column (when every
+        # line is assigned voice 1). Voices aren't reassigned in this editor.
+        self.voice_column_width = 0
         self.list_items: list[GenerateListItem] = []
         self.original_queued_indices: set[int] = set()
         self.staged_queued_indices: set[int] = set()
@@ -210,6 +213,13 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
     def initialize_content(self) -> list[int]:
         """Show every phrase group and load queued flags from the project range."""
         self.all_phrase_indices = list(range(len(self.project.phrase_groups)))
+        max_voice_number = max(
+            (group.voice_index + 1 for group in self.project.phrase_groups),
+            default=1,
+        )
+        self.voice_column_width = (
+            len(self.voice_label(max_voice_number - 1)) if max_voice_number > 1 else 0
+        )
         queued_indices = ProjectUtil.get_indices_to_generate(self.project)
         self.original_queued_indices = queued_indices & set(self.all_phrase_indices)
         self.staged_queued_indices = set(self.original_queued_indices)
@@ -394,8 +404,8 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
             should_queue = phrase_index in self.staged_queued_indices
             queued_text = "Queued   " if should_queue else "         "
             queued_color = COL_ACCENT if should_queue else ""
-            return f"{COL_DIM}[{queued_color}{queued_text}{COL_DIM}]"
-        return f"{COL_DIM}[generated]"
+            return f"{COL_DEFAULT}[{queued_color}{queued_text}{COL_DEFAULT}]"
+        return f"{COL_DEFAULT}[generated]"
 
     def make_word_errors_ansi(self, segment_status: PhraseSegmentStatus) -> str:
         """Build the styled word-error marker shown at the start of phrase text."""
@@ -407,6 +417,25 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         )
         return f"{COL_DIM}[word errors: {best_segment.num_errors}{failed_marker}{COL_DIM}] "
 
+    @staticmethod
+    def voice_label(voice_index: int) -> str:
+        return f"Voice{voice_index + 1}:"
+
+    def make_voice_column_ansi(self, phrase_index: int) -> str:
+        """Build the padded voice-number column, or "" when the column is hidden.
+
+        An out-of-range assignment is struck through: generation falls back to
+        voice 1 for it (see ProjectVoiceUtil.get_effective_voice_index).
+        """
+        if not self.voice_column_width:
+            return ""
+        voice_index = self.project.phrase_groups[phrase_index].voice_index
+        label = self.voice_label(voice_index)
+        padding = " " * (self.voice_column_width - len(label) + 1)
+        if voice_index > 0 and voice_index >= self.voice_sample_count:
+            label = f"{Ansi.STRIKETHROUGH}{label}{Ansi.STRIKETHROUGH_OFF}"
+        return f"{COL_DIM}{label}{padding}"
+
     def format_line(self, index: int) -> HangingIndentText:
         list_item = self.list_items[self.phrase_indices[index]]
         if isinstance(list_item, GenerateSectionItem):
@@ -417,7 +446,11 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         phrase_index = list_item.phrase_index
         segment_status = self.get_phrase_segment_status(phrase_index)
         status_ansi = self.make_phrase_status_ansi(phrase_index, segment_status)
-        prefix_ansi = f"{COL_DIM}{self.format_line_number(phrase_index + 1)} {status_ansi} "
+        voice_ansi = self.make_voice_column_ansi(phrase_index)
+        prefix_ansi = (
+            f"{COL_DIM}{self.format_line_number(phrase_index + 1)} "
+            f"{status_ansi} {voice_ansi}"
+        )
         presentable_text = self.project.phrase_groups[phrase_index].presentable_text_lf_ansi
 
         text = Text.from_ansi(f"{prefix_ansi}{Ansi.RESET}")

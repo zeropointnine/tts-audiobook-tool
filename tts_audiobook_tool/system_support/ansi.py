@@ -46,6 +46,7 @@ class Ansi:
     ITALICS: str = "\x1b[3m"
     ITALICS_OFF: str = "\x1b[23m"
     STRIKETHROUGH: str = "\x1b[9m"
+    STRIKETHROUGH_OFF: str = "\x1b[29m"
 
     @staticmethod
     def hex(hex_color: str, is_background=False) -> str:

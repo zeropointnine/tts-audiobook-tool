@@ -1158,7 +1158,7 @@ def _model_worker_main(
                         state.project, instance
                     )
                 )
-                # Chat: no line assignment (voice 1 unless auto-advancing)
+                # Chat: no line assignment (always voice 1)
                 from tts_audiobook_tool.tts_models.voice_variation_warning import get_run_warnings
                 warnings = tuple(get_run_warnings(state.project, instance, None))
                 metadata: dict[str, object] = {}
