@@ -1049,3 +1049,71 @@ def test_non_streaming_chat_limits_reverb_mix_before_playback_and_save(monkeypat
     np.testing.assert_array_equal(aligned[0].data[len(speech):], 0)
     if channels == 2:
         np.testing.assert_allclose(played[:, 1], played[:, 0] * 0.5, atol=1e-6)
+
+
+@pytest.mark.parametrize("error", [None, "model exploded"])
+def test_streaming_segment_is_marked_inferencing_while_it_generates(monkeypatch, error) -> None:
+    # Streaming audio plays while its chunk is still generated: from its first
+    # audio the chunk is a spoken segment, and the snapshot marks it as still
+    # being inferenced until generation returns, whatever the outcome.
+    session = make_session(streaming_tts=True)
+    session.sound_stream.sample_rate = 24000
+    during = []
+
+    def fake_generate(*, on_segment_range, on_before_audio, **_kwargs):
+        during.append(session.snapshot())
+        on_before_audio()
+        on_segment_range(0, 100)
+        during.append(session.snapshot())
+        on_segment_range(0, 150)
+        return (None, None, error) if error else ((0, 150), None, None)
+
+    monkeypatch.setattr(
+        "tts_audiobook_tool.conversation.conversation_internals."
+        "ConversationStreamingTts.generate_to_sound_stream",
+        fake_generate,
+    )
+    monkeypatch.setattr(ModelWorker, "reset_chat_session_blocking", lambda **_kwargs: "")
+    text = "A sentence."
+    queue_reply(session, text)
+
+    session.tts_worker()
+
+    before_audio, after_audio = during
+    assert before_audio.pending_sentences == (text,)
+    assert before_audio.inferencing_segment is None
+    assert after_audio.pending_sentences == ()
+    assert after_audio.spoken_segments == ((text, 0, 100),)
+    assert after_audio.inferencing_segment == 0
+    final = session.snapshot()
+    assert final.inferencing_segment is None
+    assert final.spoken_segments == ((text, 0, 150),)
+
+
+def test_streaming_gaps_are_logged_within_and_between_chunks(caplog) -> None:
+    # Streamed audio is queued piece by piece, so playback can run dry inside
+    # a chunk too. The turn's first piece has nothing before it; after that,
+    # every piece queued after playback had gone silent counts as a gap.
+    from tts_audiobook_tool.conversation.chat_tts_log import ChatTtsLog
+
+    log = ChatTtsLog()
+
+    def chunk(readings: list[tuple[float, float]]) -> None:
+        log.chunk_start(text="x", source="llm stream", trigger=None, cut=False, wake="text", buffer=0.0)
+        for runway, silence in readings:
+            log.streamed_audio(runway=runway, silence=silence)
+        log.audio_queued(1.0)
+        log.chunk_done()
+
+    with caplog.at_level("INFO"):
+        chunk([(0.0, 9.0), (0.0, 0.25), (0.5, 0.0)])  # starved once mid-chunk
+        chunk([(2.0, 0.0), (0.0, 0.0)])  # buffer empty but still playing: no gap
+        chunk([(0.0, 0.1), (0.0, 0.2)])  # dry before the chunk and within it
+        log.summary(interrupted=False)
+
+    dones = [m for m in caplog.messages if " done |" in m]
+    assert "| gap>=0.25s" in dones[0]
+    assert "| runway=2.00s" in dones[1] and "gap" not in dones[1]
+    assert "| gap>=0.30s" in dones[2]
+    summary = next(m for m in caplog.messages if "turn summary" in m)
+    assert "gaps=3 (>=0.55s total, longest >=0.25s)" in summary

@@ -174,9 +174,8 @@ class ChatMenu:
             print_feedback("Streaming set to:", state.project.streaming_chat)
 
         subheading = (
-            f"{COL_DIM}Streaming outputs audio as it is generated, instead of\n"
-            "waiting for the normal full generation path to finish. This gives\n"
-            "minimal response latency, but skips the usual post-processing."
+            "The current TTS model supports streaming.\n\n"
+            f"{COL_DIM}Streaming plays audio as it's generated: lower latency,\nbut no post-processing."
         )
 
         MenuUtil.options_menu(

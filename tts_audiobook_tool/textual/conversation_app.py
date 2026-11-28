@@ -606,28 +606,20 @@ class ConversationTextualApp(App[ConversationAppResult]):
 
     @staticmethod
     def _render_snapshot(snapshot: ResponseSnapshot) -> Text:
-        """Pure function of the snapshot. Only the segment being heard is
-        highlighted; while playback is silent (before the first audio, during
-        an underrun) nothing is, since the cursor position then marks where
-        playback stopped, which is also the start of the next segment."""
+        """Pure function of the snapshot. Two independent cues: the segment
+        being heard is highlighted (default color, else dim), and the text
+        being inferenced is bold italic. Non-streaming, that's the first
+        pending sentence; streaming, a segment's audio plays while it's
+        inferenced, so it can be both."""
         result = Text()
-        position = snapshot.play_position_samples
-        active_index = (
-            None
-            if snapshot.playback_done or not snapshot.playback_audible
-            else next(
-                (
-                    index
-                    for index, (_text, start, end) in enumerate(
-                        snapshot.spoken_segments
-                    )
-                    if start <= position < end
-                ),
-                None,
-            )
-        )
+        active_index = ConversationTextualApp._active_segment_index(snapshot)
         for index, (text, _start, _end) in enumerate(snapshot.spoken_segments):
-            style = STYLE_DEFAULT if index == active_index else STYLE_DIM
+            color = STYLE_DEFAULT if index == active_index else STYLE_DIM
+            style = (
+                f"bold italic {color}"
+                if index == snapshot.inferencing_segment
+                else color
+            )
             result.append(text, style=style)
         for index, text in enumerate(snapshot.pending_sentences):
             style = f"bold italic {STYLE_DIM}" if index == 0 else STYLE_DIM
@@ -635,6 +627,37 @@ class ConversationTextualApp(App[ConversationAppResult]):
         if snapshot.render_buffer:
             result.append(snapshot.render_buffer, style=STYLE_DIM)
         return result
+
+    @staticmethod
+    def _active_segment_index(snapshot: ResponseSnapshot) -> int | None:
+        """The segment being heard, if any.
+
+        While playback is silent (before the first audio, during an underrun)
+        nothing is, since the cursor position then marks where playback
+        stopped, which is also the start of the next segment. The exception is
+        a streaming segment starved mid-generation: playback stopped inside it,
+        at the tip of its queued audio, and resumes there once more arrives,
+        so it stays highlighted rather than flickering with each underrun.
+        """
+        if snapshot.playback_done:
+            return None
+        position = snapshot.play_position_samples
+        segments = snapshot.spoken_segments
+        if not snapshot.playback_audible:
+            index = snapshot.inferencing_segment
+            if index is not None and index < len(segments):
+                _text, start, end = segments[index]
+                if start < position <= end:
+                    return index
+            return None
+        return next(
+            (
+                index
+                for index, (_text, start, end) in enumerate(segments)
+                if start <= position < end
+            ),
+            None,
+        )
 
     def on_response_finished_message(self, message: ResponseFinishedMessage) -> None:
         if (

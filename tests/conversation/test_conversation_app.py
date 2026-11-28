@@ -877,6 +877,72 @@ def test_render_snapshot_highlights_nothing_while_playback_is_silent() -> None:
     assert colors(audible=True) == [dim, Color.default()]
 
 
+def _segment_styles(snapshot: ResponseSnapshot) -> list:
+    from rich.style import Style
+
+    text = ConversationTextualApp._render_snapshot(snapshot)
+    return [
+        Style.parse(style) if isinstance(style, str) else style
+        for _start, _end, style in text.spans
+    ]
+
+
+@pytest.mark.parametrize("position", [50, 150], ids=["heard", "not-heard"])
+def test_render_snapshot_inferencing_segment_is_italic_whether_heard_or_not(position) -> None:
+    from rich.color import Color
+
+    # Streaming: the second segment still generates while the first plays (or
+    # while itself plays). Being heard and being inferenced are separate cues.
+    styles = _segment_styles(
+        ResponseSnapshot(
+            spoken_segments=(("First.", 0, 100), ("Second.", 100, 200)),
+            inferencing_segment=1,
+            play_position_samples=position,
+            playback_audible=True,
+            render_buffer="",
+            llm_content_received=True,
+        )
+    )
+
+    first, second = styles
+    assert not first.italic
+    assert second.italic and second.bold
+    heard = Color.default()
+    dim = Color.parse(STYLE_DIM)
+    assert (first.color, second.color) == ((heard, dim) if position == 50 else (dim, heard))
+
+
+def test_render_snapshot_keeps_starved_inferencing_segment_highlighted() -> None:
+    from rich.color import Color
+
+    # Playback ran dry at the tip of a segment still being generated: it
+    # resumes there, so the segment stays highlighted instead of flickering.
+    # A finished segment whose end playback rests at is not highlighted.
+    segments = (("First.", 0, 100), ("Second.", 100, 200))
+
+    def colors(inferencing: int | None, position: int) -> list:
+        return [
+            style.color
+            for style in _segment_styles(
+                ResponseSnapshot(
+                    spoken_segments=segments,
+                    inferencing_segment=inferencing,
+                    play_position_samples=position,
+                    playback_audible=False,
+                    render_buffer="",
+                    llm_content_received=True,
+                )
+            )
+        ]
+
+    heard = Color.default()
+    dim = Color.parse(STYLE_DIM)
+    assert colors(inferencing=1, position=200) == [dim, heard]
+    assert colors(inferencing=None, position=200) == [dim, dim]
+    # Resting at its start, the in-flight segment hasn't been heard yet
+    assert colors(inferencing=1, position=100) == [dim, dim]
+
+
 def test_unchanged_response_frames_are_not_pushed_to_the_transcript() -> None:
     # The refresh timer polls at a fixed rate; identical renders must not
     # re-render the entry or re-scroll the transcript.

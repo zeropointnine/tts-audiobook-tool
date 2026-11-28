@@ -29,6 +29,10 @@ class ChatTtsLog:
         self._runway: float | None = None
         self._gap: float | None = None
         self._last_hold: str | None = None
+        # Streaming TTS: whether any audio of this turn has been queued, and
+        # how many pieces of the current chunk have
+        self._turn_audio_started = False
+        self._chunk_pieces = 0
 
         self._chunks = 0
         self._failures = 0
@@ -66,6 +70,7 @@ class ChatTtsLog:
         self._audio = 0.0
         self._runway = self._gap = None
         self._last_hold = None
+        self._chunk_pieces = 0
         if trigger is not None:
             if cut:
                 self._cuts += 1
@@ -91,9 +96,28 @@ class ChatTtsLog:
         self._audio = audio_seconds
         if self._chunks == 0:
             return  # nothing of this turn was playing yet
-        self._runway = runway
+        if runway is not None:
+            self._runway = runway
         if runway is not None and runway <= 0.0 and silence is not None:
             self._gap = silence
+            self._gaps.append(silence)
+
+    def streamed_audio(self, *, runway: float, silence: float) -> None:
+        """
+        Record a streamed piece of audio about to be queued (streaming TTS),
+        with the same readings as audio_queued(). Audio is queued as it's
+        generated, so playback can run dry within a chunk as well as between
+        chunks: each time it already had, the silence counts as a gap, summed
+        per chunk. The chunk's runway is the reading before its first piece.
+        """
+        self._chunk_pieces += 1
+        if not self._turn_audio_started:
+            self._turn_audio_started = True
+            return  # nothing of this turn was playing yet
+        if self._chunk_pieces == 1:
+            self._runway = runway
+        if runway <= 0.0 and silence > 0.0:
+            self._gap = (self._gap or 0.0) + silence
             self._gaps.append(silence)
 
     def chunk_done(self) -> None:

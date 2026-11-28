@@ -45,6 +45,10 @@ class ChunkingConfig:
 @dataclass(frozen=True)
 class ResponseSnapshot:
     spoken_segments: tuple[tuple[str, int, int], ...] = ()
+    # Index into spoken_segments of the segment whose audio is still being
+    # generated (streaming TTS only: its audio plays while it's inferenced).
+    # Its range grows as audio arrives, so its end is the tip of queued audio.
+    inferencing_segment: int | None = None
     pending_sentences: tuple[str, ...] = ()
     render_buffer: str = "..."
     play_position_samples: int = 0

@@ -437,14 +437,14 @@ def test_streaming_tts_applies_room_reverb_in_stereo(monkeypatch) -> None:
     )
 
     assert error is None
-    # Ranges stay in frames: the speech, then the pause
-    assert stream_range == (0, 3600)
     assert [chunk.shape[1] for chunk in stream.added] == [2, 2, 2]
     # Voice centered, reverb differs between the ears; the pause carries the tail
     speech = np.concatenate(stream.added[:2])
     assert not np.allclose(speech[:, 0], speech[:, 1])
     pause = stream.added[2]
     assert np.any(pause != 0) and not np.allclose(pause[:, 0], pause[:, 1])
+    # Ranges stay in frames: the speech, then the pause
+    assert stream_range == (0, 3600 + len(pause))
     assert saved_sound is not None and saved_sound.data.shape == (3600 + len(pause), 2)
 
 
@@ -465,6 +465,42 @@ def test_streaming_tts_without_reverb_is_unchanged(monkeypatch) -> None:
 
     np.testing.assert_array_equal(stream.added[0], data)
     assert not np.any(stream.added[1])
+
+
+def test_streaming_tts_segment_range_grows_through_the_trailing_pause(monkeypatch) -> None:
+    # The segment ends at the tip of its queued audio after every piece, and
+    # finally after the pause, so no stretch of audio between two segments is
+    # left without one (the pause is part of the segment, as non-streaming).
+    _patch_tts_for_streaming(
+        monkeypatch,
+        24000,
+        lambda on_chunk, on_end: (
+            on_chunk(np.full(100, 0.5, dtype=np.float32)),
+            on_chunk(np.full(50, 0.5, dtype=np.float32)),
+            ("streamed",),
+        )[-1],
+    )
+    stream = FakeSoundStream(24000)
+    ranges: list[tuple[int, int]] = []
+    pieces_before_audio: list[int] = []
+
+    stream_range, _saved, error = ConversationStreamingTts.generate_to_sound_stream(
+        state=SimpleNamespace(project=Project.model_validate({})),
+        text="hello",
+        reason=Reason.SENTENCE,
+        sound_stream=stream,  # type: ignore[arg-type]
+        interrupt_requested=threading.Event(),
+        on_segment_range=lambda start, end: ranges.append((start, end)),
+        on_before_audio=lambda: pieces_before_audio.append(len(stream.added)),
+    )
+
+    assert error is None
+    pause_len = len(stream.added[2])
+    assert pause_len > 0
+    assert ranges == [(0, 100), (0, 150), (0, 150 + pause_len)]
+    assert stream_range == (0, 150 + pause_len)
+    # Called just before each speech piece is queued, not for the pause
+    assert pieces_before_audio == [0, 1]
 
 
 @pytest.mark.parametrize(

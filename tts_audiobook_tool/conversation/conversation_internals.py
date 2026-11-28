@@ -84,6 +84,7 @@ class ConversationStreamingTts:
         interrupt_requested: threading.Event,
         on_segment_range: Callable[[int, int], None] | None = None,
         room_reverb: RoomReverbProcessor | None = None,
+        on_before_audio: Callable[[], None] | None = None,
     ) -> tuple[tuple[int, int] | None, Sound | None, str | None]:
         """
         Stream one TTS chunk directly into the conversation output stream.
@@ -92,9 +93,15 @@ class ConversationStreamingTts:
         then to the trailing pause, which only carries the tail. Its output
         (stereo if the processor is) is what's played and saved.
 
+        `on_segment_range` gets the range queued so far after each audio chunk
+        and after the trailing pause, so the segment always ends at the tip of
+        its queued audio. `on_before_audio` runs just before each speech chunk
+        is queued, so the playback buffer can be sampled for gaps.
+
         Returns:
             ((start_sample, end_sample), saved_sound, None) on success, where the range covers
-            the full streamed audio plus any appended trailing silence.
+            the full streamed audio plus any appended trailing silence, as the
+            non-streaming path's range does.
             (None, None, error_string) on failure.
         """
         project = state.project
@@ -131,6 +138,8 @@ class ConversationStreamingTts:
                 return
             data = post_process(data)
             saved_chunks.append(np.copy(data))
+            if on_before_audio is not None:
+                on_before_audio()
             start, end = sound_stream.add_data(data)
             if stream_start is None:
                 stream_start = start
@@ -167,6 +176,10 @@ class ConversationStreamingTts:
             if stream_start is None:
                 stream_start = start
             stream_end = end
+            # The pause belongs to the segment, so the segment stays the one
+            # being heard through it rather than leaving a gap between segments
+            if on_segment_range is not None and speech_end is not None:
+                on_segment_range(stream_start, stream_end)
 
         _, error = ModelWorker.synthesize_chat_blocking(
             state,
@@ -181,14 +194,17 @@ class ConversationStreamingTts:
             on_stream_end()
         if error:
             return None, None, error
-        if stream_start is None or speech_end is None or speech_end <= stream_start:
+        if (
+            stream_start is None or stream_end is None
+            or speech_end is None or speech_end <= stream_start
+        ):
             return None, None, "No streamed audio output"
 
         saved_sound = None
         if saved_chunks:
             saved_sound = Sound(np.concatenate(saved_chunks), sound_stream.sample_rate)
 
-        return (stream_start, speech_end), saved_sound, None
+        return (stream_start, stream_end), saved_sound, None
 
 
 class _ResponseEngine:
@@ -240,6 +256,8 @@ class _ResponseEngine:
         self.tts_log = ChatTtsLog()
         self.interrupt_requested = threading.Event()
         self.spoken_segments: list[tuple[str, int, int]] = []
+        # The streaming segment still being generated; see ResponseSnapshot
+        self.inferencing_segment: int | None = None
         self.saved_turn_sounds: list[Sound] = []
         self.pending_sentences: list[str] = []
         self.tts_buffer = ""
@@ -288,12 +306,14 @@ class _ResponseEngine:
         """
         with self.state_lock:
             segments = tuple(self.spoken_segments)
+            inferencing = self.inferencing_segment
             pending = tuple(self.pending_sentences)
             render_buffer = self.render_buffer
             received = self.llm_content_received
         cursor = self.sound_stream.cursor()
         return ResponseSnapshot(
             spoken_segments=segments,
+            inferencing_segment=inferencing,
             pending_sentences=pending,
             render_buffer=render_buffer,
             play_position_samples=cursor.position,
@@ -391,6 +411,7 @@ class _ResponseEngine:
             self.tts_buffer = ""
             self.render_buffer = _ResponseEngine.RESPONSE_PLACEHOLDER
             self.spoken_segments = []
+            self.inferencing_segment = None
             self.pending_sentences = []
             self.llm_content_received = False
             self._llm_text_done = False
@@ -590,6 +611,9 @@ class _ResponseEngine:
                             if streamed_segment_idx is None:
                                 self.spoken_segments.append((text, start, end))
                                 streamed_segment_idx = len(self.spoken_segments) - 1
+                                # Its audio now plays while the rest of it is
+                                # still being generated
+                                self.inferencing_segment = streamed_segment_idx
                             else:
                                 self.spoken_segments[streamed_segment_idx] = (
                                     text,
@@ -597,17 +621,29 @@ class _ResponseEngine:
                                     end,
                                 )
 
-                    stream_range, saved_sound, err = (
-                        ConversationStreamingTts.generate_to_sound_stream(
-                            state=self.state,
-                            text=text,
-                            reason=reason,
-                            sound_stream=self.sound_stream,
-                            interrupt_requested=self.interrupt_requested,
-                            on_segment_range=on_segment_range,
-                            room_reverb=self.get_room_reverb(),
+                    def on_before_audio() -> None:
+                        self.tts_log.streamed_audio(
+                            runway=self.sound_stream.buffer_duration,
+                            silence=self.sound_stream.silence_duration(),
                         )
-                    )
+
+                    try:
+                        stream_range, saved_sound, err = (
+                            ConversationStreamingTts.generate_to_sound_stream(
+                                state=self.state,
+                                text=text,
+                                reason=reason,
+                                sound_stream=self.sound_stream,
+                                interrupt_requested=self.interrupt_requested,
+                                on_segment_range=on_segment_range,
+                                room_reverb=self.get_room_reverb(),
+                                on_before_audio=on_before_audio,
+                            )
+                        )
+                    finally:
+                        # Generation is over whatever the outcome
+                        with self.state_lock:
+                            self.inferencing_segment = None
 
                     if self.interrupt_requested.is_set():
                         # Keep the active sentence in the response snapshot.
