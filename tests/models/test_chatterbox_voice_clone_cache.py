@@ -7,7 +7,8 @@ pytest.importorskip("chatterbox")
 from chatterbox.mtl_tts import Conditionals
 from chatterbox.models.t3.modules.cond_enc import T3Cond
 
-from tts_audiobook_tool.app_types import DeviceType
+from tts_audiobook_tool.app_types import DeviceType, Sound
+from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.tts_models.chatterbox_base_model import ChatterboxBaseModel, ChatterboxType
 from tts_audiobook_tool.tts_models.chatterbox_model import ChatterboxModel
 from voice_cache_test_support import cache_key_prefix
@@ -44,8 +45,8 @@ class FakeChatterbox:
         )
         self.created_conds.append(self.conds)
 
-    def generate(self, text: str, **dic) -> torch.Tensor:
-        self.generate_calls.append((text, dict(dic)))
+    def generate(self, text: str, language_id: str, **dic) -> torch.Tensor:
+        self.generate_calls.append((text, {"language_id": language_id, **dic}))
         return torch.zeros(4800)
 
 
@@ -70,7 +71,23 @@ def generate(model: ChatterboxModel, voice_path: str):
         cfg=float(LOCAL.number("cfg").default),
         temperature=float(LOCAL.number("temperature").default),
         top_p=float(LOCAL.number("top_p").default),
+        language_id="en",
     )
+
+
+@pytest.mark.parametrize("language_code", ["en-US", "", "xx"])
+def test_multilingual_generation_uses_resolved_project_language(language_code):
+    # A missing or unsupported code must not reach the backend as an omitted argument.
+    project = Project(tts_model_type="chatterbox_local", language_code=language_code)
+    model = make_model()
+    result = model.generate_using_project(project, ["Test sentence."])
+
+    if language_code == "en-US":
+        assert isinstance(result, list) and isinstance(result[0], Sound)
+        assert model._chatterbox.generate_calls[0][1]["language_id"] == "en"
+    else:
+        assert result == model.get_language_blocking_issues(project, model)[0].verbose
+        assert model._chatterbox.generate_calls == []
 
 
 def test_chatterbox_reuses_cpu_conditionals_for_a_b_a(tmp_path):

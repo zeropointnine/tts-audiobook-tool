@@ -158,7 +158,8 @@ class GenerateUtil:
             return True
 
         # Do model readiness check now that model instance exists
-        err = readiness.get_generate_blocker_text(state, verbose=True)
+        instance = Tts.get_instance()
+        err = readiness.get_generate_blocker_text(state, verbose=True, instance=instance)
         if err:
             ask.ask_error(err)
             return True
@@ -170,7 +171,7 @@ class GenerateUtil:
             return True
 
         # Print warnings if any, including the voice-variation note for this run's voices
-        warnings = get_run_warnings(state.project, Tts.get_instance(), indices_set)
+        warnings = get_run_warnings(state.project, instance, indices_set)
         if warnings:
             # The TUI parses each console line independently, so style every line.
             message = "\n\n".join(

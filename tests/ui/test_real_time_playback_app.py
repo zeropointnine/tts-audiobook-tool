@@ -685,6 +685,28 @@ def test_waveform_tracks_playhead_and_holds_through_envelope_less_tail(
     assert app._current_waveform() == (second, 1.0)
 
 
+def test_start_impl_checks_loaded_model_before_generating(monkeypatch) -> None:
+    # Instance-only blockers must stop playback before any segment is attempted.
+    groups = [PhraseGroup([Phrase("Test.", Reason.SENTENCE)])]
+    state = cast(State, SimpleNamespace(project=SimpleNamespace(phrase_groups=groups)))
+    model = object()
+    monkeypatch.setattr(real_time_playback.ModelManager, "warm_up_models", lambda _: SimpleNamespace(should_stop=False))
+    monkeypatch.setattr(real_time_playback.Tts, "get_instance", lambda: model)
+    errors = []
+    monkeypatch.setattr(real_time_playback.ask, "ask_error", errors.append)
+
+    def get_tts_blockers(project, instance=None):
+        assert project is state.project
+        assert instance is model
+        return [real_time_playback.readiness.ReadinessIssue("language", "Unsupported project language")]
+
+    monkeypatch.setattr(real_time_playback.readiness, "get_tts_blockers", get_tts_blockers)
+    result = real_time_playback._start_impl(state, groups, None, None, [], None)
+
+    assert result.status is real_time_playback.RealTimePlaybackRunStatus.FAILED
+    assert errors == ["Unsupported project language"]
+
+
 # Buffer thresholds matter; retries are independent because generation is stubbed.
 @pytest.mark.parametrize("max_retries,buffer_seconds,expected_runway", [
     (0, 1.0, False), (2, 59.9, False), (2, 60.0, True),
@@ -788,7 +810,7 @@ def test_start_impl_emits_segment_text_and_checks_validation_runway(
     monkeypatch.setattr(
         real_time_playback.readiness,
         "get_generate_blocker_text",
-        lambda state, verbose=False: None,
+        lambda state, verbose=False, *, instance=None: None,
     )
     monkeypatch.setattr(
         real_time_playback.app_memory,
@@ -990,7 +1012,7 @@ def test_start_impl_submits_completed_sound_when_cancelled_during_generation(
     monkeypatch.setattr(
         real_time_playback.readiness,
         "get_generate_blocker_text",
-        lambda state, verbose=False: None,
+        lambda state, verbose=False, *, instance=None: None,
     )
     monkeypatch.setattr(
         real_time_playback.app_memory,
@@ -1447,7 +1469,7 @@ def test_realtime_save_writes_exactly_what_was_played(
         real_time_playback.ModelManager, "warm_up_models",
         lambda state: SimpleNamespace(should_stop=False, error=None, did_interrupt=False),
     )
-    monkeypatch.setattr(real_time_playback.readiness, "get_generate_blocker_text", lambda state, verbose=False: None)
+    monkeypatch.setattr(real_time_playback.readiness, "get_generate_blocker_text", lambda state, verbose=False, *, instance=None: None)
     monkeypatch.setattr(real_time_playback.app_memory, "show_vram_memory_warning_if_necessary", lambda: False)
     monkeypatch.setattr(real_time_playback.Tts, "clear_continuation", lambda: None)
     monkeypatch.setattr(

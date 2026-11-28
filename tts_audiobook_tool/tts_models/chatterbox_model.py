@@ -135,7 +135,11 @@ class ChatterboxModel(ChatterboxBaseModel):
         repetition_penalty: float
         turbo_top_k: int | None = None
         if self._model_type.is_multilingual:
-            language_id = self.resolve_language(project, self).value or ""
+            resolution = self.resolve_language(project, self)
+            if resolution.value is None:
+                issues = self.get_language_blocking_issues(project, self)
+                return issues[0].verbose if issues else "Chatterbox Multilingual requires a project language code"
+            language_id = resolution.value
         else:
             # Unset sends no top-k (the library default)
             stored_top_k = project.get_model_setting('chatterbox_local', 'turbo_top_k')
@@ -190,7 +194,10 @@ class ChatterboxModel(ChatterboxBaseModel):
 
         if self._chatterbox is None:
             return "Logic error: Model is not initialized"
-        if language_id and self._model_type == ChatterboxType.TURBO:
+        if self._model_type.is_multilingual:
+            if not language_id:
+                return "Chatterbox Multilingual requires a language_id"
+        elif language_id:
             return "Logic error: language_id is not supported for Chatterbox Turbo"
 
         if print_params:
@@ -218,8 +225,7 @@ class ChatterboxModel(ChatterboxBaseModel):
         dic["repetition_penalty"] = repetition_penalty
 
         if self._model_type.is_multilingual:
-            if language_id:
-                dic["language_id"] = language_id
+            dic["language_id"] = language_id
             dic["exaggeration"] = exaggeration
             dic["cfg_weight"] = cfg
         elif turbo_top_k is not None:

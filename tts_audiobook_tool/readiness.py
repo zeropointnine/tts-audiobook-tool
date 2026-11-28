@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from tts_audiobook_tool.project import Project
 
 
-def get_generate_blockers(state: State) -> list[ReadinessIssue]:
+def get_generate_blockers(state: State, *, instance: object | None = None) -> list[ReadinessIssue]:
     """Returns blocking issues that prevent audiobook generation from starting."""
     items = []
 
@@ -28,7 +28,7 @@ def get_generate_blockers(state: State) -> list[ReadinessIssue]:
             ReadinessIssue("text", "Text must be imported into the project")
         )
 
-    model_errors = get_tts_blockers(state.project)
+    model_errors = get_tts_blockers(state.project, instance)
     if model_errors:
         items.extend(model_errors)
 
@@ -74,9 +74,9 @@ def get_tts_blockers(project: Project, instance: object | None = None) -> list[R
     return issues
 
 
-def get_generate_blocker_text(state: State, verbose=False) -> str:
-    """Blocker text from cached state; safe to build for menu labels."""
-    items = get_generate_blockers(state)
+def get_generate_blocker_text(state: State, verbose=False, *, instance: object | None = None) -> str:
+    """Blocker text from cached state, with instance checks after model warm-up."""
+    items = get_generate_blockers(state, instance=instance)
     return format_issues(items, verbose)
 
 
