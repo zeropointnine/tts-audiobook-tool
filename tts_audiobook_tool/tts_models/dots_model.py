@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import sys
 
 import numpy as np
 import torch
@@ -50,6 +51,14 @@ class DotsModel(DotsBaseModel):
             )
         if device not in {DeviceType.CUDA, DeviceType.CPU}:
             raise ValueError(f"Unsupported dots.tts device: {device.value}")
+
+        # dots_tts logs through loguru but never configures it (only its CLI does),
+        # so loguru's default DEBUG-level stderr sink spams per-generation details.
+        # Handler-level (not a filter) so dots' log_level_enabled() guards also
+        # skip building expensive debug messages.
+        from loguru import logger
+        logger.remove()
+        logger.add(sys.stderr, level="INFO")
 
         self._device_type = device
         self._model_target = model_target

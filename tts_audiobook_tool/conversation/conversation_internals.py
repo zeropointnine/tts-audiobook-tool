@@ -40,17 +40,17 @@ CHAT_LOW_AUDIO_BUFFER_SECONDS = 2.0
 # this long after the buffer is expected to cross the threshold
 _LOW_BUFFER_RECHECK_MARGIN_SECONDS = 0.05
 _ChunkSource = Literal["llm stream", "final flush"]
-# Non-streaming wake-ups for the TTS worker, which chunks the text buffer itself:
-# "text" means new LLM text, "final flush" means the LLM reply is complete
+# Wake-ups for the TTS worker, which chunks the text buffer itself: "text"
+# means new LLM text, "final flush" means the LLM reply is complete
 _BufferSignal = Literal["text", "final flush"]
 # Minimum size of a first chunk, and of any aggressive prefix
 _MIN_EARLY_CHUNK_WORDS = 5
 # Why the aggressive chunking policy applies; no trigger means the normal policy
 _AggressiveTrigger = Literal["first generation", "low buffer"]
-# Why the TTS worker chose a chunk now: a ready-made streaming chunk ("queued"),
-# new LLM text, a low-buffer recheck timer, the end of the reply, or the
-# previous chunk finishing with text already waiting ("ready")
-_WorkerWake = Literal["queued", "text", "recheck", "reply done", "ready"]
+# Why the TTS worker chose a chunk now: new LLM text, a low-buffer recheck
+# timer, the end of the reply, or the previous chunk finishing with text
+# already waiting ("ready")
+_WorkerWake = Literal["text", "recheck", "reply done", "ready"]
 
 
 @dataclass(frozen=True)
@@ -230,13 +230,13 @@ class _ResponseEngine:
         # so an interrupt requested before run() (or during construction
         # races) persists into the turn instead of being wiped by run().
         self.state_lock = threading.Lock()
-        self.tts_q: queue.Queue[_TtsChunk | _BufferSignal | None] = queue.Queue()
+        self.tts_q: queue.Queue[_BufferSignal | None] = queue.Queue()
         # At most one "text" signal waits in tts_q; the worker clears this on taking it
         self._text_signal_queued = False
         # Set when the LLM reply is complete: all buffered text is then confirmed
         self._llm_text_done = False
         # Why the worker took its current chunk (see _WorkerWake), for the log
-        self.worker_wake: _WorkerWake = "queued"
+        self.worker_wake: _WorkerWake = "text"
         self.tts_log = ChatTtsLog()
         self.interrupt_requested = threading.Event()
         self.spoken_segments: list[tuple[str, int, int]] = []
@@ -452,37 +452,20 @@ class _ResponseEngine:
         L.i(f"[chat] engine: turn complete in {time.monotonic() - t0:.1f}s")
 
     def _finish_llm_text(self, elapsed: float) -> None:
-        if not self.chunking_config.streaming_tts:
-            # The text stays in the buffer; the worker chunks the confirmed
-            # tail one chunk at a time.
-            with self.state_lock:
-                self._llm_text_done = True
-                has_tail = bool(self.tts_buffer.strip())
-                self.render_buffer = self.tts_buffer if has_tail else ""
-            L.i(
-                f"[chat] engine: response text ready in {elapsed:.1f}s, "
-                + ("deferring final chunk selection to TTS" if has_tail else "no final text to flush")
-            )
-            self.tts_q.put("final flush" if has_tail else None)
-            return
-
+        # The text stays in the buffer; the worker chunks the confirmed tail
+        # one chunk at a time.
         with self.state_lock:
-            final_chunks = self.segment_text_to_chunks(
-                self.tts_buffer, self.chunking_config, source="final flush"
-            )
-            self.pending_sentences.extend(chunk.text for chunk in final_chunks)
-            self.tts_buffer = ""
-            self.render_buffer = ""
+            self._llm_text_done = True
+            has_tail = bool(self.tts_buffer.strip())
+            self.render_buffer = self.tts_buffer if has_tail else ""
         L.i(
-            f"[chat] engine: response text ready in {elapsed:.1f}s,"
-            f" flushing {len(final_chunks)} final chunk(s) to TTS"
+            f"[chat] engine: response text ready in {elapsed:.1f}s, "
+            + ("deferring final chunk selection to TTS" if has_tail else "no final text to flush")
         )
-        for chunk in final_chunks:
-            self.tts_q.put(chunk)
-        self.tts_q.put(None)
+        self.tts_q.put("final flush" if has_tail else None)
 
     def _take_buffered_chunk(self) -> tuple[_TtsChunk | None, float | None]:
-        """Choose the next non-streaming chunk from the text buffer.
+        """Choose the next chunk from the text buffer.
 
         Called by the worker when it's about to synthesize, so the choice uses
         the current audio buffer reading. Returns the chunk (or None if the
@@ -509,14 +492,18 @@ class _ResponseEngine:
             buffered_words = len(self.tts_buffer.split())
 
         # Held: only mid-stream, as the final policy always takes a chunk
-        trigger = self.aggressive_trigger(buffer_duration)
+        streaming = self.chunking_config.streaming_tts
+        trigger = self.aggressive_trigger(buffer_duration, streaming=streaming)
         recheck_after = None
         if trigger is None:
             waiting_for = "a sentence end"
             assert buffer_duration is not None
-            recheck_after = (
-                buffer_duration - CHAT_LOW_AUDIO_BUFFER_SECONDS + _LOW_BUFFER_RECHECK_MARGIN_SECONDS
-            )
+            if not streaming:
+                # Streaming has no low-buffer policy, so only new text can
+                # change the choice
+                recheck_after = (
+                    buffer_duration - CHAT_LOW_AUDIO_BUFFER_SECONDS + _LOW_BUFFER_RECHECK_MARGIN_SECONDS
+                )
         elif trigger == "first generation":
             waiting_for = f"{_MIN_EARLY_CHUNK_WORDS} confirmed words or a safe cut"
         else:
@@ -527,9 +514,8 @@ class _ResponseEngine:
     def _iter_tts_chunks(self) -> Iterator[_TtsChunk]:
         """Yield the TTS worker's chunks in order.
 
-        Streaming TTS chunks arrive ready-made in tts_q. Non-streaming text
-        stays in tts_buffer until the worker is ready for it, and tts_q only
-        carries signals that it changed.
+        Text stays in tts_buffer until the worker is ready for it, and tts_q
+        only carries signals that it changed.
         """
         recheck_after: float | None = None
         while True:
@@ -541,10 +527,6 @@ class _ResponseEngine:
                 wake = "recheck"
             if item is None:
                 return
-            if isinstance(item, _TtsChunk):
-                self.worker_wake = "queued"
-                yield item
-                continue
             if item == "text":
                 with self.state_lock:
                     self._text_signal_queued = False
@@ -815,32 +797,14 @@ class _ResponseEngine:
             ):
                 self.render_buffer = ""
             self.llm_content_received = True
-            if not self.chunking_config.streaming_tts:
-                # The worker chunks the buffer when it's ready to synthesize,
-                # so each chunk's policy sees the current audio buffer.
-                self.tts_buffer += delta
-                self.render_buffer = self.make_buffer_preview(self.tts_buffer, self.chunking_config)
-                signal_worker = not self._text_signal_queued
-                self._text_signal_queued = True
-                complete_chunks = []
-            else:
-                signal_worker = False
-                complete_chunks, self.tts_buffer, self.render_buffer = (
-                    _ResponseEngine.consume_tts_delta(
-                        tts_buffer=self.tts_buffer,
-                        delta=delta,
-                        config=self.chunking_config,
-                        has_pending_sentences=bool(self.pending_sentences),
-                        has_spoken_segments=bool(self.spoken_segments),
-                    )
-                )
-                self.pending_sentences.extend(chunk.text for chunk in complete_chunks)
-                if complete_chunks:
-                    self.render_buffer = ""
+            # The worker chunks the buffer when it's ready to synthesize, so
+            # each chunk's policy sees the current audio buffer.
+            self.tts_buffer += delta
+            self.render_buffer = self.make_buffer_preview(self.tts_buffer, self.chunking_config)
+            signal_worker = not self._text_signal_queued
+            self._text_signal_queued = True
         if signal_worker:
             self.tts_q.put("text")
-        for chunk in complete_chunks:
-            self.tts_q.put(chunk)
 
     def save_chat_output_if_needed(self) -> None:
         if (
@@ -1051,43 +1015,13 @@ class _ResponseEngine:
 
     @staticmethod
     def make_buffer_preview(text: str, config: ChunkingConfig) -> str:
-        """Display text for a non-streaming buffer: confirmed sentences, then
-        the stable part of the trailing sentence."""
+        """Display text for the buffer: confirmed sentences, then the stable
+        part of the trailing sentence."""
         sentences = PhraseSegmenter.string_to_sentence_strings(text, config.language_code)
         if not sentences:
             return ""
         confirmed = "".join(sentences[:-1])
         return confirmed + _ResponseEngine.make_stable_chunk_preview(sentences[-1], config)
-
-    @staticmethod
-    def consume_tts_delta(
-        tts_buffer: str,
-        delta: str,
-        config: ChunkingConfig,
-        has_pending_sentences: bool,
-        has_spoken_segments: bool,
-    ) -> tuple[list[_TtsChunk], str, str]:
-        """
-        Fold a newly streamed LLM delta into the TTS buffer (streaming TTS).
-
-        Returns:
-        - chunks ready for TTS, with pause reasons and chunking origins
-        - updated tts_buffer remainder
-        - render_buffer preview text
-
-        Important invariant: do not eagerly emit the very first chunk when the
-        current buffer is still a single chunk. Otherwise a stream pause after a
-        word fragment like "to" can cause the next delta starting with " ask"
-        to be spoken/displayed as "toask".
-        """
-        next_buffer = tts_buffer + delta
-        to_send, remainder = _ResponseEngine.extract_complete_chunks(next_buffer, config)
-        is_first_chunk = not has_pending_sentences and not has_spoken_segments
-        if to_send and not (is_first_chunk and _word_count(to_send) < _MIN_EARLY_CHUNK_WORDS):
-            return to_send, remainder, ""
-        # Nothing confirmed, or the first chunk is too short: hold the boundary
-        render_buffer = _ResponseEngine.make_stable_chunk_preview(next_buffer, config)
-        return [], next_buffer, render_buffer
 
     @staticmethod
     def select_buffered_chunk(
@@ -1098,7 +1032,7 @@ class _ResponseEngine:
         buffer_duration: float | None,
     ) -> tuple[_TtsChunk | None, str]:
         """
-        Choose the next non-streaming TTS chunk from buffered LLM text.
+        Choose the next TTS chunk from buffered LLM text.
 
         `buffer_duration` is the buffered audio in seconds, or None before the
         first generation. `final` means the LLM reply is complete.
@@ -1106,9 +1040,10 @@ class _ResponseEngine:
         Normal chunking takes the first group of confirmed text: complete
         sentences mid-stream (at least five words for the first generation),
         or any text once the reply is complete. Aggressive chunking applies
-        before the first generation or below the low-buffer threshold. It
-        shortens the normal chunk to its shortest safe phrase prefix, or, when
-        nothing is confirmed, takes such a prefix from the unconfirmed text.
+        before the first generation or, without streaming TTS, below the
+        low-buffer threshold. It shortens the normal chunk to its shortest safe
+        phrase prefix, or, when nothing is confirmed, takes such a prefix from
+        the unconfirmed text.
 
         Returns the chunk, or None if the text should wait, and the new buffer.
         """
@@ -1124,7 +1059,7 @@ class _ResponseEngine:
             if first_generation and _word_count(chunks) < _MIN_EARLY_CHUNK_WORDS:
                 chunks, remainder = [], text
 
-        trigger = _ResponseEngine.aggressive_trigger(buffer_duration)
+        trigger = _ResponseEngine.aggressive_trigger(buffer_duration, streaming=config.streaming_tts)
         if trigger is not None:
             # Shorten the next normal chunk, never cut into a later one. Without
             # one, cut the unconfirmed text, but not within its last phrase.
@@ -1146,11 +1081,18 @@ class _ResponseEngine:
         )
 
     @staticmethod
-    def aggressive_trigger(buffer_duration: float | None) -> _AggressiveTrigger | None:
-        """The chunking policy for a buffer reading (None before the first generation)."""
+    def aggressive_trigger(
+        buffer_duration: float | None, *, streaming: bool
+    ) -> _AggressiveTrigger | None:
+        """
+        The chunking policy for a buffer reading (None before the first
+        generation). Streaming TTS has no low-buffer policy: its first audio
+        comes about as soon for a long chunk as for a short one, so cutting
+        the chunk short would only cost prosody.
+        """
         if buffer_duration is None:
             return "first generation"
-        if buffer_duration < CHAT_LOW_AUDIO_BUFFER_SECONDS:
+        if not streaming and buffer_duration < CHAT_LOW_AUDIO_BUFFER_SECONDS:
             return "low buffer"
         return None
 

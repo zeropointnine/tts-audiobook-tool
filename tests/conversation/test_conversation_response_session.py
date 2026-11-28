@@ -56,6 +56,12 @@ def make_session(
     return session
 
 
+def queue_reply(session: ResponseSession, text: str) -> None:
+    """Stand in for a complete LLM reply: the worker then chunks it and exits."""
+    session.on_chunk(text)
+    session._finish_llm_text(0.0)
+
+
 def test_snapshot_is_available_before_run_and_detached_from_mutable_state() -> None:
     session = make_session()
     initial = session.snapshot()
@@ -376,9 +382,8 @@ def test_tts_reset_ordering(monkeypatch, mode, streaming) -> None:
         operations.append("reset")
         return ""
 
-    def send(*_args, **_kwargs):
-        session.tts_q.put(_TtsChunk("First.", Reason.SENTENCE))
-        session.tts_q.put(_TtsChunk("Second.", Reason.SENTENCE))
+    def send(*_args, on_chunk, **_kwargs):
+        on_chunk("This is the first sentence here. This is the second sentence here.")
 
     def synthesize(*_args, **_kwargs):
         operations.append("synthesize")
@@ -466,86 +471,50 @@ def test_make_stable_chunk_preview_returns_first_chunk_for_long_text() -> None:
     assert 0 < len(preview) < len(text)
 
 
-def test_consume_tts_delta_emits_complete_sentence_keeps_remainder() -> None:
-    to_send, next_buffer, render = ResponseSession.consume_tts_delta(
-        tts_buffer="Hello there my good friend. ",
-        delta="How are you doing?",
-        config=ChunkingConfig(language_code="en"),
-        has_pending_sentences=True,  # not the first chunk of the stream
-        has_spoken_segments=True,
-    )
-
-    assert len(to_send) == 1
-    assert to_send[0].text.strip() == "Hello there my good friend."
-    assert next_buffer == "How are you doing?"
-    assert render == ""
-
-
-def test_consume_tts_delta_holds_short_first_chunk(monkeypatch) -> None:
-    # The "toask" guard: an early boundary before 5 words is held back.
-    to_send, next_buffer, render = ResponseSession.consume_tts_delta(
-        tts_buffer="To ask.",
-        delta="",
-        config=ChunkingConfig(language_code="en"),
-        has_pending_sentences=False,
-        has_spoken_segments=False,
-    )
-
-    assert to_send == []
-    assert next_buffer == "To ask."
-
-
-def test_consume_tts_delta_holds_first_chunks_until_five_words() -> None:
-    # "To ask." (2 words) is the only complete sentence; the trailing
-    # "Can you" stays as the remainder. 2 < 5, so the boundary is held.
-    to_send, next_buffer, _ = ResponseSession.consume_tts_delta(
-        tts_buffer="To ask. Can you",
-        delta="",
-        config=ChunkingConfig(language_code="en"),
-        has_pending_sentences=False,
-        has_spoken_segments=False,
-    )
-
-    assert to_send == []
-    assert next_buffer == "To ask. Can you"
-
-
-def test_consume_tts_delta_first_chunk_emits_when_complete_sentences_reach_five_words() -> (
-    None
-):
-    # "To ask." (2) + "Can you help me please." (5) = 7 words >= 5: emit.
-    to_send, next_buffer, render = ResponseSession.consume_tts_delta(
-        tts_buffer="To ask. Can you help me please.",
-        delta=" Now",
-        config=ChunkingConfig(language_code="en"),
-        has_pending_sentences=False,
-        has_spoken_segments=False,
-    )
-
-    assert len(to_send) == 1
-    assert to_send[0].text.strip() == "To ask. Can you help me please."
-    assert next_buffer == "Now"
-    assert render == ""
-
-
-def test_consume_tts_delta_never_cuts_unconfirmed_text() -> None:
-    # Streaming TTS only sends confirmed sentences; phrase cuts are non-streaming only.
-    to_send, next_buffer, _ = ResponseSession.consume_tts_delta(
-        tts_buffer="Hi there, how are you, doing today?",
-        delta="",
-        config=ChunkingConfig(language_code="en", streaming_tts=True),
-        has_pending_sentences=False,
-        has_spoken_segments=False,
-    )
-
-    assert to_send == []
-    assert next_buffer == "Hi there, how are you, doing today?"
-
-
-def select(text: str, buffer_duration: float | None, final: bool = False):
+def select(text: str, buffer_duration: float | None, final: bool = False, streaming: bool = False):
     return ResponseSession.select_buffered_chunk(
-        text, ChunkingConfig(language_code="en"), final=final, buffer_duration=buffer_duration
+        text, ChunkingConfig(language_code="en", streaming_tts=streaming),
+        final=final, buffer_duration=buffer_duration,
     )
+
+
+@pytest.mark.parametrize("final", [False, True], ids=["llm-stream", "final-flush"])
+def test_streaming_select_ignores_low_buffer(final) -> None:
+    # Streaming TTS starts audio about as soon for a long chunk as a short one,
+    # so a low buffer never shortens the confirmed sentence.
+    sentence = "Before we go any further, here is what I found. "
+    chunk, rest = select(sentence + "Then we", 0.0, final, streaming=True)
+
+    assert chunk is not None and chunk.trigger is None
+    assert chunk.text == (sentence + "Then we" if final else sentence)
+    assert rest == ("" if final else "Then we")
+
+
+def test_streaming_select_cuts_first_generation() -> None:
+    # The first chunk still takes the aggressive policy, so TTS can start
+    # before the LLM confirms the first sentence.
+    chunk, rest = select("Hi there, how are you, doing today?", None, streaming=True)
+
+    assert chunk == _TtsChunk(
+        "Hi there, how are you, ", Reason.PHRASE, trigger="first generation", cut=True
+    )
+    assert rest == "doing today?"
+
+
+def test_streaming_hold_waits_for_text_without_recheck(caplog) -> None:
+    # With no low-buffer policy, only new text can change the choice, so a
+    # hold schedules no recheck, even with the buffer below the threshold.
+    session = make_session(streaming_tts=True)
+    session.spoken_segments.append(("Earlier.", 0, 1))
+    session.sound_stream.buffer_duration = 0.5
+    session.on_chunk("Before we go any further,")
+
+    with caplog.at_level("INFO"):
+        assert session._take_buffered_chunk() == (None, None)
+
+    hold = next(m for m in caplog.messages if "[chat] tts hold" in m)
+    assert "waiting for a sentence end | policy=normal | buffer=0.50s" in hold
+    assert "recheck" not in hold
 
 
 def test_select_first_generation_cuts_at_phrase_boundary() -> None:
@@ -760,20 +729,11 @@ def test_make_spoken_segments_falls_back_when_phrase_segments_empty() -> None:
     assert segments == [("text", 0, 100)]
 
 
-def test_on_chunk_queues_complete_sentence_to_tts_queue() -> None:
-    session = make_session(streaming_tts=True)
-
-    session.on_chunk("Hello there my good friend. Hi again.")
-
-    assert session.tts_q.get_nowait() == _TtsChunk("Hello there my good friend. ", Reason.SENTENCE)
-    assert session.tts_q.empty()
-    assert session.llm_content_received is True
-
-
-def test_on_chunk_non_streaming_buffers_text_and_signals_worker_once() -> None:
-    # Non-streaming text waits in the buffer for the worker to chunk; a burst
-    # of deltas leaves a single wake-up signal, and confirmed text is displayed.
-    session = make_session()
+@pytest.mark.parametrize("streaming", [False, True])
+def test_on_chunk_buffers_text_and_signals_worker_once(streaming) -> None:
+    # Text waits in the buffer for the worker to chunk; a burst of deltas
+    # leaves a single wake-up signal, and confirmed text is displayed.
+    session = make_session(streaming_tts=streaming)
 
     session.on_chunk("Hello there my good friend. ")
     session.on_chunk("Hi again, how")
@@ -783,6 +743,7 @@ def test_on_chunk_non_streaming_buffers_text_and_signals_worker_once() -> None:
     assert session.tts_buffer == "Hello there my good friend. Hi again, how"
     assert session.snapshot().pending_sentences == ()
     assert session.snapshot().render_buffer == "Hello there my good friend. "
+    assert session.llm_content_received is True
 
 
 def test_on_chunk_is_noop_when_interrupt_requested(monkeypatch) -> None:
@@ -808,9 +769,7 @@ def test_interrupted_active_tts_sentence_remains_in_response_snapshot(
     )
     session = make_session()
     text = "This sentence was visible while its audio was being generated."
-    session.pending_sentences = [text]
-    session.tts_q.put(_TtsChunk(text, Reason.SENTENCE))
-    session.tts_q.put(None)
+    queue_reply(session, text)
 
     def interrupt_during_synthesis(*_args, **_kwargs):
         session.interrupt_requested.set()
@@ -962,9 +921,7 @@ def test_non_streaming_tts_applies_room_reverb(
 
     monkeypatch.setattr(session, "make_spoken_segments", make_spoken_segments)
     text = "A sentence."
-    session.pending_sentences = [text]
-    session.tts_q.put(_TtsChunk(text, Reason.SENTENCE))
-    session.tts_q.put(None)
+    queue_reply(session, text)
 
     session.tts_worker()
 
@@ -1025,9 +982,7 @@ def test_non_streaming_chunk_is_spoken_while_phrase_alignment_runs(monkeypatch) 
         return [("First half,", start, mid), (" second half.", mid, end)]
 
     monkeypatch.setattr(session, "make_spoken_segments", align)
-    session.pending_sentences = [text]
-    session.tts_q.put(_TtsChunk(text, Reason.SENTENCE))
-    session.tts_q.put(None)
+    queue_reply(session, text)
 
     session.tts_worker()
 
@@ -1079,9 +1034,7 @@ def test_non_streaming_chat_limits_reverb_mix_before_playback_and_save(monkeypat
     monkeypatch.setattr(session, "make_spoken_segments", align)
     session.sound_stream.add_data.side_effect = lambda data: (0, len(data))
     text = "A sentence."
-    session.pending_sentences = [text]
-    session.tts_q.put(_TtsChunk(text, Reason.SENTENCE))
-    session.tts_q.put(None)
+    queue_reply(session, text)
     session.tts_worker()
 
     session.sound_stream.add_data.assert_called_once()
