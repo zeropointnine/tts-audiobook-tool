@@ -908,7 +908,7 @@ Listed below are some anecdotal TTS inference speeds (for locally hosted models 
 **2026-11-25**
 
 - Added support for [**ZONOS3-Mini for SGL-Omni**](https://sgl-project.github.io/sglang-omni/cookbook/zonos3.html), which is exceptionally fast (even more with concurrent requests).
-- Added support for [**ZONOS3-Mini for audio.cpp**](https://github.com/0xShug0/audio.cpp/blob/main/docs/models/zonos3.md). Supports both of its voice cloning modes (embedding and reference).
+- Added support for [**ZONOS3-Mini for audio.cpp**](https://github.com/0xShug0/audio.cpp/blob/main/docs/models/zonos3.md). Supports both of the model's voice cloning modes (embedding and reference).
 - Added Whisper CUDA config option `int8_float16`, which saves ~1GB of VRAM with minimal quality loss, and is now the default on supported GPUs. `Options > Whisper device > CUDA, int8`.
 
 **2026-11-23**

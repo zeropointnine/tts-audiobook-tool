@@ -44,3 +44,34 @@ def test_confirm_does_not_repeat_line_input_echo(monkeypatch, capsys, starts_in_
 
     assert ask.ask_confirm("Continue?", echo_yes=True)
     assert strip_ansi_codes(capsys.readouterr().out) == "Continue? Y\n"
+
+
+@pytest.mark.parametrize("ack_key", ["\r", "\n", "\x1b"])
+def test_enter_to_continue_accepts_enter_or_lone_escape(monkeypatch, ack_key):
+    # Other keys (including escape sequences such as arrow keys) are ignored
+    # until Enter or a lone Escape arrives.
+    keys = iter(["x", "\x1b[A", ack_key, "unreachable"])
+    monkeypatch.setattr(ask, "can_hotkey", True)
+    monkeypatch.setattr(ask, "_clear_input_buffer", lambda: None)
+    monkeypatch.setattr(ask, "_read_hotkey_windows", lambda: next(keys))
+    monkeypatch.setattr(ask, "_read_hotkey_posix", lambda: next(keys))
+
+    ask.ask_enter_to_continue()
+
+    assert next(keys) == "unreachable"
+
+
+def test_enter_to_continue_returns_after_hotkey_read_failure(monkeypatch):
+    # The downgrade to line input must not leave the prompt looping forever.
+    def fail_hotkey_read():
+        raise OSError("hotkey unavailable")
+
+    monkeypatch.setattr(ask, "can_hotkey", True)
+    monkeypatch.setattr(ask, "_clear_input_buffer", lambda: None)
+    monkeypatch.setattr(ask, "_read_hotkey_windows", fail_hotkey_read)
+    monkeypatch.setattr(ask, "_read_hotkey_posix", fail_hotkey_read)
+    monkeypatch.setattr(ask, "ask_input", lambda *_args, **_kwargs: "")
+
+    ask.ask_enter_to_continue()
+
+    assert ask.can_hotkey is False

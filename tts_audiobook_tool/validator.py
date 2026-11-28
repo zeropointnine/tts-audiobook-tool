@@ -63,15 +63,11 @@ class Validator:
         Calculates word errors.
         Returns either WordErrorResult or TrimmedResult
         """
-        possible_truncation = SoundExtraUtil.is_possible_truncation(sound)
         transcript = Transcriber.get_flat_text_from_words(transcript_words)
         _, word_errors, num_words, threshold = Validator.get_word_error_fail(
             source, transcript, language_code=language_code, strictness=strictness
         )
-        findings = ValidationFindings(
-            transcript_errors=word_errors,
-            possible_truncation=possible_truncation,
-        )
+        findings = ValidationFindings(transcript_errors=word_errors)
 
         # Always does music detect if instance exists
         if ModelManager.has_yamnet_detector():
@@ -81,7 +77,7 @@ class Validator:
                     transcript_words,
                     findings=ValidationFindings(
                         transcript_errors=word_errors,
-                        possible_truncation=possible_truncation,
+                        possible_truncation=SoundExtraUtil.is_possible_truncation(sound),
                         invalid_reason=ValidationInvalidReason.MUSIC_DETECTED,
                     ),
                 )
@@ -94,6 +90,9 @@ class Validator:
             findings=findings,
         )
 
+        trimmed_result = Validator.make_trimmed_result(word_error_result, source, transcript_words, language_code)
+        findings.possible_truncation = SoundExtraUtil.is_possible_truncation(sound)
+
         if not word_error_result.is_fail:
             # Transcription test has passed; now test for excessively/suspiciously long audio
             if ExcessiveDurationResult.is_excessively_long(source, language_code, sound.duration):
@@ -103,27 +102,19 @@ class Validator:
                     sound.duration,
                     findings=ValidationFindings(
                         transcript_errors=word_errors,
-                        possible_truncation=possible_truncation,
+                        possible_truncation=findings.possible_truncation,
                         invalid_reason=ValidationInvalidReason.EXCESSIVE_DURATION,
                     ),
                 )
 
-        # A possible truncation is an audio-boundary diagnostic rather than an
-        # extra transcript word. Do not let semantic trimming convert it into a
-        # passing TrimmedResult merely because the genuine words otherwise match.
-        trimmed_result = None if possible_truncation else Validator.make_trimmed_result(
-            word_error_result,
-            source,
-            transcript_words,
-            language_code,
-        )
-        
-        if trimmed_result:
-            delta = word_error_result.sound.duration - trimmed_result.sound.duration
-            if delta <= 0.1:
-                trimmed_result = None
+        if trimmed_result is not None and sound.duration - trimmed_result.sound.duration > 0.1:
+            # Discarding the original tail can clear its truncation flag, but only
+            # if the new endpoint is clean. A lead-only trim cannot clear the flag.
+            keeps_abrupt_ending = trimmed_result.end_time is None and findings.possible_truncation
+            if not keeps_abrupt_ending and not SoundExtraUtil.is_possible_truncation(trimmed_result.sound):
+                return trimmed_result
 
-        return trimmed_result if trimmed_result else word_error_result
+        return word_error_result
 
     @staticmethod
     def make_trimmed_result(
@@ -134,7 +125,7 @@ class Validator:
     ) -> TrimmedResult | None:
         """
         """
-        if word_error_result.num_errors == 0:
+        if word_error_result.findings.transcript_word_error_count == 0:
             return None
 
         normalized_source = TextNormalizer.normalize_source(source, language_code)
@@ -214,9 +205,6 @@ class Validator:
                 start if start > 0.0 else None,
                 end if end < duration else None,
                 original_duration=duration,
-                findings=ValidationFindings(
-                    possible_truncation=word_error_result.possible_truncation,
-                ),
             )
 
         return None

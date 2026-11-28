@@ -14,7 +14,7 @@ class ModelChatterboxMenu:
     def menu(state: State) -> None:
         """
         """
-        
+
         def make_items(_: State) -> list[MenuItem]:
             model_type: ChatterboxType = state.project.get_model_setting('chatterbox_local', 'type')
 
@@ -47,15 +47,17 @@ def ask_type(state: State) -> None:
         state.project.set_model_setting('chatterbox_local', 'type', value)
         state.project.save()
         # Sync static value
-        Tts.set_model_params_using_project(state.project) 
+        Tts.set_model_params_using_project(state.project)
         print_feedback("Model set to:", state.project.get_model_setting('chatterbox_local', 'type').label)
 
+    variants = [ChatterboxType.MULTILINGUAL_V3, ChatterboxType.TURBO, ChatterboxType.MULTILINGUAL_V2]
     MenuUtil.options_menu(
         state=state,
         heading_text="Chatterbox model",
-        labels=[item.label for item in list(ChatterboxType)],
-        values=[item for item in list(ChatterboxType)],
+        labels=[variant.label for variant in variants],
+        values=variants,
         current_value=state.project.get_model_setting('chatterbox_local', 'type'),
-        default_value=list(ChatterboxType)[0],
-        on_select=on_select
+        default_value=ChatterboxType.MULTILINGUAL_V3,
+        on_select=on_select,
+        sublabels=["Legacy, not recommended" if variant is ChatterboxType.MULTILINGUAL_V2 else "" for variant in variants],
     )

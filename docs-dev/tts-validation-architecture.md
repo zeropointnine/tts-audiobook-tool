@@ -221,13 +221,12 @@ validation_result = Validator.validate(
 
 Inside `Validator.validate()`:
 
-1. A possible-truncation diagnostic is computed on the audio via `SoundExtraUtil.is_possible_truncation(sound)`.
-2. Whisper words are flattened into transcript text.
-3. `Validator.get_word_error_fail()` computes normalized word errors, the normalized source word count, and the failure threshold.
-4. If a YAMNet music detector model is loaded (`ModelManager.has_yamnet_detector()`), music detection runs and may override the result with `MusicFailResult`.
-5. A `WordErrorResult` is created (carrying the errors, truncation flag, and invalid-reason in a shared `ValidationFindings` object).
-6. If the word-error result passes, the audio duration is checked via `ExcessiveDurationResult.is_excessively_long()`; suspiciously long audio is returned as an `ExcessiveDurationResult` instead. The threshold is a base of `EXCESSIVE_DURATION_BASE_SECONDS` plus `EXCESSIVE_DURATION_PER_WORD_SECONDS` per normalized source word, plus a flat `EXCESSIVE_DURATION_GAP_ALLOWANCE_SECONDS` (constants in `tts_audiobook_tool/constants.py`). The gap allowance exists because long internal silences are no longer trimmed during generation — they are limited later, at concat time — so the word-error check is the primary defense against rambling audio.
-7. The validator optionally attempts to derive a `TrimmedResult` if the transcript semantically matches a trimmed subrange of the audio. Trimming is suppressed when the truncation diagnostic is positive, and is discarded if it would remove 0.1s or less.
+1. Whisper words are flattened into transcript text.
+2. `Validator.get_word_error_fail()` computes normalized word errors, the normalized source word count, and the failure threshold.
+3. If a YAMNet music detector model is loaded (`ModelManager.has_yamnet_detector()`), music detection runs and may override the result with `MusicFailResult`.
+4. A `WordErrorResult` is created with the transcript errors, then the validator looks for a matching subsection to trim to. The original audio is checked for possible truncation for use if the original take is kept.
+5. If the original word-error result passes, the audio duration is checked via `ExcessiveDurationResult.is_excessively_long()`; suspiciously long audio is returned as an `ExcessiveDurationResult` instead. The threshold is a base of `EXCESSIVE_DURATION_BASE_SECONDS` plus `EXCESSIVE_DURATION_PER_WORD_SECONDS` per normalized source word, plus a flat `EXCESSIVE_DURATION_GAP_ALLOWANCE_SECONDS` (constants in `tts_audiobook_tool/constants.py`). The gap allowance exists because long internal silences are no longer trimmed during generation — they are limited later, at concat time — so the word-error check is the primary defense against rambling audio.
+6. A matching trim is accepted only if it removes more than 0.1s and the retained ending passes the truncation check. An abrupt original ending can be cleared only by a semantic tail trim.
 
 So the word-error comparison is the core analysis step, but it is not always the final returned result.
 
@@ -611,8 +610,8 @@ The method:
 
 In `Validator.validate()`, this subflow is additionally:
 
-- suppressed entirely when the possible-truncation diagnostic is positive (an abrupt ending is an audio-boundary diagnostic and must not be "fixed" into a passing trim), and
-- discarded if the resulting trim would remove 0.1s or less.
+- discarded if the resulting trim would remove 0.1s or less or leave an abrupt ending, and
+- allowed to clear an original truncation flag only when the matching subsection discards the original tail.
 
 This is an important architectural detail because it shows that the normalization/comparison stack is reused not only for pass/fail scoring, but also for **repairing** outputs that are semantically correct after trimming.
 

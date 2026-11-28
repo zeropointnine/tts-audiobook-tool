@@ -1,4 +1,10 @@
+from types import SimpleNamespace
+from typing import cast
+
+from tts_audiobook_tool.menus.model.model_chatterbox_menu import ask_type
+from tts_audiobook_tool.menus.menu_util import MenuUtil
 from tts_audiobook_tool.project import Project
+from tts_audiobook_tool.state import State
 from project_settings_test_support import get_setting, set_setting
 from tts_audiobook_tool.project_support.project_serialization_util import (
     ProjectSerializationUtil,
@@ -13,6 +19,20 @@ from tts_audiobook_tool.tts_models.chatterbox_base_model import (
 def test_new_projects_default_to_multilingual_v3():
     assert get_setting(Project(), "chatterbox_type") == ChatterboxType.MULTILINGUAL_V3
     assert list(ChatterboxType)[0] == ChatterboxType.MULTILINGUAL_V3
+
+
+def test_chatterbox_selector_lists_legacy_v2_last(monkeypatch) -> None:
+    project = Project.model_validate({"chatterbox_type": "multilingual"})
+    state = cast(State, SimpleNamespace(project=project))
+    captured = {}
+    monkeypatch.setattr(MenuUtil, "options_menu", lambda **kwargs: captured.update(kwargs))
+
+    ask_type(state)
+
+    assert captured["values"] == [ChatterboxType.MULTILINGUAL_V3, ChatterboxType.TURBO, ChatterboxType.MULTILINGUAL_V2]
+    assert captured["sublabels"] == ["", "", "Legacy, not recommended"]
+    assert captured["default_value"] is ChatterboxType.MULTILINGUAL_V3
+    assert captured["current_value"] is ChatterboxType.MULTILINGUAL_V2
 
 
 def test_legacy_multilingual_project_id_remains_v2():

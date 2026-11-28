@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from tts_audiobook_tool.app_types import ConcreteWord, Sound, Word
+from tts_audiobook_tool.app_types import ConcreteWord, Sound, Strictness, Word
 from tts_audiobook_tool.app_types.validation_findings import ValidationFindings
 from tts_audiobook_tool.app_types.validation_result import TrimmedResult, WordErrorResult
 from tts_audiobook_tool.text_ops.whitelist import Whitelist
@@ -97,6 +97,43 @@ def test_no_result_when_both_trims_negligible() -> None:
     """
     words = _words(("banana", 0.0, 0.02), ("pear", 0.03, 0.05), *_core(0.06), ("plum", 1.96, 1.98), ("kiwi", 1.99, 2.0))
     assert _run(words, 2.0, SRC) is None
+
+
+@pytest.mark.parametrize("trim_end,original_abrupt,cut_is_abrupt,accept", [
+    (True, True, False, True),    # The loud original tail is discarded.
+    (True, True, True, False),    # Reject an abrupt cut and preserve the original flag.
+    (True, False, True, False),   # A clean original ending doesn't make a new cut safe.
+    (False, True, False, False),  # A start-only trim keeps the abrupt original end.
+])
+def test_validate_checks_truncation_at_retained_endpoint(
+    trim_end: bool, original_abrupt: bool, cut_is_abrupt: bool, accept: bool,
+) -> None:
+    sound = Sound(np.zeros(400, dtype=np.float32), 100)
+    if original_abrupt:
+        sound.data[-1] = 0.5  # Loud final 10 ms of the original take.
+    if trim_end:
+        # The last matching word ends at 1.9s and the extra word starts at 2.3s.
+        words = _words(*_core(0.0), ("banana", 2.3, 3.9))
+        if cut_is_abrupt:
+            sound.data[209] = 0.5  # Loud final sample at the midpoint cut (2.1s).
+    else:
+        words = _words(("banana", 0.1, 0.5), *_core(1.0))
+
+    with patch("tts_audiobook_tool.validator.ModelManager.has_yamnet_detector", return_value=False), \
+         patch("tts_audiobook_tool.validator.SoundExtraUtil.get_local_minima", side_effect=lambda s, t: t), \
+         patch("tts_audiobook_tool.validator.SilenceUtil.trim_silence_ends", side_effect=lambda s: (s, 0.0, s.duration)):
+        result = Validator.validate(sound, SRC, words, "en", Strictness.INTOLERANT)
+
+    if accept:
+        assert isinstance(result, TrimmedResult)
+        assert result.sound.duration == pytest.approx(2.1)
+        assert not result.possible_truncation
+        assert [word.word for word in result.transcript_words] == SRC.split()
+    else:
+        assert isinstance(result, WordErrorResult)
+        assert result.sound is sound
+        assert result.possible_truncation is original_abrupt
+        assert result.is_fail
 
 
 def test_ui_message_handles_zero_start() -> None:

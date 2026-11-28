@@ -124,6 +124,11 @@ def ask_hotkey(message: str="", lower: bool=True) -> str:
     return s
 
 def ask_enter_to_continue(value: str="", is_replacement: bool=False) -> None:
+    """
+    Blocks until the user acknowledges with Enter.
+    In hotkey mode, a lone Escape is accepted as well (unadvertised, but
+    consistent with Escape backing out of menus).
+    """
     if is_replacement:
         message = value
     else:
@@ -132,7 +137,9 @@ def ask_enter_to_continue(value: str="", is_replacement: bool=False) -> None:
     if can_hotkey:
         while True:
             key = ask_hotkey(message)
-            if key in ["\r", "\n"]:
+            # A failed hotkey read downgrades to line input, which has
+            # already consumed a full line, so treat that as acknowledgement
+            if key in ["\r", "\n", "\x1b"] or not can_hotkey:
                 printt()
                 return
             message = ""
