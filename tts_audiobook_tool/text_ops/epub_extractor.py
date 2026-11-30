@@ -74,7 +74,7 @@ EPUB_IMAGE_OFFSET_END = 1 << 60
 class EpubImageAnchor:
     """
     A display image found in EPUB body content (see
-    plans/epub-images-in-browser-player.md).
+    docs-dev/epub-images.md).
     `path` is the image resource's package path (EbookLib `file_name` form).
     `word_offset` is the number of words of the containing text (a slice, an
     extraction result or an assembled chapter) that precede the image.
@@ -884,7 +884,7 @@ class EpubExtractor:
         raw_text = "\n\n".join(raw_text_parts)
 
         # Display images, attached after segmentation like formatting
-        # (see plans/epub-images-in-browser-player.md)
+        # (see docs-dev/epub-images.md)
         from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary, assign_epub_images
         image_assignment = assign_epub_images(
             [(section.phrase_groups, chapter) for section, chapter in zip(sections, extraction.chapters, strict=True)],
@@ -1031,7 +1031,7 @@ class EpubExtractor:
         Returns the chapters to keep. Images of dropped chapters (eg image-only
         cover and insert pages) move to the start of the next kept chapter, or,
         when no kept chapter follows, to the end of the last one.
-        See plans/epub-images-in-browser-player.md
+        See docs-dev/epub-images.md
         """
         kept: list[EpubTextChapter] = []
         pending: list[EpubImageAnchor] = []

@@ -263,12 +263,15 @@ def test_library_load_reads_only_the_manifest(tmp_path: Path) -> None:
     assert library.read("Images/absent.jpg") is None
 
 
-def test_library_load_resolves_package_dir_quoted_hrefs_and_epub2_cover(tmp_path: Path) -> None:
-    # Keys match the extractor's resolved paths (the unquoted href relative to
-    # the package document); the EPUB 2 cover is found through <meta name="cover">
+def write_epub2_package(
+        path: Path,
+        metadata: str,
+        guide: str = "",
+        files: dict[str, bytes | str] | None = None,
+) -> None:
+    """A minimal EPUB 2 with its package document in OEBPS/, a cover image and a cover page."""
     import zipfile
 
-    path = tmp_path / "book.epub"
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mimetype", "application/epub+zip")
         archive.writestr("META-INF/container.xml", (
@@ -278,19 +281,89 @@ def test_library_load_resolves_package_dir_quoted_hrefs_and_epub2_cover(tmp_path
         ))
         archive.writestr("OEBPS/content.opf", (
             '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
-            '<metadata><meta name="cover" content="cover-id"/></metadata>'
+            f"<metadata>{metadata}</metadata>"
             '<manifest>'
             '<item id="cover-id" href="Images/my%20cover.jpg" media-type="image/jpeg"/>'
+            '<item id="cover-page" href="Text/cover.xhtml" media-type="application/xhtml+xml"/>'
             '<item id="text" href="Text/c.xhtml" media-type="application/xhtml+xml"/>'
-            "</manifest></package>"
+            "</manifest>"
+            f"{guide}</package>"
         ))
         archive.writestr("OEBPS/Images/my cover.jpg", jpeg())
+        for name, data in (files or {}).items():
+            archive.writestr(name, data)
+
+
+SVG_COVER_PAGE = (
+    '<html xmlns="http://www.w3.org/1999/xhtml"><body><div>'
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<image xlink:href="../Images/my%20cover.jpg"/></svg></div></body></html>'
+)
+
+
+def test_library_load_resolves_package_dir_quoted_hrefs_and_epub2_cover(tmp_path: Path) -> None:
+    # Keys match the extractor's resolved paths (the unquoted href relative to
+    # the package document); the EPUB 2 cover is found through <meta name="cover">
+    path = tmp_path / "book.epub"
+    write_epub2_package(path, '<meta name="cover" content="cover-id"/>')
 
     library = EpubImageLibrary.load(str(path))
 
     assert library.zip_members == {"Images/my cover.jpg": "OEBPS/Images/my cover.jpg"}
     assert library.cover_path == "Images/my cover.jpg"
     assert library.read(library.cover_path) == jpeg()
+
+
+def test_library_load_epub2_cover_meta_naming_the_cover_page(tmp_path: Path) -> None:
+    # <meta name="cover"> may name the cover page instead of the image: its first
+    # image (here SVG-wrapped, src relative to the page) is the cover
+    path = tmp_path / "book.epub"
+    write_epub2_package(
+        path,
+        '<meta name="cover" content="cover-page"/>',
+        files={"OEBPS/Text/cover.xhtml": SVG_COVER_PAGE},
+    )
+
+    assert EpubImageLibrary.load(str(path)).cover_path == "Images/my cover.jpg"
+
+
+def test_library_load_epub2_cover_meta_giving_a_path(tmp_path: Path) -> None:
+    # <meta name="cover"> may give the image's path (relative to the package
+    # document) instead of its manifest id
+    path = tmp_path / "book.epub"
+    write_epub2_package(path, '<meta name="cover" content="Images/my cover.jpg"/>')
+
+    assert EpubImageLibrary.load(str(path)).cover_path == "Images/my cover.jpg"
+
+
+def test_library_load_epub2_guide_cover_page(tmp_path: Path) -> None:
+    # Without a usable <meta name="cover">, the guide's cover page is used
+    path = tmp_path / "book.epub"
+    write_epub2_package(
+        path,
+        '<meta name="cover" content="no-such-id"/>',
+        guide='<guide><reference type="cover" title="Cover" href="Text/cover.xhtml"/></guide>',
+        files={"OEBPS/Text/cover.xhtml": '<html><body><img src="../Images/my%20cover.jpg"/></body></html>'},
+    )
+
+    assert EpubImageLibrary.load(str(path)).cover_path == "Images/my cover.jpg"
+
+
+def test_library_load_unresolvable_cover_reference_warns(tmp_path: Path, monkeypatch) -> None:
+    # A cover reference that leads to no manifest image leaves no cover and is
+    # reported rather than ignored silently
+    from tts_audiobook_tool.text_ops import epub_images
+
+    warnings: list[str] = []
+    monkeypatch.setattr(epub_images.L, "w", lambda message, *args, **kwargs: warnings.append(message))
+    path = tmp_path / "book.epub"
+    write_epub2_package(path, '<meta name="cover" content="missing.jpg"/>')
+
+    library = EpubImageLibrary.load(str(path))
+
+    assert library.cover_path == ""
+    assert "Images/my cover.jpg" in library.zip_members
+    assert len(warnings) == 1 and "missing.jpg" in warnings[0]
 
 
 def test_replace_project_images_removes_stale_files(tmp_path: Path) -> None:

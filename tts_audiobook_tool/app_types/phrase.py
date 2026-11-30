@@ -139,7 +139,7 @@ class PhraseGroup:
         # Display-only image references (file names in the project's images
         # subdirectory), shown before/after the group's text in the browser
         # player. Never affect TTS or audio identity.
-        # See plans/epub-images-in-browser-player.md
+        # See docs-dev/epub-images.md
         self.images_before: list[str] = list(images_before or [])
         self.images_after: list[str] = list(images_after or [])
 

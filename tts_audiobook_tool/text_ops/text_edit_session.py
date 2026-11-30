@@ -273,15 +273,20 @@ class TextEditSession:
                     return TextEditMutationResult(focus_item_id=item_id)
 
                 self.did_structural_change = True
+                # Display images stay at their position in the text: those
+                # before the group lead the left part, those after it trail
+                # the right part.
                 left_group = PhraseGroup(
                     phrases=phrase_group.phrases[:boundary],
                     voice_index=phrase_group.voice_index,
                     is_dialog=phrase_group.is_dialog,
+                    images_before=phrase_group.images_before,
                 )
                 right_group = PhraseGroup(
                     phrases=phrase_group.phrases[boundary:],
                     voice_index=phrase_group.voice_index,
                     is_dialog=phrase_group.is_dialog,
+                    images_after=phrase_group.images_after,
                 )
                 right_item = StagedPhraseGroup(
                     item_id=self.take_item_id(),
@@ -314,11 +319,13 @@ class TextEditSession:
         The edited text is passed through ``PhraseSegmenter.text_to_phrases``,
         the same phrase-building layer automatic import uses, and the resulting
         phrases are wrapped in a single new ``PhraseGroup``. This re-creates
-        only the associated phrase group; its structure (voice_index, is_dialog)
-        and the original group's trailing whitespace are preserved.
+        only the associated phrase group; its structure (voice_index, is_dialog,
+        image references) and the original group's trailing whitespace are
+        preserved.
 
         Preserves:
-        - voice_index and is_dialog of the PhraseGroup.
+        - voice_index, is_dialog and display image references
+          (images_before / images_after) of the PhraseGroup.
         - ``SECTION_BREAK`` and ``PHRASE_QUOTE_END`` on the original group's
           last phrase, because these semantic reasons cannot be recovered from
           the isolated spot-edit text.
@@ -378,6 +385,8 @@ class TextEditSession:
                     phrases=phrases,
                     voice_index=voice_index,
                     is_dialog=original_group.is_dialog,
+                    images_before=original_group.images_before,
+                    images_after=original_group.images_after,
                 )
 
                 # A change which only affected trailing whitespace re-creates

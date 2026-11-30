@@ -1,7 +1,7 @@
 """
 Builds the ABR `images` overlay and image blobs for an export from the
 phrase groups' display image references (PhraseGroup.images_before /
-images_after). See plans/epub-images-in-browser-player.md and
+images_after). See docs-dev/epub-images.md and
 docs-dev/abr-metadata-spec.md
 """
 

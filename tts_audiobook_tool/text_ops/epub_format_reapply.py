@@ -6,7 +6,7 @@ Unlike re-importing, this changes only `Phrase.fmt` and the groups' image
 references (`PhraseGroup.images_before` / `images_after`): text, phrase groups,
 sections, generated audio, markers and dialog assignments are untouched,
 because display data is not part of any audio or text identity.
-See docs-dev/text-formatting-layer.md and plans/epub-images-in-browser-player.md
+See docs-dev/text-formatting-layer.md and docs-dev/epub-images.md
 """
 
 from __future__ import annotations

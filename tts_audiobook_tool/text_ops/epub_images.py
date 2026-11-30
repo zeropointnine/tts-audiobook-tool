@@ -7,7 +7,7 @@ phrase-group indices or audio identity. The extractor records each image as an
 `EpubImageAnchor` (a word offset into its section's text); this module maps
 those offsets onto the section's phrase groups after segmentation, filters out
 decorative images, and assigns project image file names.
-See plans/epub-images-in-browser-player.md
+See docs-dev/epub-images.md
 """
 
 from __future__ import annotations
@@ -17,13 +17,17 @@ import os
 import posixpath
 import zipfile
 from dataclasses import dataclass, field
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
 from tts_audiobook_tool.constants import PROJECT_IMAGES_SUBDIR
 from tts_audiobook_tool.l import L
-from tts_audiobook_tool.text_ops.epub_extractor import EpubImageAnchor, EpubTextChapter
+from tts_audiobook_tool.text_ops.epub_extractor import (
+    BeautifulSoupEpubChapterTextExtractor,
+    EpubImageAnchor,
+    EpubTextChapter,
+)
 
 # An image whose smaller native dimension is below this is treated as
 # decorative (scene-break ornaments, dividers, title flourishes)
@@ -142,49 +146,131 @@ class EpubImageLibrary:
             with zipfile.ZipFile(epub_path) as archive:
                 opf_path = _find_opf_path(archive)
                 opf_root = ElementTree.fromstring(archive.read(opf_path))
+                library = EpubImageLibrary(epub_path=epub_path)
+                library._add_manifest_images(archive, opf_root, posixpath.dirname(opf_path))
         except Exception as e:
             L.w(f"Couldn't read EPUB images: {e}")
             return EpubImageLibrary()
-        library = EpubImageLibrary(epub_path=epub_path)
-        library._add_manifest_images(opf_root, posixpath.dirname(opf_path))
         return library
 
-    def _add_manifest_images(self, opf_root: ElementTree.Element, opf_dir: str) -> None:
+    def _add_manifest_images(
+            self,
+            archive: zipfile.ZipFile,
+            opf_root: ElementTree.Element,
+            opf_dir: str,
+    ) -> None:
         """
         Records the manifest's image items, keyed like EbookLib's `file_name`
         (the unquoted href, relative to the package document), and finds the
-        cover image, which is often absent from the reading order: EPUB 3
-        `properties="cover-image"`, else the EPUB 2 `<meta name="cover"
-        content="item-id">`.
+        cover image, which is often absent from the reading order. In order:
+
+        1. EPUB 3: the image item with `properties="cover-image"`
+        2. EPUB 2: `<meta name="cover" content="…">`
+        3. EPUB 2: `<guide><reference type="cover" href="…"/>`
+
+        For 2 and 3, see `_resolve_cover_reference`.
         """
+        # Manifest item id → package path, and package path → media type, of every item
         ids_to_paths: dict[str, str] = {}
+        media_types: dict[str, str] = {}
         manifest = next((element for element in opf_root if _local_name(element.tag) == "manifest"), None)
         for item in manifest if manifest is not None else []:
             if _local_name(item.tag) != "item":
                 continue
             href = item.get("href") or ""
-            if not href or not (item.get("media-type") or "").strip().lower().startswith("image/"):
+            if not href:
                 continue
             file_name = unquote(href)
             path = posixpath.normpath(file_name)
-            self.zip_members[path] = posixpath.normpath(posixpath.join(opf_dir, file_name))
+            media_type = (item.get("media-type") or "").strip().lower()
+            media_types[path] = media_type
             item_id = item.get("id")
             if item_id:
                 ids_to_paths[item_id] = path
+            if not media_type.startswith("image/"):
+                continue
+            self.zip_members[path] = posixpath.normpath(posixpath.join(opf_dir, file_name))
             if not self.cover_path and "cover-image" in (item.get("properties") or "").split():
                 self.cover_path = path
         if self.cover_path:
             return
+
+        references: list[str] = []
         for element in opf_root.iter():
             if _local_name(element.tag) == "meta" and element.get("name") == "cover":
-                self.cover_path = ids_to_paths.get(element.get("content") or "", "")
-                if self.cover_path:
-                    return
+                references.append(element.get("content") or "")
+        for element in opf_root.iter():
+            if _local_name(element.tag) == "reference" and (element.get("type") or "").strip().lower() == "cover":
+                references.append(element.get("href") or "")
+        for reference in references:
+            path = self._resolve_cover_reference(archive, opf_dir, reference, ids_to_paths, media_types)
+            if path:
+                self.cover_path = path
+                return
+        if references:
+            L.w(f"EPUB cover reference(s) {references!r} name no image")
+
+    def _resolve_cover_reference(
+            self,
+            archive: zipfile.ZipFile,
+            opf_dir: str,
+            reference: str,
+            ids_to_paths: dict[str, str],
+            media_types: dict[str, str],
+    ) -> str:
+        """
+        The package path of the image named by an EPUB 2 cover reference, or "".
+
+        The reference is a manifest item id or a path relative to the package
+        document (EPUBs use both in `<meta name="cover">`). It may name the
+        image itself or the cover page, whose first block image is the cover.
+        """
+        reference = reference.strip()
+        if not reference:
+            return ""
+        path = ids_to_paths.get(reference)
+        if path is None:
+            path = posixpath.normpath(unquote(urlsplit(reference).path)).lstrip("/")
+            if path not in media_types:
+                return ""
+        if path in self.zip_members:
+            return path
+        if media_types.get(path) in _PAGE_MEDIA_TYPES:
+            image_path = _first_image_of_page(archive, opf_dir, path)
+            if image_path in self.zip_members:
+                return image_path
+        return ""
 
 
 def _local_name(tag: object) -> str:
     """An XML tag without its namespace."""
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+_PAGE_MEDIA_TYPES = {"application/xhtml+xml", "text/html"}
+
+
+def _first_image_of_page(archive: zipfile.ZipFile, opf_dir: str, page_path: str) -> str:
+    """
+    The package path of the first `<img>` or SVG `<image>` on an XHTML page
+    (eg an EPUB 2 cover page), or "".
+    """
+    try:
+        member = posixpath.normpath(posixpath.join(opf_dir, page_path))
+        html = archive.read(member).decode("utf-8", "replace")
+        BeautifulSoup = BeautifulSoupEpubChapterTextExtractor.import_beautiful_soup()
+        soup = BeautifulSoup(html, "html.parser")
+    except Exception as e:
+        L.w(f"Couldn't read EPUB cover page {page_path}: {e}")
+        return ""
+    for element in soup.find_all(["img", "image"]):
+        src = element.get("src") if element.name == "img" else element.get("xlink:href") or element.get("href")
+        if not isinstance(src, str) or not src.strip():
+            continue
+        resolved = BeautifulSoupEpubChapterTextExtractor.resolve_image_sources(page_path, [(0, src.strip())])
+        if resolved:
+            return resolved[0][1]
+    return ""
 
 
 def _find_opf_path(archive: zipfile.ZipFile) -> str:
