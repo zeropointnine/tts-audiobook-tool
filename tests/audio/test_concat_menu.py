@@ -1,10 +1,12 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
 import pytest
 
-from tts_audiobook_tool.app_types import Book, BookSection
+from tts_audiobook_tool.app_types import Book, BookSection, EpubImageSize
 from tts_audiobook_tool.app_types import (
     ExportType,
     HighShelfEq,
@@ -15,6 +17,7 @@ from tts_audiobook_tool.app_types import (
     RoomTone,
     SectionMarkerMode,
 )
+from tts_audiobook_tool.constants import COL_ACCENT, PROJECT_IMAGES_SUBDIR, PROJECT_JSON_FILE_NAME, PROJECT_TEXT_EPUB_FILE_NAME
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice
 from tts_audiobook_tool.menus import concat_menu
@@ -74,8 +77,10 @@ def test_ask_output_indices_returns_normalized_range_string(inp, expected) -> No
         SimpleNamespace(output_index=3, num_files_exist=1),
     ]
 
+    # Pin the dev-only bypass off; otherwise TTS_AUDIOBOOK_TOOL_DEV would keep audio-less files.
     with patch.object(concat_menu.ask, "ask_input", return_value=inp) as ask_input, \
-            patch.object(concat_menu, "printt"):
+            patch.object(concat_menu, "printt"), \
+            patch.object(concat_menu, "ALLOW_CONCAT_WITHOUT_AUDIO", False):
         result = concat_menu.ask_output_indices(infos, prefill="2")  # type: ignore[arg-type]
 
     assert result == expected
@@ -93,7 +98,8 @@ def test_ask_output_indices_errors_when_nothing_usable_selected(inp) -> None:
 
     with patch.object(concat_menu.ask, "ask_input", return_value=inp), \
             patch.object(concat_menu.ask, "ask_error") as ask_error, \
-            patch.object(concat_menu, "printt"):
+            patch.object(concat_menu, "printt"), \
+            patch.object(concat_menu, "ALLOW_CONCAT_WITHOUT_AUDIO", False):
         result = concat_menu.ask_output_indices(infos)  # type: ignore[arg-type]
 
     assert result is None
@@ -594,6 +600,114 @@ def test_min_segment_sentence_silence_menu_cycles_and_saves() -> None:
 
         item.handler(state, item)
         assert project.min_segment_sentence_silence is MinSegmentSentenceSilence.DISABLED
+
+
+@pytest.mark.parametrize(("source_kind", "saved_epub", "visible"), [
+    ("epub", False, True),
+    ("legacy_flat", True, True),
+    ("plain_text", True, False),
+    ("", False, False),
+])
+def test_concat_menu_only_offers_image_embedding_for_epub_sources(
+    tmp_path: Path, source_kind: str, saved_epub: bool, visible: bool,
+) -> None:
+    # A saved EPUB identifies legacy imports but cannot override an explicit plain-text source.
+    project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind=source_kind))
+    if saved_epub:
+        (tmp_path / PROJECT_TEXT_EPUB_FILE_NAME).touch()
+    state = cast(State, SimpleNamespace(project=project, prefs=SimpleNamespace(aac_bitrate="128k")))
+    with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
+        concat_menu.ProjectUtil, "get_latest_concat_files", return_value=[],
+    ), patch.object(LavaSrUtil, "has_lava_sr", return_value=False):
+        ConcatMenu.menu(state)
+        items = menu.call_args.args[2](state)
+        entry = next((
+            item for item in items
+            if get_string_from(state, item.label).startswith("Embed images ")
+        ), None)
+        assert (entry is not None) is visible
+        if entry is not None:
+            entry.handler(state, entry)
+            assert menu.call_args.kwargs["heading"] == "Embed images from the source EPUB"
+
+
+def test_concat_menu_image_embedding_label_shows_enabled_and_size(tmp_path: Path) -> None:
+    # The parent label summarizes the submenu: the size appears only when embedding is on.
+    project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind="epub"))
+    state = cast(State, SimpleNamespace(project=project, prefs=SimpleNamespace(aac_bitrate="128k")))
+    with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
+        concat_menu.ProjectUtil, "get_latest_concat_files", return_value=[],
+    ), patch.object(LavaSrUtil, "has_lava_sr", return_value=False):
+        ConcatMenu.menu(state)
+        make_items = menu.call_args.args[2]
+
+        def label() -> str:
+            entry = next(
+                item for item in make_items(state)
+                if get_string_from(state, item.label).startswith("Embed images ")
+            )
+            return strip_ansi_codes(get_string_from(state, entry.label))
+
+        project.embed_epub_images = True
+        project.epub_image_size = EpubImageSize.MEDIUM
+        assert label() == "Embed images (currently: True, Medium size)"
+        project.embed_epub_images = False
+        assert label() == "Embed images (currently: False)"
+
+
+def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) -> None:
+    # Older settings omit the flag; the menu stays usable before images are backfilled.
+    project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind="epub"))
+    state = cast(State, SimpleNamespace(project=project))
+    with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
+        concat_menu.MenuUtil, "options_menu",
+    ) as options:
+        ConcatMenu.embed_epub_images_menu(state)
+        kwargs = menu.call_args.kwargs
+        assert "No EPUB images" in kwargs["subheading"]
+        assert "Re-apply formatting and images from EPUB" in kwargs["subheading"]
+        item, size_item = kwargs["items"]
+        assert "Original size" in get_string_from(state, size_item.label)
+        size_item.handler(state, size_item)
+        choices = options.call_args.kwargs
+        assert choices["heading_text"] == "Image size"
+        assert choices["values"] == list(EpubImageSize)
+        assert choices["current_value"] is EpubImageSize.ORIGINAL
+        choices["on_select"](EpubImageSize.MEDIUM)
+        assert "Medium size" in get_string_from(state, size_item.label)
+        saved = json.loads((tmp_path / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
+        assert saved["epub_image_size"] == "medium"
+        assert Project.model_validate(saved).epub_image_size is EpubImageSize.MEDIUM
+
+        assert get_string_from(state, item.label) == f"Enabled: {COL_ACCENT}True"
+        for value in (False, True):
+            item.handler(state, item)
+            assert get_string_from(state, item.label) == f"Enabled: {COL_ACCENT}{value}"
+            saved = json.loads((tmp_path / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
+            assert Project.model_validate(saved).embed_epub_images is value
+
+        # An anchored file suppresses the empty-state note.
+        group = make_phrase_group("Text.")
+        group.images_before = ["cover.jpg"]
+        project.book.sections.append(BookSection(phrase_groups=[group]))
+        project.book.rebuild_flat_phrase_groups()
+        (tmp_path / PROJECT_IMAGES_SUBDIR).mkdir()
+        (tmp_path / PROJECT_IMAGES_SUBDIR / "cover.jpg").touch()
+        ConcatMenu.embed_epub_images_menu(state)
+        assert menu.call_args.kwargs["subheading"] is None
+        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+            "Embed images from the source EPUB (1 image)"
+        )
+
+        # The heading counts distinct existing files; repeats and missing files are ignored.
+        group.images_after = ["cover.jpg", "map.png", "missing.png"]
+        (tmp_path / PROJECT_IMAGES_SUBDIR / "map.png").touch()
+        ConcatMenu.embed_epub_images_menu(state)
+        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+            "Embed images from the source EPUB (2 images)"
+        )
+        # Child menus' breadcrumbs echo the parent item's short label, not the full heading.
+        assert menu.call_args.kwargs["breadcrumb"] == "Embed images"
 
 
 def test_concat_menu_offers_room_tone_after_room_reverb_stereo_effect() -> None:

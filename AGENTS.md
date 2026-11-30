@@ -28,5 +28,5 @@ The full project test suite is relatively expensive. Treat it as broad validatio
 
 # Probe scripts
 
-Use *_probe.py for disposable, task-local diagnostic scripts created during investigation to answer a specific question; remove them when no longer needed.
+Use *_probe.py for disposable, task-local diagnostic scripts created during investigation to answer a specific question, and remove them when no longer needed.
 

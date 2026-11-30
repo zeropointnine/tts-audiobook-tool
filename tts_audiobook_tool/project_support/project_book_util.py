@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from tts_audiobook_tool.app_types import Book, BookSection, BookSegmentationSettings
 from tts_audiobook_tool.app_types.book_serialization import book_to_project_text_json_dict
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
+from tts_audiobook_tool.constants import PROJECT_TEXT_EPUB_FILE_NAME
 from tts_audiobook_tool.util import make_file_line_ranges
 
 if TYPE_CHECKING:
@@ -15,6 +17,16 @@ class ProjectBookUtil:
     """
     Book/phrase-group compatibility helpers for `Project`.
     """
+
+    @staticmethod
+    def is_epub_project(project: Project) -> bool:
+        source_kind = project.book.text_source_kind
+        if source_kind == "epub":
+            return True
+        # Older projects may only identify the source by their saved EPUB.
+        return source_kind in ("", "legacy_flat") and bool(project.dir_path) and os.path.isfile(
+            os.path.join(project.dir_path, PROJECT_TEXT_EPUB_FILE_NAME)
+        )
 
     @staticmethod
     def make_book_from_flat_compatibility_fields(

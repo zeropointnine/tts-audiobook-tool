@@ -74,9 +74,9 @@ def test_text_menu_offers_reapply_formatting_only_for_epub_text(monkeypatch) -> 
         return [item.label for item in captured_items]
 
     epub_labels = labels_for("epub")
-    assert epub_labels[-2] == "Re-apply formatting from EPUB"
+    assert epub_labels[-2] == "Re-apply formatting and images from EPUB"
     assert epub_labels[-1] is text_menu_module.make_subst_label
-    assert "Re-apply formatting from EPUB" not in labels_for("plain_text")
+    assert "Re-apply formatting and images from EPUB" not in labels_for("plain_text")
 
 
 @pytest.mark.parametrize("title", ["", "My Book"])

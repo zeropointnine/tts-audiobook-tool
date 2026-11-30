@@ -65,9 +65,10 @@ https://github.com/user-attachments/assets/53e967bc-ea28-4dbc-944d-9c0376f3ddfa
 
 ### Browser player
 
-An optional browser player displays text highlighted in sync with the generated audio — similar to the Kindle Whispersync or Google Play Books read-along experience. This works because the app embeds the text and word-level timing data directly into the metadata of the FLAC and M4B files it produces.
+The optional browser player highlights each word as it’s spoken and displays illustrations imported from EPUBs inline with the text. The exported FLAC or M4B file contains the text, word-level timings, and any imported illustrations.
 
-The player is a static HTML page, which can be run locally without the use of a web server. Open `browser_player/index.html` directly in any browser, or use the [hosted version](https://zeropointnine.github.io/tts-audiobook-tool/browser_player/).
+No web server is needed. Open `browser_player/index.html` directly in your browser, or use the [hosted version](https://zeropointnine.github.io/tts-audiobook-tool/browser_player/).
+
 
 **Sample outputs**
 
@@ -904,6 +905,10 @@ Listed below are some anecdotal TTS inference speeds (for locally hosted models 
 
 
 # Update highlights
+
+**2026-11-30**
+
+- The browser player now displays **embedded EPUB illustrations** inline with the audiobook text. To include illustrations in an existing project, re-import the source EPUB using `Text > Import from EPUB file`.
 
 **2026-11-25**
 

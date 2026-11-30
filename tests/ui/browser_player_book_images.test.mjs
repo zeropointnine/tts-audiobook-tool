@@ -17,7 +17,15 @@ class FakeNode {
         this.classList = {
             toggle: () => {},
             add: (name) => { this.className = `${this.className} ${name}`.trim(); },
+            remove: (name) => { this.className = this.className.split(" ").filter((item) => item !== name).join(" "); },
+            contains: (name) => this.className.split(" ").includes(name),
         };
+    }
+    get firstChild() {
+        return this.children[0] ?? null;
+    }
+    get lastChild() {
+        return this.children.at(-1) ?? null;
     }
     appendChild(child) {
         if (child.isFragment) {
@@ -96,6 +104,7 @@ const context = vm.createContext({
     console,
     document: fakeDocument,
     Blob,
+    AbortController,
     URL: fakeUrl,
     Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
     HTMLInputElement: class {},
@@ -163,10 +172,11 @@ test("image anchors resolve to top-level entries", () => {
     assert.deepEqual(ids(anchors.get(4).after), ["e"]);
 });
 
-// End-to-end placement: "before" images precede their entry (after its line
-// breaks), "after" images follow the trailing text but precede the section
-// divider, and each image renders in the text block of its own section.
-// Span indexing is unaffected by the inserted images.
+// End-to-end placement: "before" images precede their entry, "after" images
+// follow the trailing text but precede the section divider, and each image
+// renders in the text block of its own section. Line breaks next to an image
+// are dropped (its CSS margin spaces it). Span indexing is unaffected by the
+// inserted images.
 test("populateText places images between entries and before section dividers", () => {
     const bookText = makeBook();
     bookText.init(
@@ -192,13 +202,100 @@ test("populateText places images between entries and before section dividers", (
 
     const blocks = bookText.textHolder.children.map(render);
     assert.deepEqual(blocks, [
-        "[img:A]<Intro.>\n\n[img:B]{<Para one,> <para two.>}\n\n[img:C]<br>\u00a0<hr><br>",
-        "\n\n[img:D]<Next.>[img:E]  <Indented.> [img:F]",
+        "[img:A]<Intro.>[img:B]{<Para one,> <para two.>}[img:C]<hr>",
+        "[img:D]<Next.>[img:E]  <Indented.> [img:F]",
     ]);
     assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
     assert.equal(bookText.imageHolders.length, 6);
-    assert.deepEqual(plain(bookText.imageHolders[0].holder.style), { width: "400px", aspectRatio: "400 / 300" });
+    // Small images can fill the text width; max-width still caps their height.
+    assert.deepEqual(plain(bookText.imageHolders[0].holder.style), {
+        width: "100%",
+        maxWidth: "min(100%, calc(100vh * 400 / 300))",
+        aspectRatio: "400 / 300",
+    });
     assert.equal(bookText.imageHolders[0].img.alt, "");
+});
+
+// A paragraph's indentation follows its last line break. "Before" images go
+// between the line breaks and the indentation, so the paragraph after the
+// image keeps its indent (eg Japanese text's U+3000 ideographic space).
+test("before images keep the entry's indentation on its text", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("One.\n\n"), leaf("\n\n\u3000Two.")],
+        false,
+        [],
+        [],
+        [image("A", 1, "before")],
+    );
+
+    assert.deepEqual(bookText.textHolder.children.map(render), ["<One.>[img:A]\u3000<Two.>"]);
+});
+
+// Spacing around an image is symmetric: the blank lines a paragraph ends with
+// (eg three line breaks from an EPUB <figure>) are dropped on both sides of
+// "after" images, so only the image's margin separates it from the text.
+// Text without adjacent images keeps its line breaks.
+test("line breaks next to images are dropped on both sides", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("Tangles.\n\n\n"), leaf("\n\nOh, cried Alice."), leaf("Then.\n\n"), leaf("End.")],
+        false,
+        [],
+        [],
+        [image("A", 0, "after"), image("B", 1, "after"), image("C", 1, "after")],
+    );
+
+    assert.deepEqual(bookText.textHolder.children.map(render), [
+        "<Tangles.>[img:A]<Oh, cried Alice.>[img:B][img:C]<Then.>\n\n<End.>",
+    ]);
+});
+
+// A section divider spaces itself with a blank line on each side of the rule
+// (<br>&nbsp; above, <br> below), assuming text there. Next to an image, the
+// image's margin is that spacing, so the divider leaves out its own on that
+// side instead of adding empty lines to the margin.
+test("section dividers next to images leave the spacing to the image", () => {
+    const render1 = (leaves, images) => {
+        const bookText = makeBook();
+        bookText.init(leaves, true, [], [], images);
+        return bookText.textHolder.children.map(render);
+    };
+
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], []), ["<One.><br>\u00a0<hr><br><Two.>"]);
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("A", 0, "after")]), ["<One.>[img:A]<hr><br><Two.>"]);
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("B", 1, "before")]), ["<One.><br>\u00a0<hr>[img:B]<Two.>"]);
+});
+
+// A section whose first or last node is an image is flagged so main.css can
+// shrink that edge's padding. Text or a section divider at the edge (even
+// with an image just inside it) leaves the section unflagged.
+test("sections starting or ending with an image are flagged", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("One.\n\n"), leaf("Two.\n\n"), leaf("Three.\n\n"), leaf("Four.")],
+        false,
+        [
+            { start_index: 0, end_index: 1 },
+            { start_index: 1, end_index: 2 },
+            { start_index: 2, end_index: 3 },
+            { start_index: 3, end_index: 4 },
+        ],
+        [],
+        [image("A", 0, "before"), image("B", 1, "after"), image("C", 2, "before"), image("D", 2, "after")],
+    );
+    const flags = (block) => ["startsWithImage", "endsWithImage"].filter((name) => block.classList.contains(name));
+
+    assert.deepEqual(plain(bookText.textHolder.children.map(flags)), [
+        ["startsWithImage"],
+        ["endsWithImage"],
+        ["startsWithImage", "endsWithImage"],
+        [],
+    ]);
+
+    const divided = makeBook();
+    divided.init([leaf("One.\n\n\n"), leaf("Two.")], true, [], [], [image("A", 0, "after")]);
+    assert.deepEqual(plain(divided.textHolder.children.map(flags)), [[]]);
 });
 
 // Section navigation scrolls to the section's first image when it precedes
@@ -225,8 +322,8 @@ test("scrollToIndex can reveal a section's leading image", () => {
 });
 
 // Local files are sliced lazily (no bytes read); URL mode fetches exactly the
-// image's byte range. Both blobs carry the overlay's mime type.
-test("image blobs come from a lazy slice or a range read", async () => {
+// image's byte range at low priority. Both blobs carry the overlay's mime type.
+test("image blobs come from a lazy slice or a low-priority range read", async () => {
     const entry = { id: "img", mime: "image/jpeg", offset: 100, length: 5 };
     const sliced = [];
     const localFile = {
@@ -240,18 +337,85 @@ test("image blobs come from a lazy slice or a range read", async () => {
 
     const ranges = [];
     const remote = {
-        readRange: async (start, end) => {
-            ranges.push([start, end]);
+        readRange: async (start, end, { priority }) => {
+            ranges.push([start, end, priority]);
             return new Uint8Array(end - start).buffer;
         },
     };
     const blob = await ImageLoader.makeBlob(remote, entry);
-    assert.deepEqual(ranges, [[100, 105]]);
+    assert.deepEqual(ranges, [[100, 105, "low"]]);
     assert.equal(blob.type, "image/jpeg");
     assert.equal(blob.size, 5);
 
     const shortRemote = { readRange: async () => new ArrayBuffer(2) };
     await assert.rejects(ImageLoader.makeBlob(shortRemote, entry));
+});
+
+// Opening the book starts only the shared index lookup. The first nearby
+// holder reserves its space while waiting, then fetches only its own bytes.
+test("remote holders wait for the shared index only when near the viewport", async (t) => {
+    context.IntersectionObserver = class {
+        constructor(callback, options) {
+            this.show = (target) => callback([{target, isIntersecting: true}], this);
+            assert.equal(options.rootMargin, "1500px 0px");
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    };
+    t.after(() => { delete context.IntersectionObserver; });
+    const book = makeBook();
+    const loader = book.imageLoader = new ImageLoader();
+    t.after(() => loader.reset());
+    const ranges = [];
+    let finishIndex;
+    const index = new Promise((resolve) => { finishIndex = resolve; });
+    let lookups = 0;
+    loader.setSource({ readRange: async (start, end) => {
+        ranges.push([start, end]);
+        return new ArrayBuffer(end - start);
+    } }, () => { lookups++; return index; });
+    const {offset, length, ...a} = image("a", 0, "before");
+    book.init([leaf("One"), leaf("Two")], false, [], [], [a, {...a, id: "b", leafIndex: 1}]);
+    const [first, second] = book.imageHolders;
+    first.img.decode = async () => {};
+    await Promise.resolve();
+    assert.equal(lookups, 1);
+    assert.deepEqual(ranges, []);
+    assert.equal(first.holder.style.aspectRatio, "400 / 300");
+    assert.equal(first.holder.classList.contains("bookImageLoading"), false);
+    loader.observer.show(first.holder);
+    assert.equal(first.holder.classList.contains("bookImageLoading"), true);
+    assert.deepEqual(ranges, []);
+    finishIndex(new Map([["a", {offset: 100, length: 5}]]));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(ranges, [[100, 105]]);
+    assert.equal(first.holder.classList.contains("bookImageLoaded"), true);
+    assert.equal(first.holder.classList.contains("bookImageLoading"), false);
+    assert.equal(second.holder.classList.contains("bookImageLoading"), false);
+    loader.observer.show(second.holder);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(second.holder.classList.contains("bookImageError"), true);
+    assert.equal(second.holder.classList.contains("bookImageLoading"), false);
+});
+
+// A slow local decode still reserves space but never enables the tint.
+test("local image holders never enter the tinted loading state", async () => {
+    const book = makeBook();
+    const loader = book.imageLoader = new ImageLoader();
+    let finishIndex;
+    loader.setSource(new Blob(["image"]), () => new Promise((resolve) => { finishIndex = resolve; }));
+    const {offset, length, ...a} = image("a", 0, "before");
+    book.init([leaf("One")], false, [], [], [a]);
+    const [{holder, img}] = book.imageHolders;
+    img.decode = async () => { throw new Error("invalid image"); };
+    await Promise.resolve();
+    assert.equal(holder.classList.contains("bookImageLoading"), false);
+    finishIndex(new Map([["a", {offset: 0, length: 5}]]));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(holder.classList.contains("bookImageError"), true);
+    assert.equal(holder.classList.contains("bookImageLoading"), false);
+    loader.reset();
 });
 
 // Without IntersectionObserver the loader loads immediately; reset revokes

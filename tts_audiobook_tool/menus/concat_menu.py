@@ -1,5 +1,6 @@
 from tts_audiobook_tool.app_support import app_paths
 from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShelfEq, MinSegmentSentenceSilence, NormalizationType, RoomReverb, RoomReverbStereo, RoomTone
+from tts_audiobook_tool.app_types import EpubImageSize
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.app_types.output_range_info import OutputRangeInfo
@@ -11,7 +12,9 @@ from tts_audiobook_tool.constants_config import *
 from tts_audiobook_tool.menus.menu_util import MAX_AUTO_HOTKEY_MENU_ITEMS, MenuItem, MenuUtil
 from tts_audiobook_tool.text_ops.range_string_util import RangeStringUtil
 from tts_audiobook_tool import text_util
+from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.project_util import ProjectUtil
+from tts_audiobook_tool.text_ops.epub_images import get_project_images_dir
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.app_types.voice import VOLUME_DEFAULT, stereo_position_label, volume_label
 from tts_audiobook_tool.reason_pauses import ReasonPauseTypes
@@ -24,6 +27,11 @@ from tts_audiobook_tool.system_support.browser import (
 from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.util import *
 
+EMBED_EPUB_IMAGES_LABEL = "Embed images"
+EMBED_EPUB_IMAGES_TITLE = "Embed images from the source EPUB"
+EPUB_IMAGE_SIZE_TITLE = "Image size"
+
+
 class ConcatMenu:
 
     @staticmethod
@@ -32,7 +40,7 @@ class ConcatMenu:
         def make_start_label(state: State) -> str:
             s = "Start"
             num_generated = state.project.sound_segments.num_generated()
-            if num_generated == 0:
+            if num_generated == 0 and not ALLOW_CONCAT_WITHOUT_AUDIO:
                 s += f" {COL_DIM}({COL_ERROR}requires generated audio{COL_DIM})"
             return s
 
@@ -59,6 +67,15 @@ class ConcatMenu:
                 value = f"{COL_DIM}(optional)"
             label = f"Split points {value}"
             return label
+
+        def make_embed_epub_images_label(_: State) -> str:
+            project = state.project
+            value = (
+                f"True, {project.epub_image_size.label}"
+                if project.embed_epub_images
+                else "False"
+            )
+            return f"{EMBED_EPUB_IMAGES_LABEL} {make_currently_string(value)}"
 
         def make_items(_: State) -> list[MenuItem]:
 
@@ -111,6 +128,12 @@ class ConcatMenu:
                     lambda _, __: ConcatMenu.subdivide_menu(state)
                 )
             )
+
+            if ProjectBookUtil.is_epub_project(state.project):
+                items.append(MenuItem(
+                    make_embed_epub_images_label,
+                    lambda _, __: ConcatMenu.embed_epub_images_menu(state),
+                ))
 
             items.append(
                 MenuItem(
@@ -413,6 +436,77 @@ class ConcatMenu:
         )
 
     @staticmethod
+    def embed_epub_images_menu(state: State) -> None:
+        project = state.project
+
+        def on_select(value: bool) -> None:
+            previous = project.embed_epub_images
+            project.embed_epub_images = value
+            if project.save():
+                project.embed_epub_images = previous
+
+        images_dir = get_project_images_dir(project.dir_path)
+        image_names = {
+            name
+            for group in project.phrase_groups
+            for names in (group.images_before, group.images_after)
+            for name in names
+            if project.dir_path and os.path.isfile(os.path.join(images_dir, name))
+        }
+        num_images = len(image_names)
+        subheading = None if num_images else (
+            "No EPUB images are available to embed. If this project was imported before image support, "
+            "try Text → Re-apply formatting and images from EPUB."
+        )
+        heading = EMBED_EPUB_IMAGES_TITLE
+        if num_images:
+            heading += f" {COL_DIM}({num_images} {make_noun('image', 'images', num_images)})"
+        MenuUtil.menu(
+            state=state,
+            heading=heading,
+            items=[MenuUtil.make_cycle_item(
+                label="Enabled",
+                values=[True, False],
+                value_labels=["True", "False"],
+                get_value=lambda: project.embed_epub_images,
+                default_value=None,
+                on_select=on_select,
+            ), MenuItem(
+                lambda _: make_menu_label(EPUB_IMAGE_SIZE_TITLE, project.epub_image_size.label),
+                lambda _, __: ConcatMenu.epub_image_size_menu(state),
+            )],
+            subheading=subheading,
+            breadcrumb=EMBED_EPUB_IMAGES_LABEL,
+        )
+
+    @staticmethod
+    def epub_image_size_menu(state: State) -> None:
+        project = state.project
+
+        def on_select(value: EpubImageSize) -> None:
+            previous = project.epub_image_size
+            project.epub_image_size = value
+            if project.save():
+                project.epub_image_size = previous
+
+        presets = list(EpubImageSize)
+        MenuUtil.options_menu(
+            state=state,
+            heading_text=EPUB_IMAGE_SIZE_TITLE,
+            labels=[preset.label for preset in presets],
+            values=presets,
+            current_value=project.epub_image_size,
+            default_value=EpubImageSize.get_default(),
+            on_select=on_select,
+            sublabels=[
+                f"WebP up to {preset.max_pixels / 1_000_000:g} MP, quality {preset.webp_quality}"
+                if preset.max_pixels else "No resizing or re-encoding"
+                for preset in presets
+            ],
+            subheading="Smaller sizes reduce the audiobook's file size.",
+        )
+
+    @staticmethod
     def room_tone_menu(state: State) -> None:
 
         def on_select(value: RoomTone) -> None:
@@ -580,7 +674,7 @@ def print_enabled_option_confirmation_lines(state: State) -> None:
 def ask_output_indices_and_make(state: State) -> None:
 
     num_generated = state.project.sound_segments.num_generated()
-    if not state.prefs.project_dir or num_generated == 0:
+    if not state.prefs.project_dir or (num_generated == 0 and not ALLOW_CONCAT_WITHOUT_AUDIO):
         ask.ask_error("Requires generated audio")
         return
 
@@ -665,7 +759,10 @@ def ask_output_indices(infos: list[OutputRangeInfo], prefill: str = "") -> tuple
         return None
 
     # Files without generated audio are skipped rather than rejected
-    indices = sorted(index for index in selected_indices if infos[index].num_files_exist > 0)
+    indices = sorted(
+        index for index in selected_indices
+        if infos[index].num_files_exist > 0 or ALLOW_CONCAT_WITHOUT_AUDIO
+    )
     if not indices:
         ask.ask_error("No generated audio for the selected files")
         return None

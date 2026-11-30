@@ -40,6 +40,7 @@ At the end of concat/export, it builds an `AppMetadata` object using:
 - `type`: `"generated"`
 - `project_snapshot`: the serialized project settings, without book/text data
 - `sections`: ranges derived from the project's structural book sections
+- `images`: display images of the full book, when embedding is enabled (see [`images`](#images-optional))
 
 The enhance flow builds the same payload shape from the supplied source text and an
 alignment of that text against an existing audio file. It writes no bookmarks, sets
@@ -84,6 +85,34 @@ Stored as a custom `----` atom with:
 
 These identifiers are the stable container-level keys for the ABR payload.
 
+### Image data
+
+The [`images`](#images-optional) overlay retains each image's placement and dimensions in
+JSON. Its `id` (beginning with `img-`) identifies the image bytes stored separately.
+
+- **MP4, ABR v6:** one final top-level ISO BMFF `uuid` box after the audio, with
+  user type `9d15d235-e421-4bcf-aeda-db1bf46ce596`. Use an explicit box size (32-bit
+  or extended 64-bit). The payload after the user type is:
+  1. Big-endian `uint32` box layout version (`1`).
+  2. Big-endian `uint32` index byte length (at most 1 MiB).
+  3. A UTF-8 JSON array of `[id, offset, length]` entries, one per distinct image.
+     Offsets are zero-based relative to the first byte after the index; lengths are
+     positive byte counts. Each range must fit entirely within the box.
+  4. The image bytes, concatenated without padding.
+- **MP4, ABR v5 legacy:** one `----` atom per image in the same `ilst` as the text tag,
+  with mean `tts-audiobook-tool` and name = the image id. The `data` type is 13 (JPEG),
+  14 (PNG) or 0 (other). Readers must not assume atom order.
+- **FLAC (unchanged in v6):** an `APPLICATION` metadata block (type 2) per image,
+  containing the 4-byte application id `TTSA`, the UTF-8 image id, one `0x00` byte, then
+  the image bytes. A FLAC metadata block is limited to 16 MiB.
+
+The MP4 writer appends the box after muxing and tag writes, and omits it for an empty
+image set. `moov` remains at the front of fast-start exports; text and audio do not
+need the trailing box. Readers can skip `mdat` by its declared size, find the index
+independently, and fetch only the requested images. Browser media read-ahead is not
+controlled by this layout. A missing or unusable image box does not invalidate text or
+audio. Generic remuxers may drop the private box (and may also drop the custom JSON tag).
+
 ---
 
 ## Payload format
@@ -95,7 +124,7 @@ The embedded value is a JSON object.
 ```json
 {
   "title": "Example Book",
-  "version": 5,
+  "version": 6,
   "type": "generated",
   "bookmarks": [0, 1],
   "text_segments": [
@@ -349,6 +378,38 @@ The browser player uses this to decide whether to add section-divider treatment 
 
 If missing, consumers should treat it as `false`.
 
+### `images` (optional)
+
+Array of display images (eg EPUB cover, color inserts and illustrations), anchored to
+leaves of the conceptual flattened `text_segments` sequence:
+
+```json
+"images": [
+  {"id": "img-0003", "leaf_index": 812, "position": "before",
+   "mime": "image/jpeg", "width": 1200, "height": 1700}
+]
+```
+
+- `id`: key of the image bytes in the container (see [Image data](#image-data)); several
+  entries may share one id
+- `leaf_index`: flattened leaf index
+- `position`: `"before"` (display before the leaf) or `"after"` (after it, and before any
+  section-break divider that follows)
+- `mime`: image media type
+- `width`, `height`: native pixel dimensions, so readers can reserve layout space before
+  the bytes load
+
+Producer rules: an image of a phrase group anchors `"before"` the group's first leaf or
+`"after"` its last leaf, so it never falls inside a nested subdivision group. Entries at
+the same anchor and position are in display order. When embedding is enabled, each
+concat export carries the full book's images alongside its full text, even where
+no audio is playable in that part. Writers omit the field when there are no images.
+
+Readers drop malformed entries and never reject a payload because of them. For v6 MP4,
+valid placements are rendered before their container entries are looked up; any missing
+images can then be shown as unavailable in their reserved space. Images are display-only:
+they do not take part in bookmarks, sections, playback identity or timing.
+
 ### `sections` (optional)
 
 Array of structural section descriptors.
@@ -466,6 +527,8 @@ The browser player rejects the payload unless it is a JSON object with a non-emp
 - `type` is currently ignored
 - a string leaf `fmt` is passed through and validated when rendered; invalid markup
   renders as plain text, and non-string values are treated as absent
+- `images` entries are validated individually and joined with their container byte
+  locations; image bytes are read lazily, only when an image nears the viewport
 
 The browser ignores unrecognized fields at every level. It rejects files declaring a
 `version` above its supported ceiling (`MetadataUtil.MAX_SUPPORTED_ABR_VERSION`) before
@@ -490,6 +553,8 @@ compatible bookmark and playback state.
 - ignores unrecognized fields at every level; they are not preserved when loaded
   metadata is serialized again
 - preserves a leaf `fmt` that is valid for its `text` and drops any other value
+- preserves valid `images` entries and drops malformed ones (image bytes are read and
+  written separately, through `AudioMetaUtil`)
 - preserves subdivision nesting when loaded metadata is serialized again
 - rejects empty nested lists, deeper nesting, malformed segment objects, an invalid
   `title`, `version`, top-level collection type, `project_snapshot`, or section descriptor
@@ -503,7 +568,7 @@ compatible bookmark and playback state.
 Writers producing ABR-compatible files should:
 
 - write `title` when known, using `""` when no title is available
-- write `version` explicitly as `5` for the current format
+- write `version` explicitly as `6` for the current format
 - write `type` as `"generated"` for TTS exports or `"conversion"` for enhanced pre-existing audio
 - always include `text_segments`
 - use nesting only for non-empty, one-level subdivision lists
@@ -593,6 +658,8 @@ follow the stricter interpretation above.
 - Browser-player versions predating ABR v5 support reject version 5 files through their
   version ceiling, even though a v5 file without additional fields is otherwise
   identical to version 4.
+- Browser players with a v5 ceiling reject v6 files. A v6 player still reads legacy
+  MP4 image atoms and FLAC image blocks.
 - Python app versions predating ABR v5 support reject text segment leaves and section
   descriptors carrying unrecognized keys.
 - The browser player's localStorage identity rules are documented separately in `docs/browser-player-identity.md`.
@@ -604,7 +671,7 @@ follow the stricter interpretation above.
 ```json
 {
   "title": "Hello World",
-  "version": 5,
+  "version": 6,
   "type": "generated",
   "bookmarks": [0],
   "text_segments": [
@@ -635,6 +702,7 @@ ABR metadata is:
 - extended in version 3 to also carry structural `sections` overlay metadata
 - extended in version 4 to preserve generated-phrase subdivisions as one-level nested lists
 - extended in version 5 to require readers to ignore unrecognized fields
+- updated in version 6 to store MP4 images in a trailing box instead of freeform tags
 - indexed for bookmarks and sections through its conceptual flattened leaf sequence
 - optionally mirrored during concat into a standalone debug JSON sidecar for inspection
 

@@ -432,6 +432,37 @@ def test_split_and_update_preserve_dialog_flag() -> None:
     assert [item.phrase_group.is_dialog for item in session.phrase_groups] == [True, True]
 
 
+def test_split_keeps_images_at_their_text_position() -> None:
+    # Images before the group lead the left part; images after it trail the right part.
+    source = make_phrase_group("First. ", "Second.")
+    source.images_before = ["img-0001.jpg"]
+    source.images_after = ["img-0002.jpg", "img-0003.jpg"]
+    session = TextEditSession(Book(sections=[BookSection(phrase_groups=[source])]))
+
+    session.split_phrase_group(session.phrase_groups[0].item_id, PhraseGroupSplitPoint(1))
+
+    left, right = (item.phrase_group for item in session.phrase_groups)
+    assert (left.images_before, left.images_after) == (["img-0001.jpg"], [])
+    assert (right.images_before, right.images_after) == ([], ["img-0002.jpg", "img-0003.jpg"])
+
+
+def test_update_preserves_images() -> None:
+    # Editing a line's text (eg fixing a typo) must not drop its illustrations.
+    session = make_single_group_session("Original.")
+    group = session.phrase_groups[0].phrase_group
+    group.images_before = ["img-0001.jpg"]
+    group.images_after = ["img-0002.jpg"]
+
+    session.update_phrase_group_text(
+        session.phrase_groups[0].item_id, "Modified.", max_words=10, pysbd_lang="en"
+    )
+
+    edited = session.phrase_groups[0].phrase_group
+    assert edited.text == "Modified."
+    assert edited.images_before == ["img-0001.jpg"]
+    assert edited.images_after == ["img-0002.jpg"]
+
+
 def test_update_trailing_whitespace_only_change_is_noop() -> None:
     session = make_single_group_session("Hello.")
     item = session.phrase_groups[0]

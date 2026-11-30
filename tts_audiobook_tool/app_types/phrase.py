@@ -124,6 +124,8 @@ class PhraseGroup:
             phrases: list[Phrase] | None = None,
             voice_index: int = 0,
             is_dialog: bool = False,
+            images_before: list[str] | None = None,
+            images_after: list[str] | None = None,
     ):
         self._presentable_text_memo: str | None = None
         self._presentable_text_lf_ansi_memo: str | None = None
@@ -134,6 +136,12 @@ class PhraseGroup:
         # segmentation, which isolates dialog into groups of its own).
         # Independent of voice_index. See docs-dev/dialog-segmentation.md
         self.is_dialog = is_dialog
+        # Display-only image references (file names in the project's images
+        # subdirectory), shown before/after the group's text in the browser
+        # player. Never affect TTS or audio identity.
+        # See docs-dev/epub-images.md
+        self.images_before: list[str] = list(images_before or [])
+        self.images_after: list[str] = list(images_after or [])
 
     @property
     def phrases(self) -> list[Phrase]:
@@ -242,6 +250,11 @@ class PhraseGroup:
         if self.is_dialog:
             # Written only when set
             result["is_dialog"] = True
+        # Written only when set
+        if self.images_before:
+            result["images_before"] = list(self.images_before)
+        if self.images_after:
+            result["images_after"] = list(self.images_after)
         result["phrases"] = self.to_json_dict_list()
         return result
 
@@ -268,10 +281,14 @@ class PhraseGroup:
                     else 0
                 )
                 is_dialog = value.get("is_dialog", False) is True
+                images_before = PhraseGroup._image_list_from_json(value.get("images_before"))
+                images_after = PhraseGroup._image_list_from_json(value.get("images_after"))
             else:
                 phrase_dicts = value
                 voice_index = 0
                 is_dialog = False
+                images_before = []
+                images_after = []
 
             if not isinstance(phrase_dicts, list):
                 return f"Expected phrase list: {phrase_dicts}"
@@ -293,10 +310,24 @@ class PhraseGroup:
                 return err
 
             phrases = result
-            group = PhraseGroup(phrases, voice_index=voice_index, is_dialog=is_dialog)
+            group = PhraseGroup(
+                phrases,
+                voice_index=voice_index,
+                is_dialog=is_dialog,
+                images_before=images_before,
+                images_after=images_after,
+            )
             text_groups.append(group)
 
         return text_groups
+
+    @staticmethod
+    def _image_list_from_json(value: Any) -> list[str]:
+        # Display-only data: malformed values are dropped rather than treated
+        # as a load error
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, str) and item]
 
     @staticmethod
     def phrase_groups_to_json_list(groups: list[PhraseGroup]) -> list[dict]:

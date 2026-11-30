@@ -9,15 +9,16 @@ const context = vm.createContext({
     console,
     TextDecoder,
     Uint8Array,
+    URL,
     atob: globalThis.atob,
 });
 
 const utilSource = readFileSync(`${repoRoot}/browser_player/util.js`, "utf8");
 vm.runInContext(`${utilSource}\nglobalThis.Util = Util;`, context);
 const metadataSource = readFileSync(`${repoRoot}/browser_player/metadata-util.js`, "utf8");
-vm.runInContext(`${metadataSource}\nglobalThis.MetadataUtil = MetadataUtil;`, context);
+vm.runInContext(`${metadataSource}\nObject.assign(globalThis, { MetadataUtil, RemoteFileLike });`, context);
 
-const MetadataUtil = context.MetadataUtil;
+const { MetadataUtil, RemoteFileLike } = context;
 const segment = (text, timeStart, timeEnd) => ({
     text,
     time_start: timeStart,
@@ -102,7 +103,7 @@ test("validates sections against flattened leaf count", () => {
 
 test("rejects metadata versions newer than the player supports", () => {
     const tooNew = {
-        version: MetadataUtil.MAX_SUPPORTED_ABR_VERSION + 1,
+        version: 7,
         text_segments: "some future shape that would fail validation",
     };
     const result = MetadataUtil.normalizeAppMetadata(tooNew);
@@ -361,6 +362,181 @@ test("loadAppMetadata returns joined image entries for MP4", async () => {
         id: "img-0001", leafIndex: 1, position: "after", mime: "image/jpeg",
         width: 1200, height: 1700, offset: imageOffset, length: imagePayload.length,
     }]);
+});
+
+const imageUuid = new Uint8Array([
+    0x9d, 0x15, 0xd2, 0x35, 0xe4, 0x21, 0x4b, 0xcf,
+    0xae, 0xda, 0xdb, 0x1b, 0xf4, 0x6c, 0xe5, 0x96,
+]);
+const extendedAtom = (type, ...children) => {
+    const body = concat(...children);
+    return concat(u32(1), type, u32(0), u32(body.length + 16), body);
+};
+
+function buildV6Mp4({ extended = false, layoutVersion = 1, indexSize, index, version = 6 } = {}) {
+    const raw = JSON.stringify({
+        ...JSON.parse(abrJson), version, images: [image(), image({ id: "invalid-location" })],
+    });
+    const jsonBox = freeform(MP4_MEAN, "audiobook-data", 1, raw);
+    const moov = atom("moov", atom("udta", atom("meta", VERSION_FLAGS, atom("ilst", jsonBox))));
+    const fileHead = concat(atom("ftyp", "M4A ", u32(0)), moov);
+    const mdat = extendedAtom("mdat", new Uint8Array(256 * 1024));
+    const unrelatedUuid = atom("uuid", new Uint8Array(16), new Uint8Array(48));
+    const imagePayload = patternBytes(1024);
+    const indexBytes = new TextEncoder().encode(index ?? JSON.stringify([
+        ["img-0001", 7, imagePayload.length - 7],
+        ["invalid-location", imagePayload.length - 5, 6],
+        ["not-in-overlay", 0, 7],
+    ]));
+    const uuid = (extended ? extendedAtom : atom)("uuid", imageUuid, u32(layoutVersion),
+        u32(indexSize ?? indexBytes.length), indexBytes, imagePayload);
+    const indexStart = fileHead.length + mdat.length + unrelatedUuid.length + (extended ? 16 : 8) + 24;
+    return {
+        bytes: concat(fileHead, mdat, unrelatedUuid, uuid),
+        mdatStart: fileHead.length,
+        mdatEnd: fileHead.length + mdat.length,
+        indexStart,
+        imageStart: indexStart + indexBytes.length,
+        imagePayload,
+    };
+}
+
+// Loading text must not initiate an index request. The separate discovery
+// seeks across extended mdat and foreign UUID boxes and fetches no image bytes.
+for (const extended of [false, true]) {
+    test(`v6 MP4 resolves a ${extended ? "64-bit" : "32-bit"} UUID box after loading text`, async () => {
+        const { bytes, mdatStart, mdatEnd, imageStart, imagePayload } = buildV6Mp4({ extended });
+        const file = makeFakeFile(bytes, "book.abr.m4b");
+        const metadata = await MetadataUtil.loadAppMetadata(file);
+        assert.equal(metadata.version, 6);
+        assert.ok(file.reads.every(([, end]) => end <= mdatStart));
+        assert.deepEqual(plain(metadata.images.map(({ id, offset }) => ({ id, offset }))), [
+            { id: "img-0001" }, { id: "invalid-location" },
+        ]);
+        const readsBeforeDiscovery = file.reads.length;
+        const locations = await MetadataUtil.resolveAppMetadataImages(file, metadata);
+        assert.deepEqual(plain([...locations]), [
+            ["img-0001", { offset: imageStart + 7, length: imagePayload.length - 7 }],
+        ]);
+        const { offset, length } = locations.get("img-0001");
+        assert.deepEqual(bytes.slice(offset, offset + length), imagePayload.subarray(7));
+        const discovery = file.reads.slice(readsBeforeDiscovery);
+        assert.ok(discovery.every(([start]) => start >= mdatStart));
+        assert.equal(bytesReadWithin(discovery, mdatStart + 16, mdatEnd), 0);
+        assert.equal(bytesReadWithin(discovery, mdatEnd + 24, mdatEnd + 72), 0);
+        assert.ok(discovery.every(([, end]) => end <= imageStart));
+    });
+}
+
+// A missing or invalid optional index does not affect already-loaded text or
+// make the player fetch a declared oversized payload.
+test("v6 MP4 ignores missing and malformed image indexes", async () => {
+    for (const options of [{ layoutVersion: 2 }, { indexSize: 1024 * 1024 + 1 }, { index: "not JSON" }, { missing: true }]) {
+        const { bytes, mdatEnd, indexStart } = buildV6Mp4(options);
+        const file = makeFakeFile(options.missing ? bytes.subarray(0, mdatEnd) : bytes, "book.abr.m4b");
+        const metadata = await MetadataUtil.loadAppMetadata(file);
+        assert.equal(metadata.textSegments.length, 2);
+        assert.equal(await MetadataUtil.resolveAppMetadataImages(file, metadata), null);
+        if (!options.index) {
+            assert.ok(file.reads.every(([, end]) => end <= indexStart));
+        }
+    }
+});
+
+function mockRangeResponse(t, status, contentRange, bytes = new Uint8Array()) {
+    const calls = { canceled: 0, consumed: 0, options: [] };
+    t.mock.method(context, "fetch", async (_url, options) => {
+        calls.options.push(options);
+        return {
+            status,
+            headers: new Headers(contentRange ? { "Content-Range": contentRange } : {}),
+            body: { cancel: async () => { calls.canceled++; } },
+            arrayBuffer: async () => { calls.consumed++; return bytes.buffer; },
+        };
+    });
+    return calls;
+}
+context.fetch = globalThis.fetch;
+
+// A 200 may be the entire audiobook. Cancel it without reading it, and reject
+// truncated or misaligned CORS-visible 206 responses rather than using them.
+test("remote range reads reject full-body responses and invalid Content-Range", async (t) => {
+    for (const [status, range, error, consumed] of [
+        [200, null, /expected HTTP 206/, 0],
+        [206, "bytes 1-3/20", /does not match the requested/, 0],
+        [206, "bytes 2-5/20", /does not match the requested/, 0],
+        [206, "bytes 2-4/20", /body length/, 1],
+    ]) {
+        const calls = mockRangeResponse(t, status, range, new Uint8Array(2));
+        const file = new RemoteFileLike("https://example.com/book.m4b");
+        await assert.rejects(file.readRange(2, 5), error);
+        assert.equal(calls.consumed, consumed);
+        assert.equal(calls.canceled, 1 - consumed);
+        t.mock.restoreAll();
+    }
+});
+
+// An EOF-shortened 206 can give the adapter a concrete size without any HEAD
+// request. A matching AbortSignal is forwarded to the underlying range fetch.
+test("remote range learns size and forwards the abort signal", async (t) => {
+    const calls = mockRangeResponse(t, 206, "bytes 2-4/5", new Uint8Array([2, 3, 4]));
+    const file = new RemoteFileLike("https://example.com/book.m4b");
+    const abort = new AbortController();
+    assert.deepEqual([...new Uint8Array(await file.readRange(2, 8, { signal: abort.signal, priority: "low" }))], [2, 3, 4]);
+    assert.equal(calls.options[0].headers.Range, "bytes=2-7");
+    assert.equal(calls.options[0].signal, abort.signal);
+    assert.equal(calls.options[0].priority, "low");
+    assert.equal(file.size, 5);
+    assert.equal((await file.readRange(5, 8)).byteLength, 0);
+    abort.abort();
+    await assert.rejects(file.readRange(2, 4, { signal: abort.signal }), { name: "AbortError" });
+    assert.equal(calls.options.length, 1);
+});
+
+// Browsers can see status 206 for a cross-origin single-range request without
+// being allowed to read Content-Range. Discovery still uses bounded ranges.
+test("v6 MP4 resolves over remote byte ranges without exposed Content-Range", async (t) => {
+    const { bytes, mdatStart, imageStart } = buildV6Mp4();
+    const reads = [];
+    t.mock.method(context, "fetch", async (_url, { headers, priority }) => {
+        assert.equal(priority, undefined, "metadata and index reads keep the default fetch priority");
+        const match = /^bytes=(\d+)-(\d+)$/.exec(headers.Range);
+        assert.ok(match, `expected bounded range, got ${headers.Range}`);
+        const start = Number(match[1]);
+        const end = Number(match[2]) + 1;
+        reads.push([start, end]);
+        return new Response(bytes.slice(start, end), { status: 206 });
+    });
+    const url = "https://example.com/book.m4b";
+    const file = new RemoteFileLike(url);
+    const metadata = await MetadataUtil.loadAppMetadata(file, url);
+    assert.equal(metadata.version, 6);
+    assert.ok(reads.every(([, end]) => end <= mdatStart));
+    const locations = await MetadataUtil.resolveAppMetadataImages(file, metadata);
+    assert.equal(locations.get("img-0001").offset, imageStart + 7);
+    assert.ok(reads.every(([, end]) => end <= imageStart));
+});
+
+// A path in ?url= on a file:// page is not an HTTP range source. Read the
+// local 200 response once and reuse its Blob for trailing image discovery.
+test("local query URLs open as a sliceable Blob without HTTP ranges", async (t) => {
+    const { bytes, imageStart } = buildV6Mp4();
+    const calls = [];
+    t.mock.method(context, "fetch", async (...args) => {
+        calls.push(args);
+        return new Response(bytes, { status: 200 });
+    });
+    const base = "file:///d/p/browser_player/index.html?url=local";
+    const path = "/d/w/test [missing].abr.m4b";
+    const source = await MetadataUtil.openUrlSource(path, base);
+    assert.ok(source instanceof Blob);
+    const metadata = await MetadataUtil.loadAppMetadata(source, path);
+    assert.equal(metadata.version, 6);
+    const locations = await MetadataUtil.resolveAppMetadataImages(source, metadata);
+    assert.equal(locations.get("img-0001").offset, imageStart + 7);
+    assert.deepEqual(calls, [["file:///d/w/test%20[missing].abr.m4b"]]);
+    assert.ok(await MetadataUtil.openUrlSource("https://example.com/book.m4b", base) instanceof RemoteFileLike);
+    assert.equal(calls.length, 1);
 });
 
 const flacBlock = (type, body, isLast = false) => concat(

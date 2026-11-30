@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 from tts_audiobook_tool.app_support import path_norm
 from tts_audiobook_tool.app_support.JsonSaveUtil import JsonArtifactType, JsonSaveUtil
 from tts_audiobook_tool.app_types import Book, BookSection, SectionMarkerMode, ExportType, HighShelfEq, MinSegmentSentenceSilence, NormalizationType, RoomReverb, RoomReverbStereo, RoomTone, SegmentationStrategy, StreamEndCallback, Strictness
+from tts_audiobook_tool.app_types import EpubImageSize
 from tts_audiobook_tool.constants import *
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.app_types.model_target import TARGET_FIELD, TARGET_TYPE_FIELD, ModelTarget
@@ -249,6 +250,8 @@ class Project(BaseModel):
 
     marker_indices: set[int] = Field(default_factory=set, alias="markers")
     subdivide_phrases: bool = False
+    embed_epub_images: bool = True
+    epub_image_size: EpubImageSize = EpubImageSize.get_default()
     export_type: ExportType = list(ExportType)[0]
     use_break_sound_effect: bool = Field(default=PROJECT_DEFAULT_BREAK_EFFECT, alias="use_section_sound_effect")
     normalization_type: NormalizationType = list(NormalizationType)[0]
@@ -308,11 +311,15 @@ class Project(BaseModel):
     @classmethod
     def _normalize_loaded_project_dict(cls, d: Any, info: ValidationInfo) -> Any:
         warnings: list[str] | None = None
+        defer_marker_bounds = False
         if isinstance(info.context, dict):
             candidate = info.context.get('warnings')
             if isinstance(candidate, list):
                 warnings = candidate
-        return ProjectSerializationUtil.normalize_loaded_project_dict(d, warnings=warnings)
+            defer_marker_bounds = info.context.get('defer_marker_bounds') is True
+        return ProjectSerializationUtil.normalize_loaded_project_dict(
+            d, warnings=warnings, defer_marker_bounds=defer_marker_bounds,
+        )
 
     @property
     def project_text_path(self) -> str:

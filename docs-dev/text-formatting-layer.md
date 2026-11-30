@@ -142,12 +142,13 @@ Everything else is ignored.
 
 ### Re-apply formatting from EPUB
 
-Text menu → **Re-apply formatting from EPUB** (shown for EPUB projects). It re-extracts
+Text menu → **Re-apply formatting and images from EPUB** (shown for EPUB projects). It re-extracts
 the project's `project_text.epub` (or a user-chosen EPUB when the copy is missing),
 pairs EPUB sections with project sections, and runs the same attach step against the
 **current** phrases. Only `fmt` changes, so generated audio, markers, edits and dialog
 assignments are untouched; re-exporting the audiobook carries the result into ABR
 files. This is also the backfill path for projects imported before this feature.
+The same action reassigns display images ([EPUB Display Images](epub-images.md)).
 
 Pairing (`epub_format_reapply.pair_sections`) is positional only when section counts
 and titles all match; otherwise sections pair in order by identical title. Unpaired

@@ -11,7 +11,11 @@ from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.model_target_assignment import assign_inferred_targets
 from tts_audiobook_tool.project_support.project_load_util import ProjectLoadUtil
-from tts_audiobook_tool.project_support.project_transfer_util import ProjectTransferUtil, SupportingFilesCopyResult
+from tts_audiobook_tool.project_support.project_transfer_util import (
+    ImageFilesCopyResult,
+    ProjectTransferUtil,
+    SupportingFilesCopyResult,
+)
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.util import *
@@ -95,9 +99,15 @@ class ProjectNewMenu:
             speaker_assign_errors = SpeakerAssignFileUtil.copy_files(old_project.dir_path, state.project.dir_path)
             state.project.save()
             state.set_existing_project(state.project.dir_path)
-            ProjectNewMenu.print_missing_supporting_files_warning(transfer.missing_paths)
+            # Image references live in the copied text, so copy the files the
+            # reloaded project actually refers to
+            images = ProjectTransferUtil.transfer_project_images(state.project, old_project.dir_path)
+            ProjectNewMenu.print_missing_supporting_files_warning(transfer.missing_paths + images.missing_paths)
             ProjectNewMenu.print_supporting_files_todo(
-                state.project.dir_path, transfer.missing_voice_dest_paths, bool(transfer.missing_text_paths),
+                state.project.dir_path,
+                transfer.missing_voice_dest_paths,
+                bool(transfer.missing_text_paths),
+                needs_images=bool(images.missing_paths),
             )
             for error in speaker_assign_errors:
                 printt(f"{COL_ERROR}{error}{COL_DEFAULT}")
@@ -209,6 +219,18 @@ class ProjectNewMenu:
             loaded_project = ProjectLoadUtil.load_using_dir_path(dest_path)
             if isinstance(loaded_project, str):
                 raise ValueError(loaded_project)
+            # Persist any cut points rejected when checked against the copied text.
+            if loaded_project.markers != new_project.markers:
+                err = loaded_project.save()
+                if err:
+                    raise ValueError(err)
+            # Image references come with the copied text, so they are known
+            # only once the new project has loaded it
+            images = ImageFilesCopyResult([], [])
+            if source_dir:
+                images = ProjectTransferUtil.transfer_project_images(
+                    loaded_project, source_dir, strict_copy_errors=True,
+                )
 
             previous_dir = state.prefs.project_dir
             state.prefs.project_dir = dest_path
@@ -239,11 +261,11 @@ class ProjectNewMenu:
             else:
                 # Name the source even on full success: it may have been
                 # inferred from the ABR file's location rather than recorded.
-                ProjectNewMenu.print_copied_supporting_files(source_dir, transfer.copied)
-                if transfer.missing_paths:
-                    ProjectNewMenu.print_missing_supporting_files_warning(transfer.missing_paths)
+                ProjectNewMenu.print_copied_supporting_files(source_dir, transfer.copied, images.copied)
+                ProjectNewMenu.print_missing_supporting_files_warning(transfer.missing_paths + images.missing_paths)
                 ProjectNewMenu.print_supporting_files_todo(
                     dest_path, transfer.missing_voice_dest_paths, needs_text,
+                    needs_images=bool(images.missing_paths),
                 )
 
             hints.show_hint_if_necessary(state.prefs, HINT_PROJECT_SUBDIRS)
@@ -298,14 +320,19 @@ class ProjectNewMenu:
         ProjectNewMenu.print_supporting_files_todo(dest_dir, voice_dest_paths, needs_text)
 
     @staticmethod
-    def print_supporting_files_todo(dest_dir: str, voice_dest_paths: list[str], needs_text: bool) -> None:
+    def print_supporting_files_todo(
+        dest_dir: str,
+        voice_dest_paths: list[str],
+        needs_text: bool,
+        needs_images: bool = False,
+    ) -> None:
         """
         Tells the user what to put in place by hand to finish a new project
         whose supporting files could not all be copied.
 
         `voice_dest_paths` are project-relative paths under the voice subdir.
         """
-        if not voice_dest_paths and not needs_text:
+        if not voice_dest_paths and not needs_text and not needs_images:
             return
 
         printt("To finish setting up the new project:")
@@ -317,15 +344,21 @@ class ProjectNewMenu:
                 printt(f"    {path.removeprefix(prefix)}")
         if needs_text:
             printt("- Import the book text from the Text menu")
+        if needs_images:
+            printt("- Restore the book's images with Text → Re-apply formatting and images from EPUB")
         printt()
 
     @staticmethod
-    def print_copied_supporting_files(source_dir: str, copied: list[str]) -> None:
-        if not copied:
+    def print_copied_supporting_files(source_dir: str, copied: list[str], copied_images: list[str] | None = None) -> None:
+        if not copied and not copied_images:
             return
         printt(f"Copied supporting files from {COL_ACCENT}{source_dir}{COL_DEFAULT}:")
         for path in copied:
             printt(f"{COL_DIM}- {path}")
+        if copied_images:
+            # A book can have many images; one summary line is enough
+            num_images = len(copied_images)
+            printt(f"{COL_DIM}- {PROJECT_IMAGES_SUBDIR}/ ({num_images} {make_noun('image', 'images', num_images)})")
         printt()
 
     @staticmethod

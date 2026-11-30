@@ -249,7 +249,18 @@ class App {
         }
 
         this.isLoading = true;
-        const appMetadata = await MetadataUtil.loadAppMetadata(pFile, pUrl);
+        let imageSource = pFile;
+        let appMetadata;
+        try {
+            if (!imageSource && pUrl) {
+                imageSource = await MetadataUtil.openUrlSource(pUrl);
+            }
+            if (requestId === this.loadRequestId) {
+                appMetadata = await MetadataUtil.loadAppMetadata(imageSource, pUrl);
+            }
+        } catch (error) {
+            appMetadata = `Error opening audiobook: ${error}`;
+        }
 
         if (requestId !== this.loadRequestId) {
             if (preparedAudioSrc) {
@@ -289,10 +300,10 @@ class App {
             URL.revokeObjectURL(preparedAudioSrc);
             preparedAudioSrc = null;
         }
-        this.start(pFile, pUrl, appMetadata, preparedAudioSrc);
+        this.start(pFile, pUrl, appMetadata, preparedAudioSrc, imageSource);
     }
 
-    start(file, url, appMetadata, preparedAudioSrc = null) {
+    start(file, url, appMetadata, preparedAudioSrc = null, imageSource = null) {
         /**
          * Initialize page with the already-loaded metadata, etc.
          */
@@ -323,7 +334,9 @@ class App {
         const textSegments = appMetadata.textSegments;
         const images = appMetadata.images || [];
         if (images.length > 0) {
-            this.imageLoader.setSource(file || new RemoteFileLike(url));
+            const source = imageSource || file || new RemoteFileLike(url);
+            const resolveLocations = ({ signal }) => MetadataUtil.resolveAppMetadataImages(source, appMetadata, { signal });
+            this.imageLoader.setSource(source, resolveLocations);
         }
         this.bookText.init(
             textSegments,

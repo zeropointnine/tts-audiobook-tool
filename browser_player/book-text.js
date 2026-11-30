@@ -11,6 +11,9 @@ class BookText {
     //  Too many callbacks. Make BookText more of a dumb view. 
     //  With extra controller layer on top as a new class maybe.
 
+    // Height limit of embedded images (matches .bookImage max-height in main.css)
+    static IMAGE_MAX_HEIGHT = "100vh";
+
     /**
      * @param {Object} config - Configuration object
      * @param {HTMLElement} config.textHolder - The container element for generated text blocks
@@ -524,6 +527,8 @@ class BookText {
             const textBlock = document.createElement("pre");
             textBlock.className = "textHolder";
             textBlock.dataset.sectionIndex = sectionIndex;
+            // Set right after "after" images (see _appendTrailingText)
+            this._followsImages = false;
 
             let i = section.startIndex;
             while (i < section.endIndex) {
@@ -535,6 +540,14 @@ class BookText {
                     this._appendFlatSegment(textBlock, i, addSectionDividers);
                     i += 1;
                 }
+            }
+
+            // An image at a section's edge gets reduced padding there (main.css)
+            if (BookText._isImageHolder(textBlock.firstChild)) {
+                textBlock.classList.add("startsWithImage");
+            }
+            if (BookText._isImageHolder(textBlock.lastChild)) {
+                textBlock.classList.add("endsWithImage");
             }
 
             fragment.appendChild(textBlock);
@@ -555,7 +568,7 @@ class BookText {
         this._appendLeadingText(textBlock, split.before, anchor ? anchor.before : null);
         const contentMasks = this._getContentMasks(index, split);
         textBlock.appendChild(this._makeSegmentSpan(index, split.content, contentMasks));
-        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null);
+        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null, index + 1);
     }
 
     /**
@@ -638,7 +651,7 @@ class BookText {
         }
 
         textBlock.appendChild(groupSpan);
-        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
+        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null, group.endIndex);
     }
 
     /**
@@ -666,55 +679,79 @@ class BookText {
     }
 
     /**
-     * Leading whitespace of a top-level entry, plus its "before" images. Line
-     * breaks go ahead of the images, so they sit between paragraphs; inline
-     * whitespace (eg indentation) stays with the entry's text after them.
+     * Leading whitespace of a top-level entry, plus its "before" images.
+     *
+     * Images replace the line breaks around them: the image's own margin
+     * (.bookImage in main.css) sets the spacing, so it is the same above and
+     * below regardless of how many blank lines the text has there. Inline
+     * whitespace after the last line break (eg indentation) stays with the
+     * entry's text.
      */
     _appendLeadingText(parent, text, images = null) {
+        const leading = this._followsImages ? BookText._trimLeadingBreaks(text) : (text || "");
+        this._followsImages = false;
         if (!images || images.length === 0) {
-            this._appendText(parent, text);
+            this._appendText(parent, leading);
             return;
         }
-        if (text && text.includes("\n")) {
-            this._appendText(parent, text);
-            this._appendImages(parent, images);
-        } else {
-            this._appendImages(parent, images);
-            this._appendText(parent, text);
-        }
+        this._appendImages(parent, images);
+        this._appendText(parent, BookText._trimLeadingBreaks(leading));
     }
 
     /**
      * Trailing whitespace of a top-level entry, plus its "after" images. Images
      * go before a section-break divider, since they belong to the section the
      * divider closes.
+     *
+     * Line breaks next to images are dropped (see _appendLeadingText): before
+     * this entry's "after" images, before the next entry's "before" images
+     * (the entry starting at `nextIndex`), and after "after" images, at the
+     * start of the next entry's leading whitespace.
      */
-    _appendTrailingText(parent, text, addSectionDividers, images = null) {
+    _appendTrailingText(parent, text, addSectionDividers, images = null, nextIndex = -1) {
         const hasImages = Array.isArray(images) && images.length > 0;
-        if (!text) {
-            if (hasImages) {
-                this._appendImages(parent, images);
-            }
-            return;
-        }
-
-        const numLfs = text.split('\n').length - 1;
+        const nextAnchor = this._getImageAnchor(nextIndex);
+        const nextHasImages = Boolean(nextAnchor && nextAnchor.before.length > 0);
+        const numLfs = (text || "").split('\n').length - 1;
         if (!addSectionDividers || numLfs < 3) {
-            this._appendText(parent, text);
+            this._appendText(parent, hasImages || nextHasImages ? BookText._trimTrailingBreaks(text) : text);
             if (hasImages) {
                 this._appendImages(parent, images);
+                this._followsImages = true;
             }
             return;
         }
 
+        // Section divider. Its spacing assumes text on both sides: the <br>
+        // ends the text's line, the &nbsp; line is the blank line above the
+        // rule, and the trailing <br> makes the blank line below it. Next to an
+        // image, the image's margin is that spacing, so those parts are left
+        // out; otherwise they would add empty lines to the margin.
         if (hasImages) {
-            this._appendText(parent, "\n\n");
             this._appendImages(parent, images);
+        } else {
+            parent.appendChild(document.createElement("br"));
+            parent.appendChild(document.createTextNode("\u00a0"));
         }
-        parent.appendChild(document.createElement("br"));
-        parent.appendChild(document.createTextNode("\u00a0"));
         parent.appendChild(document.createElement("hr"));
-        parent.appendChild(document.createElement("br"));
+        if (!nextHasImages) {
+            parent.appendChild(document.createElement("br"));
+        }
+    }
+
+    /** Text without the whitespace from its first trailing line break on. */
+    static _trimTrailingBreaks(text) {
+        return (text || "").replace(/\n\s*$/, "");
+    }
+
+    /** Text without its leading whitespace up to and including the last line break in it. */
+    static _trimLeadingBreaks(text) {
+        return (text || "").replace(/^\s*\n/, "");
+    }
+
+    /** Whether the DOM node (element or text node, or null) is an image holder. */
+    static _isImageHolder(node) {
+        return Boolean(node && node.classList && node.classList.contains("bookImage"));
     }
 
     _getImageAnchor(entryStartIndex) {
@@ -735,7 +772,10 @@ class BookText {
         const holder = document.createElement("span");
         holder.className = "bookImage";
         holder.dataset.imageId = image.id;
-        holder.style.width = `${image.width}px`;
+        holder.style.width = "100%";
+        // Fill the text width even for small images, but narrow tall images so
+        // they stay under the height limit without letterboxing.
+        holder.style.maxWidth = `min(100%, calc(${BookText.IMAGE_MAX_HEIGHT} * ${image.width} / ${image.height}))`;
         holder.style.aspectRatio = `${image.width} / ${image.height}`;
 
         const img = document.createElement("img");
@@ -753,14 +793,24 @@ class BookText {
             return;
         }
         for (const { holder, img, image } of this.imageHolders) {
+            const finish = (loaded) => {
+                holder.classList.remove("bookImageLoading");
+                holder.classList.add(loaded ? "bookImageLoaded" : "bookImageError");
+            };
             this.imageLoader.observe(holder, image, (url) => {
-                if (url) {
-                    img.addEventListener("error", () => holder.classList.add("bookImageError"), { once: true });
-                    img.src = url;
-                } else {
-                    holder.classList.add("bookImageError");
+                if (!url) {
+                    finish(false);
+                    return;
                 }
-            });
+                if (typeof img.decode === "function") {
+                    img.src = url;
+                    img.decode().then(() => finish(true), () => finish(false));
+                } else {
+                    img.addEventListener("load", () => finish(true), { once: true });
+                    img.addEventListener("error", () => finish(false), { once: true });
+                    img.src = url;
+                }
+            }, () => holder.classList.add("bookImageLoading"));
         }
     }
 

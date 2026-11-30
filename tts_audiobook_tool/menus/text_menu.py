@@ -5,10 +5,12 @@ from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.text_ops.epub_extractor import EpubExtractor, EpubImportResult
 from tts_audiobook_tool.text_ops.epub_format_reapply import reapply_epub_formatting
+from tts_audiobook_tool.text_ops.epub_images import replace_project_images
 from tts_audiobook_tool.text_ops.whitelist import Whitelist
 from tts_audiobook_tool.menus.epub_menu_util import EpubMenuUtil
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
 from tts_audiobook_tool.project import Project
+from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool import ask_phrase_groups
@@ -82,7 +84,7 @@ class TextMenu:
                 if TextMenu.is_epub_project(state.project):
                     items.append(
                         MenuItem(
-                            "Re-apply formatting from EPUB",
+                            "Re-apply formatting and images from EPUB",
                             lambda _, __: TextMenu.reapply_epub_formatting(state),
                         )
                     )
@@ -129,12 +131,7 @@ class TextMenu:
 
     @staticmethod
     def is_epub_project(project: Project) -> bool:
-        if project.book.text_source_kind == "epub":
-            return True
-        # Projects predating text_source_kind still have the EPUB copy
-        return bool(project.dir_path) and os.path.exists(
-            os.path.join(project.dir_path, PROJECT_TEXT_EPUB_FILE_NAME)
-        )
+        return ProjectBookUtil.is_epub_project(project)
 
     @staticmethod
     def reapply_epub_formatting(state: State) -> None:
@@ -143,7 +140,7 @@ class TextMenu:
         from an EPUB, without changing text, audio or any other project data.
         See docs-dev/text-formatting-layer.md
         """
-        MenuUtil.print_screen_heading(state, "Re-apply formatting from EPUB")
+        MenuUtil.print_screen_heading(state, "Re-apply formatting and images from EPUB")
         printt(REAPPLY_FORMATTING_DESC)
         printt()
 
@@ -165,10 +162,15 @@ class TextMenu:
 
         phrases = [phrase for group in project.phrase_groups for phrase in group.phrases]
         previous_fmts = [phrase.fmt for phrase in phrases]
+        groups = list(project.phrase_groups)
+        previous_images = [(list(group.images_before), list(group.images_after)) for group in groups]
 
         def revert() -> None:
             for phrase, fmt in zip(phrases, previous_fmts, strict=True):
                 phrase.fmt = fmt
+            for group, (images_before, images_after) in zip(groups, previous_images, strict=True):
+                group.images_before = images_before
+                group.images_after = images_after
 
         print(f"{COL_DIM_ITALICS}Reading EPUB file... ", end="", flush=True)
         try:
@@ -189,6 +191,9 @@ class TextMenu:
             revert()
             ask.ask_error(error)
             return
+        images_error = replace_project_images(project.dir_path, result.images)
+        if images_error:
+            printt(f"{COL_ERROR}{images_error}")
 
         for warning in result.significant_warnings:
             printt(f"- {warning}")
@@ -206,8 +211,12 @@ class TextMenu:
                 f"{COL_DIM}{result.num_unmatched_words} of {result.num_words} words no longer match "
                 f"the EPUB text (eg, edited lines) and are unformatted"
             )
+        printt(
+            f"Images placed: {COL_ACCENT}{result.num_images}{COL_DEFAULT} "
+            f"({result.num_image_files} {make_noun('file', 'files', result.num_image_files)})"
+        )
         printt()
-        printt("Re-export the audiobook to include the formatting in the browser player.")
+        printt("Re-export the audiobook to include the formatting and images in the browser player.")
         printt()
         ask.ask_enter_to_continue()
 
@@ -494,6 +503,15 @@ def on_select_import(state: State, item: MenuItem) -> bool:
         ask.ask_error(err)
         return False
 
+    # Display images referenced by the new phrase groups (none for plain text),
+    # replacing those of the previous text
+    images_err = replace_project_images(
+        state.project.dir_path, epub_import_result.images if epub_import_result else {}
+    )
+    if images_err:
+        printt(f"{COL_ERROR}{images_err}")
+        printt()
+
     # Delete outdated audio only after the import has succeeded.
     state.project.sound_segments.delete_all()
 
@@ -610,7 +628,8 @@ For single-voice narration, leave this off to preserve natural flow."""
 
 REAPPLY_FORMATTING_DESC = \
 """Sets the text's display formatting (bold, italics, underline, headings)
-from the EPUB, for use by the browser player. Project text, generated audio,
-markers and dialog assignments are not changed. Lines whose text was edited
-since import lose formatting where their words no longer match the EPUB."""
+and display images (cover, color inserts, illustrations) from the EPUB, for
+use by the browser player. Project text, generated audio, markers and dialog
+assignments are not changed. Lines whose text was edited since import lose
+formatting where their words no longer match the EPUB."""
 

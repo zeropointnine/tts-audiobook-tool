@@ -10,6 +10,7 @@ from tts_audiobook_tool.app_types import (
     Book,
     BookSection,
     BookSegmentationSettings,
+    EpubImageSize,
     ExportType,
     HighShelfEq,
     MinSegmentSentenceSilence,
@@ -169,7 +170,9 @@ class ProjectSerializationUtil:
         return normalized, changed
 
     @staticmethod
-    def normalize_loaded_project_dict(d: Any, *, warnings: list[str] | None = None) -> Any:
+    def normalize_loaded_project_dict(
+        d: Any, *, warnings: list[str] | None = None, defer_marker_bounds: bool = False,
+    ) -> Any:
 
         if not isinstance(d, dict):
             return d
@@ -373,7 +376,7 @@ class ProjectSerializationUtil:
             if isinstance(lst, list):
                 is_valid = all(
                     isinstance(idx, int) and not isinstance(idx, bool)
-                    and idx < len(phrase_groups)
+                    and (defer_marker_bounds or idx < len(phrase_groups))
                     for idx in lst
                 )
                 if not is_valid:
@@ -430,6 +433,7 @@ class ProjectSerializationUtil:
             )
 
         normalize_by_id('export_type', ExportType.get_by_id, list(ExportType)[0])
+        normalize_by_id('epub_image_size', EpubImageSize.get_by_id, EpubImageSize.get_default())
         normalize_by_id('normalization_type', NormalizationType.from_id, list(NormalizationType)[0])
 
         reason_pause_type = ReasonPauseTypes.get_by_id(d.get('reason_pauses', ''))
@@ -1037,6 +1041,8 @@ class ProjectSerializationUtil:
             "create_files": project.create_files,
             "markers": sorted(project.markers),
             "subdivide_phrases": project.subdivide_phrases,
+            "embed_epub_images": project.embed_epub_images,
+            "epub_image_size": project.epub_image_size.id,
             "export_type": project.export_type.id,
             "use_break_sound_effect": project.use_break_sound_effect,
             "normalization_type": project.normalization_type.value.id,

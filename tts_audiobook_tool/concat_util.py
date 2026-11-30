@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from typing import Callable, Sequence
 
+import numpy as np
+
 from tts_audiobook_tool import app_support
 from tts_audiobook_tool.app_support import app_hint_util
 from tts_audiobook_tool.app_support import app_paths
@@ -15,6 +17,7 @@ from tts_audiobook_tool.system_support.browser import get_chromium_info, launch_
 from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShelfEq, NormalizationSpecs, RoomReverb, RoomReverbStereo, Sound
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.model_worker import ModelWorker
+from tts_audiobook_tool.project_support.abr_images_util import AbrImageCache, AbrImages, make_abr_images
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.project_support.project_serialization_util import ProjectSerializationUtil
@@ -41,7 +44,7 @@ from tts_audiobook_tool.app_types.app_metadata import (
     count_app_metadata_text_segment_leaves,
 )
 from tts_audiobook_tool.constants import *
-from tts_audiobook_tool.constants_config import PROJECT_DEFAULT_LIMIT_SILENCE_GAPS_DURATION
+from tts_audiobook_tool.constants_config import ALLOW_CONCAT_WITHOUT_AUDIO, PROJECT_DEFAULT_LIMIT_SILENCE_GAPS_DURATION
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_support import app_text
@@ -188,6 +191,8 @@ class ConcatUtil:
 
         last_dest_path = ""
         dest_paths: list[str] = []
+        # Every output file embeds the full book's images; prepare them once
+        abr_image_cache = AbrImageCache()
         for i, file_cut_index in enumerate(file_cut_indices):
 
             message = "Creating concatenated audiobook file"
@@ -218,6 +223,7 @@ class ConcatUtil:
                 bookmark_indices=bookmark_indices,
                 stem_path=dest_stem_path,
                 use_upsampler=use_upsampler,
+                abr_image_cache=abr_image_cache,
             )
             if err:
                 printt()
@@ -277,6 +283,7 @@ class ConcatUtil:
         bookmark_indices: list[int],
         stem_path: str,
         use_upsampler: bool | None = None,
+        abr_image_cache: AbrImageCache | None = None,
     ) -> tuple[str, str]:
         """
         Creates final output file, full feature flow.
@@ -287,6 +294,8 @@ class ConcatUtil:
             use_upsampler: Whether to upsample concatenated segments. None uses
                 the project's setting; an explicit bool overrides it (for
                 example, after make_files resolves upsampler availability).
+            abr_image_cache: Prepared ABR images to reuse across the output
+                files of one export; None prepares them for this file only.
 
         Prints to console along the way
         Returns successful file path, error message if any
@@ -432,13 +441,43 @@ class ConcatUtil:
                 bookmark_indices=bookmark_indices,
                 gap_trim_maps=gap_trim_maps,
             )
+        text_segment_count = count_app_metadata_text_segment_leaves(timed_phrases)
         sections = make_app_metadata_sections(
             project=state.project,
             index_start=index_start,
             index_end=index_end,
             phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
-            text_segment_count=count_app_metadata_text_segment_leaves(timed_phrases),
+            text_segment_count=text_segment_count,
         )
+        # Every part carries the full book text and its display images.
+        abr_images = AbrImages()
+        if state.project.embed_epub_images:
+            abr_images = make_abr_images(
+                phrase_groups=state.project.phrase_groups,
+                images_dir=os.path.join(state.project.dir_path, PROJECT_IMAGES_SUBDIR),
+                phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
+                text_segment_count=text_segment_count,
+                image_size=state.project.epub_image_size,
+                cache=abr_image_cache,
+            )
+        if abr_images.missing_file_names:
+            printt(
+                f"{COL_DIM_ITALICS}Warning: {len(abr_images.missing_file_names)} referenced "
+                f"image file(s) missing or unreadable in {PROJECT_IMAGES_SUBDIR}/; skipped"
+            )
+            L.w(f"Missing project images: {abr_images.missing_file_names}")
+        if abr_images.no_webp_file_names:
+            printt(
+                f"{COL_DIM_ITALICS}Warning: skipped {len(abr_images.no_webp_file_names)} image(s): "
+                f"the \"{state.project.epub_image_size.label}\" image size encodes WebP, which this "
+                "Pillow installation does not support. Choose the Original image size to embed them."
+            )
+            L.w(f"Skipped images without Pillow WebP support: {abr_images.no_webp_file_names}")
+        if abr_images.blobs:
+            printt(
+                f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} image(s) for the browser player. "
+                "This increases the exported file size."
+            )
         app_meta = AppMetadata(
             timed_phrases=timed_phrases,
             title=state.project.book.title,
@@ -449,6 +488,7 @@ class ConcatUtil:
             project_snapshot=ProjectSerializationUtil.to_snapshot_dict(state.project),
             sections=sections,
             type="generated",
+            images=abr_images.overlay,
         )
         if DEV or state.prefs.save_debug_files:
             debug_json_path = stem_path + ".abr.metadata.json"
@@ -456,9 +496,9 @@ class ConcatUtil:
             if err:
                 L.w(f"Couldn't save ABR metadata debug JSON: {err}")
         if is_aac:
-            err = AppMetadata.save_to_mp4(app_meta, concat_path, final_path)
+            err = AppMetadata.save_to_mp4(app_meta, concat_path, final_path, image_blobs=abr_images.blobs)
         else:
-            err = AppMetadata.save_to_flac(app_meta, concat_path, final_path)
+            err = AppMetadata.save_to_flac(app_meta, concat_path, final_path, image_blobs=abr_images.blobs)
         if err:
             delete_intermediate_files()
             return "", err
@@ -855,6 +895,12 @@ class ConcatUtil:
 
             Interrupts().clear()
 
+            # Dev-only: the writer refuses an empty file, so pad with one
+            # second of silence when no sound segments exist. Otherwise, an
+            # empty render fails at writer.close() ("no audio was written").
+            if ALLOW_CONCAT_WITHOUT_AUDIO and writer.num_samples == 0:
+                writer.write(np.zeros((writer.sample_rate, channels), dtype=np.float32))
+
             # Chapters need the final rendered durations, so they're set last,
             # just before the container is finalized
             if make_chapters is not None:
@@ -972,6 +1018,10 @@ class ConcatUtil:
                 file_cut_indices=output_indices,
                 bookmark_indices=[]
             )
+            return
+
+        if state.project.sound_segments.num_generated() == 0 and not ALLOW_CONCAT_WITHOUT_AUDIO:
+            ask.ask_error("Requires generated audio")
             return
 
         if state.project.can_use_bookmark_section_markers():

@@ -18,6 +18,8 @@ PROJECT_SOUND_SEGMENTS_SUBDIR = "segments"
 PROJECT_SEGMENTS_TEMP_SUBDIR = "segments_temp"
 PROJECT_CONCAT_SUBDIR = "combined"
 PROJECT_VOICE_SUBDIR = "voice"
+# Display-only images extracted at EPUB import (see docs-dev/epub-images.md)
+PROJECT_IMAGES_SUBDIR = "images"
 PROJECT_REALTIME_OUTPUT_SUBDIR = "realtime"
 PROJECT_CHAT_OUTPUT_SUBDIR = "chat"
 PROJECT_GEN_LOG_SUBDIR = "gen_logs"
@@ -98,12 +100,13 @@ APP_META_MP4_TAG = "audiobook-data"
 # - 4: preserves phrase subdivisions as nested text_segments lists
 # - 5: readers must ignore unrecognized fields (payload, text segment leaves,
 #      section descriptors) instead of rejecting the file
+# - 6: MP4 display image bytes live in a trailing UUID box, not in moov
 #
 # Bump this only when a reader must change to handle a file. Producer-side
 # changes to 'project_snapshot' contents — such as dropping 'dir_path' in
 # favor of the display-only 'source_dir_display' — are not version bumps:
 # no reader is required to treat those snapshots any differently.
-ABR_VERSION = 5
+ABR_VERSION = 6
 PROJECT_SPEC_VERSION = 5
 
 AAC_SUFFIXES = [".m4a", ".m4b", ".mp4"]

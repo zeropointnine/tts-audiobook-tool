@@ -742,7 +742,15 @@ html, body {
     color: var(--color-text);
     background-color: var(--color-content-bg);
     margin:0;
-    padding: 36px;
+    /* Padding is set through these properties (overridden per layout below)
+       so the image-edge rules don't compete with the layout rules' selector
+       specificity. --holder-pad-top/bottom are only set at image edges. */
+    --holder-pad-x: 36px;
+    --holder-pad-y: 36px;
+    padding:
+        var(--holder-pad-top, var(--holder-pad-y))
+        var(--holder-pad-x)
+        var(--holder-pad-bottom, var(--holder-pad-y));
     border-radius: 8px;
     box-shadow: 0 4px 8px var(--color-shadow);
 
@@ -753,20 +761,28 @@ html, body {
     max-width: 100%;
 }
 .textHolder + .textHolder {
-    margin-top: 12px;
+    margin-top: var(--holder-pad-x);
 }
 @media (min-width: 601px) {
     #outerTextHolder.multipleTextHolders .textHolder {
-        padding-top: 72px;
-        padding-bottom: 72px;
+        --holder-pad-y: 72px;
     }
 }
 @media (max-width: 600px) {
     .textHolder {
-        padding: 18px;
+        --holder-pad-x: 18px;
+        --holder-pad-y: 18px;
         border-radius: 0;
         box-shadow: none;
         }
+}
+/* A section that starts or ends with an image (classes set in book-text.js)
+   pads that edge like its sides, framing the image evenly */
+.textHolder.startsWithImage {
+    --holder-pad-top: var(--holder-pad-x);
+}
+.textHolder.endsWithImage {
+    --holder-pad-bottom: var(--holder-pad-x);
 }
 
 .textHolder {
@@ -780,13 +796,29 @@ html, body {
     position:relative;
 }
 
-/* Embedded book images (book-text.js). Inline width and aspect-ratio come from
-   the native dimensions, reserving space before the lazy load completes. */
+/* Embedded book images (book-text.js). Images fill the text width unless
+   limited by height. Inline max-width and aspect-ratio use the image dimensions
+   to reserve space before the lazy load completes. max-height matches
+   BookText.IMAGE_MAX_HEIGHT.
+   book-text.js drops the line breaks around images, so the margin alone sets
+   their spacing: one line, like the blank line between paragraphs (the em
+   value is the fallback for browsers without the lh unit; see .textHolder
+   line-height). Margins of adjacent images collapse. */
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
-    max-height: 90vh;
-    margin: 0.5em auto;
+    max-height: 100vh;
+    margin: 1.6em auto;
+    margin: 1lh auto;
+}
+/* At the edges of a section the container's padding already provides the
+   spacing; don't stack the image margin on top of it. (Element-only
+   pseudo-classes: book-text.js leaves no line breaks next to images.) */
+.textHolder > .bookImage:first-child {
+    margin-top: 0;
+}
+.textHolder > .bookImage:last-child {
+    margin-bottom: 0;
 }
 .textHolder .bookImage img {
     display: block;
@@ -794,8 +826,38 @@ html, body {
     height: 100%;
     object-fit: contain;
 }
-.textHolder .bookImage.bookImageError img {
+.textHolder .bookImage:not(.bookImageLoaded) img {
     visibility: hidden;
+}
+/* Transparent images (eg line art) are drawn for a white page. */
+.textHolder .bookImage.bookImageLoaded img {
+    background-color: #ffffff;
+}
+/* Only the loader for a URL adds this state. Fast loads remove it before the
+   tint has a chance to appear; there is no delay on the image itself. */
+.textHolder .bookImage.bookImageLoading {
+    animation: book-image-tint 0s 150ms forwards;
+}
+@keyframes book-image-tint {
+    to { background-color: color-mix(in srgb, currentColor 7%, transparent); }
+}
+.textHolder .bookImage.bookImageError {
+    position: relative;
+}
+.textHolder .bookImage.bookImageError::before,
+.textHolder .bookImage.bookImageError::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 0.85em;
+    height: 2px;
+    border-radius: 1px;
+    background-color: #d95757;
+    transform: rotate(45deg);
+}
+.textHolder .bookImage.bookImageError::after {
+    transform: rotate(-45deg);
 }
 
 .textSegment {

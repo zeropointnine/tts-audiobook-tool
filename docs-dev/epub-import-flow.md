@@ -55,7 +55,7 @@ Canonical document targets and fragments map navigation to spine content
   ↓
 BeautifulSoupEpubChapterTextExtractor flattens fragment-aware slices to clean plain text
   ↓
-Readable slices are assembled into logical sections, including sections spanning spine documents; merged slice text is joined with two blank lines
+Readable slices are assembled into logical sections, including sections spanning spine documents; merged slice text is joined with two blank lines (one where only illustration pages lie between, see epub-images.md)
   ↓
 Each logical section is segmented independently with PhraseGrouper
   ↓
@@ -153,12 +153,12 @@ It is intentionally more deliberate than raw `BeautifulSoup.get_text()`:
 - renders `<hr>` as a scene-break-like `* * *`,
 - keeps list items readable,
 - coalesces ordinary block boundaries, so nesting a paragraph inside layout containers does not manufacture a scene break,
-- preserves empty/spacer blocks (including image-only ornaments) as extra spacing, explicit `<br>` runs, and `<hr>` ornaments; CSS spacing is never measured, but a scene-break class name confirmed by space above becomes a space break (see [CSS-Only Scene Breaks](#css-only-scene-breaks-class-name-matching)),
+- preserves empty/spacer blocks (including image-only ornaments) as extra spacing, explicit `<br>` runs, and `<hr>` ornaments; CSS spacing is never measured, but a scene-break class name confirmed by space above becomes a space break (see [CSS-Only Scene Breaks](#css-only-scene-breaks-class-name-matching)). An image-only block whose images are all displayed illustrations is not a spacer and gives an ordinary paragraph break (see [Illustrations and space breaks](epub-images.md#illustrations-and-space-breaks)),
 - normalizes whitespace and blank lines,
 - retains source-position information needed for fragment-aware slices,
 - warns when no readable body text is found.
 
-The plain text it produces carries no visual formatting. Headings (`h1`–`h6`), bold, italics and underline (semantic tags, stylesheet rules and inline `style` attributes) are captured alongside it as styled text and attached to the segmented phrases as the optional, display-only `Phrase.fmt`; see [Display Formatting Layer](text-formatting-layer.md). CSS layout, other stylesheet properties, inline links, images and footnote structure are not preserved. The source-of-truth text model remains plain text segmented into phrase groups.
+The plain text it produces carries no visual formatting. Headings (`h1`–`h6`), bold, italics and underline (semantic tags, stylesheet rules and inline `style` attributes) are captured alongside it as styled text and attached to the segmented phrases as the optional, display-only `Phrase.fmt`; see [Display Formatting Layer](text-formatting-layer.md). CSS layout, other stylesheet properties, inline links and footnote structure are not preserved. Body images are extracted separately, as display-only references on phrase groups; see [EPUB Display Images](epub-images.md). The source-of-truth text model remains plain text segmented into phrase groups.
 
 ### CSS-Only Scene Breaks (Class-Name Matching)
 
@@ -192,6 +192,10 @@ Accepted side effects:
 - A match directly after an existing break (an `<hr>`, ornament, heading or spacer) adds nothing, because `ensure_block_boundary` only tops spacing up to three line breaks.
 
 Breaks are decided at import time, so existing projects need re-importing to pick them up.
+
+### Display Images
+
+Block-level `<img>` and SVG `<image>` elements are recorded as display images during the same traversal and attached to phrase groups after segmentation (`PhraseGroup.images_before` / `images_after`). They contribute no text. See [EPUB Display Images](epub-images.md).
 
 ---
 
