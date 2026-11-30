@@ -22,6 +22,7 @@ from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice, VoiceCrop
 from tts_audiobook_tool.constants import (
     PROJECT_IMAGES_SUBDIR,
+    PROJECT_JSON_FILE_NAME,
     PROJECT_SOUND_SEGMENTS_SUBDIR,
     PROJECT_SPEC_VERSION,
     PROJECT_VOICE_SUBDIR,
@@ -340,6 +341,37 @@ def test_abr_import_copies_the_images_its_text_refers_to(monkeypatch, tmp_path, 
     output = capsys.readouterr().out
     assert f"- {PROJECT_IMAGES_SUBDIR}/ (2 images)" in output
     _assert_images_transferred(source_dir, tmp_path / "dest", output)
+
+
+@pytest.mark.parametrize(
+    ("copy_text", "marker", "expected_markers"),
+    [(True, 1, [1]), (True, 2, []), (False, 1, [])],
+    ids=["valid", "past-last-index", "missing-text"],
+)
+def test_abr_import_validates_markers_against_copied_text(
+    monkeypatch, tmp_path, capsys, copy_text, marker, expected_markers,
+):
+    # The snapshot has no text, so marker 1 is valid only once both lines are loaded.
+    source_dir = tmp_path / "source_project"
+    if copy_text:
+        source_dir.mkdir()
+        _make_source_project_with_images(source_dir)
+    state = _make_state()
+    _stub_abr_snapshot(monkeypatch, tmp_path, {
+        "version": PROJECT_SPEC_VERSION,
+        "source_dir_display": str(source_dir),
+        "markers": [marker],
+    })
+    errors, _ = _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project_using_abr(state) is True, errors
+
+    assert len(state.project.phrase_groups) == (2 if copy_text else 0)
+    assert state.project.markers == set(expected_markers)
+    settings = json.loads((tmp_path / "dest" / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
+    assert settings["markers"] == expected_markers
+    assert capsys.readouterr().out.count("File cut points invalid") == (0 if expected_markers else 1)
 
 
 # --- Old and damaged ABR settings snapshots ---

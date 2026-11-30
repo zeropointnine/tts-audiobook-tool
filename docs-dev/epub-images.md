@@ -418,7 +418,9 @@ backfill path for projects imported before images were supported.
 
 ### Options
 
-**Create audiobook → Embed images from the source EPUB** is shown for EPUB projects. The
+**Create audiobook → Embed images** is shown for EPUB projects; its label summarizes the
+current state (`False`, or `True, <image size>`), and it opens the **Embed images from
+the source EPUB** submenu. The
 per-project `embed_epub_images` setting defaults to `true`, including for older
 projects that lack it. Turning it off omits both the overlay and the image bytes from
 future exports, without changing imported files or references. The submenu offers the
@@ -428,7 +430,7 @@ backfill older projects.
 **Image size** sets the export-only `epub_image_size` preset: `original` (default),
 `medium` (up to 2 MP) or `small` (up to 1 MP). The reduced presets re-encode every still
 image as lossy WebP (`EPUB_IMAGE_MEDIUM_WEBP_QUALITY` / `EPUB_IMAGE_SMALL_WEBP_QUALITY`,
-currently both 80), keeping the aspect ratio and never upscaling:
+currently 80 and 70), keeping the aspect ratio and never upscaling:
 
 - alpha is kept only when some pixel is actually transparent; a fully opaque RGBA image
   is stored as RGB;

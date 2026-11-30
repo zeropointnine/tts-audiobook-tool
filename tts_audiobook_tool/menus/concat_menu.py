@@ -27,6 +27,7 @@ from tts_audiobook_tool.system_support.browser import (
 from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.util import *
 
+EMBED_EPUB_IMAGES_LABEL = "Embed images"
 EMBED_EPUB_IMAGES_TITLE = "Embed images from the source EPUB"
 EPUB_IMAGE_SIZE_TITLE = "Image size"
 
@@ -66,6 +67,15 @@ class ConcatMenu:
                 value = f"{COL_DIM}(optional)"
             label = f"Split points {value}"
             return label
+
+        def make_embed_epub_images_label(_: State) -> str:
+            project = state.project
+            value = (
+                f"True, {project.epub_image_size.label}"
+                if project.embed_epub_images
+                else "False"
+            )
+            return f"{EMBED_EPUB_IMAGES_LABEL} {make_currently_string(value)}"
 
         def make_items(_: State) -> list[MenuItem]:
 
@@ -121,7 +131,7 @@ class ConcatMenu:
 
             if ProjectBookUtil.is_epub_project(state.project):
                 items.append(MenuItem(
-                    EMBED_EPUB_IMAGES_TITLE,
+                    make_embed_epub_images_label,
                     lambda _, __: ConcatMenu.embed_epub_images_menu(state),
                 ))
 
@@ -436,19 +446,24 @@ class ConcatMenu:
                 project.embed_epub_images = previous
 
         images_dir = get_project_images_dir(project.dir_path)
-        has_images = bool(project.dir_path) and any(
-            os.path.isfile(os.path.join(images_dir, name))
+        image_names = {
+            name
             for group in project.phrase_groups
             for names in (group.images_before, group.images_after)
             for name in names
-        )
-        subheading = None if has_images else (
+            if project.dir_path and os.path.isfile(os.path.join(images_dir, name))
+        }
+        num_images = len(image_names)
+        subheading = None if num_images else (
             "No EPUB images are available to embed. If this project was imported before image support, "
             "try Text → Re-apply formatting and images from EPUB."
         )
+        heading = EMBED_EPUB_IMAGES_TITLE
+        if num_images:
+            heading += f" {COL_DIM}({num_images} {make_noun('image', 'images', num_images)})"
         MenuUtil.menu(
             state=state,
-            heading=EMBED_EPUB_IMAGES_TITLE,
+            heading=heading,
             items=[MenuUtil.make_cycle_item(
                 label="Enabled",
                 values=[True, False],
@@ -461,7 +476,7 @@ class ConcatMenu:
                 lambda _, __: ConcatMenu.epub_image_size_menu(state),
             )],
             subheading=subheading,
-            breadcrumb=EMBED_EPUB_IMAGES_TITLE,
+            breadcrumb=EMBED_EPUB_IMAGES_LABEL,
         )
 
     @staticmethod
@@ -488,7 +503,7 @@ class ConcatMenu:
                 if preset.max_pixels else "No resizing or re-encoding"
                 for preset in presets
             ],
-            subheading="Applies only to exports.",
+            subheading="Smaller sizes reduce the audiobook's file size.",
         )
 
     @staticmethod

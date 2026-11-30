@@ -77,8 +77,10 @@ def test_ask_output_indices_returns_normalized_range_string(inp, expected) -> No
         SimpleNamespace(output_index=3, num_files_exist=1),
     ]
 
+    # Pin the dev-only bypass off; otherwise TTS_AUDIOBOOK_TOOL_DEV would keep audio-less files.
     with patch.object(concat_menu.ask, "ask_input", return_value=inp) as ask_input, \
-            patch.object(concat_menu, "printt"):
+            patch.object(concat_menu, "printt"), \
+            patch.object(concat_menu, "ALLOW_CONCAT_WITHOUT_AUDIO", False):
         result = concat_menu.ask_output_indices(infos, prefill="2")  # type: ignore[arg-type]
 
     assert result == expected
@@ -96,7 +98,8 @@ def test_ask_output_indices_errors_when_nothing_usable_selected(inp) -> None:
 
     with patch.object(concat_menu.ask, "ask_input", return_value=inp), \
             patch.object(concat_menu.ask, "ask_error") as ask_error, \
-            patch.object(concat_menu, "printt"):
+            patch.object(concat_menu, "printt"), \
+            patch.object(concat_menu, "ALLOW_CONCAT_WITHOUT_AUDIO", False):
         result = concat_menu.ask_output_indices(infos)  # type: ignore[arg-type]
 
     assert result is None
@@ -618,11 +621,38 @@ def test_concat_menu_only_offers_image_embedding_for_epub_sources(
     ), patch.object(LavaSrUtil, "has_lava_sr", return_value=False):
         ConcatMenu.menu(state)
         items = menu.call_args.args[2](state)
-        entry = next((item for item in items if item.label == "Embed images from the source EPUB"), None)
+        entry = next((
+            item for item in items
+            if get_string_from(state, item.label).startswith("Embed images ")
+        ), None)
         assert (entry is not None) is visible
         if entry is not None:
             entry.handler(state, entry)
-            assert menu.call_args.kwargs["heading"] == entry.label
+            assert menu.call_args.kwargs["heading"] == "Embed images from the source EPUB"
+
+
+def test_concat_menu_image_embedding_label_shows_enabled_and_size(tmp_path: Path) -> None:
+    # The parent label summarizes the submenu: the size appears only when embedding is on.
+    project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind="epub"))
+    state = cast(State, SimpleNamespace(project=project, prefs=SimpleNamespace(aac_bitrate="128k")))
+    with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
+        concat_menu.ProjectUtil, "get_latest_concat_files", return_value=[],
+    ), patch.object(LavaSrUtil, "has_lava_sr", return_value=False):
+        ConcatMenu.menu(state)
+        make_items = menu.call_args.args[2]
+
+        def label() -> str:
+            entry = next(
+                item for item in make_items(state)
+                if get_string_from(state, item.label).startswith("Embed images ")
+            )
+            return strip_ansi_codes(get_string_from(state, entry.label))
+
+        project.embed_epub_images = True
+        project.epub_image_size = EpubImageSize.MEDIUM
+        assert label() == "Embed images (currently: True, Medium size)"
+        project.embed_epub_images = False
+        assert label() == "Embed images (currently: False)"
 
 
 def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) -> None:
@@ -637,7 +667,7 @@ def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) ->
         assert "No EPUB images" in kwargs["subheading"]
         assert "Re-apply formatting and images from EPUB" in kwargs["subheading"]
         item, size_item = kwargs["items"]
-        assert "Original" in get_string_from(state, size_item.label)
+        assert "Original size" in get_string_from(state, size_item.label)
         size_item.handler(state, size_item)
         choices = options.call_args.kwargs
         assert choices["heading_text"] == "Image size"
@@ -665,6 +695,19 @@ def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) ->
         (tmp_path / PROJECT_IMAGES_SUBDIR / "cover.jpg").touch()
         ConcatMenu.embed_epub_images_menu(state)
         assert menu.call_args.kwargs["subheading"] is None
+        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+            "Embed images from the source EPUB (1 image)"
+        )
+
+        # The heading counts distinct existing files; repeats and missing files are ignored.
+        group.images_after = ["cover.jpg", "map.png", "missing.png"]
+        (tmp_path / PROJECT_IMAGES_SUBDIR / "map.png").touch()
+        ConcatMenu.embed_epub_images_menu(state)
+        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+            "Embed images from the source EPUB (2 images)"
+        )
+        # Child menus' breadcrumbs echo the parent item's short label, not the full heading.
+        assert menu.call_args.kwargs["breadcrumb"] == "Embed images"
 
 
 def test_concat_menu_offers_room_tone_after_room_reverb_stereo_effect() -> None:

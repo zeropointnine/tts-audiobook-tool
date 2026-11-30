@@ -311,11 +311,15 @@ class Project(BaseModel):
     @classmethod
     def _normalize_loaded_project_dict(cls, d: Any, info: ValidationInfo) -> Any:
         warnings: list[str] | None = None
+        defer_marker_bounds = False
         if isinstance(info.context, dict):
             candidate = info.context.get('warnings')
             if isinstance(candidate, list):
                 warnings = candidate
-        return ProjectSerializationUtil.normalize_loaded_project_dict(d, warnings=warnings)
+            defer_marker_bounds = info.context.get('defer_marker_bounds') is True
+        return ProjectSerializationUtil.normalize_loaded_project_dict(
+            d, warnings=warnings, defer_marker_bounds=defer_marker_bounds,
+        )
 
     @property
     def project_text_path(self) -> str:

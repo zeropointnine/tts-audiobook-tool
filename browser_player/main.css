@@ -761,7 +761,7 @@ html, body {
     max-width: 100%;
 }
 .textHolder + .textHolder {
-    margin-top: 12px;
+    margin-top: var(--holder-pad-x);
 }
 @media (min-width: 601px) {
     #outerTextHolder.multipleTextHolders .textHolder {

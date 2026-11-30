@@ -219,6 +219,11 @@ class ProjectNewMenu:
             loaded_project = ProjectLoadUtil.load_using_dir_path(dest_path)
             if isinstance(loaded_project, str):
                 raise ValueError(loaded_project)
+            # Persist any cut points rejected when checked against the copied text.
+            if loaded_project.markers != new_project.markers:
+                err = loaded_project.save()
+                if err:
+                    raise ValueError(err)
             # Image references come with the copied text, so they are known
             # only once the new project has loaded it
             images = ImageFilesCopyResult([], [])

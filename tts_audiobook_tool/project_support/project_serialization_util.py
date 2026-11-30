@@ -170,7 +170,9 @@ class ProjectSerializationUtil:
         return normalized, changed
 
     @staticmethod
-    def normalize_loaded_project_dict(d: Any, *, warnings: list[str] | None = None) -> Any:
+    def normalize_loaded_project_dict(
+        d: Any, *, warnings: list[str] | None = None, defer_marker_bounds: bool = False,
+    ) -> Any:
 
         if not isinstance(d, dict):
             return d
@@ -374,7 +376,7 @@ class ProjectSerializationUtil:
             if isinstance(lst, list):
                 is_valid = all(
                     isinstance(idx, int) and not isinstance(idx, bool)
-                    and idx < len(phrase_groups)
+                    and (defer_marker_bounds or idx < len(phrase_groups))
                     for idx in lst
                 )
                 if not is_valid:

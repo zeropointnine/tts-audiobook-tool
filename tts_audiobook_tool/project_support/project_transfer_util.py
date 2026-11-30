@@ -101,12 +101,14 @@ class ProjectTransferUtil:
         return ""
 
     @staticmethod
-    def make_project_from_snapshot(project_dir: str, project_snapshot: dict) -> Project:
+    def make_project_from_snapshot(
+        project_dir: str, project_snapshot: dict, *, defer_marker_bounds: bool = False,
+    ) -> Project:
         from tts_audiobook_tool.project import Project
 
         parse_dict = dict(project_snapshot)
         parse_dict['dir_path'] = project_dir
-        return Project.model_validate(parse_dict)
+        return Project.model_validate(parse_dict, context={'defer_marker_bounds': defer_marker_bounds})
 
     @staticmethod
     def validate_abr_snapshot(project_snapshot: dict, *, prompt_on_migration: bool = False) -> Project:
@@ -154,7 +156,9 @@ class ProjectTransferUtil:
             REGISTRY.reconcile(project_snapshot['model_settings'])
         # An empty dir_path prevents validation from creating the destination's
         # sound-segments directory. The destination is set only at commit time.
-        return ProjectTransferUtil.make_project_from_snapshot('', project_snapshot)
+        # ABR snapshots omit project text. The destination load checks marker
+        # bounds after the supporting text file has been copied.
+        return ProjectTransferUtil.make_project_from_snapshot('', project_snapshot, defer_marker_bounds=True)
 
     @staticmethod
     def apply_project_settings(dest_project: Project, source_project: Project) -> None:
