@@ -542,6 +542,14 @@ class BookText {
                 }
             }
 
+            // An image at a section's edge gets reduced padding there (main.css)
+            if (BookText._isImageHolder(textBlock.firstChild)) {
+                textBlock.classList.add("startsWithImage");
+            }
+            if (BookText._isImageHolder(textBlock.lastChild)) {
+                textBlock.classList.add("endsWithImage");
+            }
+
             fragment.appendChild(textBlock);
         }
 
@@ -739,6 +747,11 @@ class BookText {
     /** Text without its leading whitespace up to and including the last line break in it. */
     static _trimLeadingBreaks(text) {
         return (text || "").replace(/^\s*\n/, "");
+    }
+
+    /** Whether the DOM node (element or text node, or null) is an image holder. */
+    static _isImageHolder(node) {
+        return Boolean(node && node.classList && node.classList.contains("bookImage"));
     }
 
     _getImageAnchor(entryStartIndex) {

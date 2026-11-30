@@ -742,7 +742,15 @@ html, body {
     color: var(--color-text);
     background-color: var(--color-content-bg);
     margin:0;
-    padding: 36px;
+    /* Padding is set through these properties (overridden per layout below)
+       so the image-edge rules don't compete with the layout rules' selector
+       specificity. --holder-pad-top/bottom are only set at image edges. */
+    --holder-pad-x: 36px;
+    --holder-pad-y: 36px;
+    padding:
+        var(--holder-pad-top, var(--holder-pad-y))
+        var(--holder-pad-x)
+        var(--holder-pad-bottom, var(--holder-pad-y));
     border-radius: 8px;
     box-shadow: 0 4px 8px var(--color-shadow);
 
@@ -757,16 +765,24 @@ html, body {
 }
 @media (min-width: 601px) {
     #outerTextHolder.multipleTextHolders .textHolder {
-        padding-top: 72px;
-        padding-bottom: 72px;
+        --holder-pad-y: 72px;
     }
 }
 @media (max-width: 600px) {
     .textHolder {
-        padding: 18px;
+        --holder-pad-x: 18px;
+        --holder-pad-y: 18px;
         border-radius: 0;
         box-shadow: none;
         }
+}
+/* A section that starts or ends with an image (classes set in book-text.js)
+   pads that edge like its sides, framing the image evenly */
+.textHolder.startsWithImage {
+    --holder-pad-top: var(--holder-pad-x);
+}
+.textHolder.endsWithImage {
+    --holder-pad-bottom: var(--holder-pad-x);
 }
 
 .textHolder {

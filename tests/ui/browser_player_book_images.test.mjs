@@ -17,7 +17,14 @@ class FakeNode {
         this.classList = {
             toggle: () => {},
             add: (name) => { this.className = `${this.className} ${name}`.trim(); },
+            contains: (name) => this.className.split(" ").includes(name),
         };
+    }
+    get firstChild() {
+        return this.children[0] ?? null;
+    }
+    get lastChild() {
+        return this.children.at(-1) ?? null;
     }
     appendChild(child) {
         if (child.isFragment) {
@@ -256,6 +263,37 @@ test("section dividers next to images leave the spacing to the image", () => {
     assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], []), ["<One.><br>\u00a0<hr><br><Two.>"]);
     assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("A", 0, "after")]), ["<One.>[img:A]<hr><br><Two.>"]);
     assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("B", 1, "before")]), ["<One.><br>\u00a0<hr>[img:B]<Two.>"]);
+});
+
+// A section whose first or last node is an image is flagged so main.css can
+// shrink that edge's padding. Text or a section divider at the edge (even
+// with an image just inside it) leaves the section unflagged.
+test("sections starting or ending with an image are flagged", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("One.\n\n"), leaf("Two.\n\n"), leaf("Three.\n\n"), leaf("Four.")],
+        false,
+        [
+            { start_index: 0, end_index: 1 },
+            { start_index: 1, end_index: 2 },
+            { start_index: 2, end_index: 3 },
+            { start_index: 3, end_index: 4 },
+        ],
+        [],
+        [image("A", 0, "before"), image("B", 1, "after"), image("C", 2, "before"), image("D", 2, "after")],
+    );
+    const flags = (block) => ["startsWithImage", "endsWithImage"].filter((name) => block.classList.contains(name));
+
+    assert.deepEqual(plain(bookText.textHolder.children.map(flags)), [
+        ["startsWithImage"],
+        ["endsWithImage"],
+        ["startsWithImage", "endsWithImage"],
+        [],
+    ]);
+
+    const divided = makeBook();
+    divided.init([leaf("One.\n\n\n"), leaf("Two.")], true, [], [], [image("A", 0, "after")]);
+    assert.deepEqual(plain(divided.textHolder.children.map(flags)), [[]]);
 });
 
 // Section navigation scrolls to the section's first image when it precedes
