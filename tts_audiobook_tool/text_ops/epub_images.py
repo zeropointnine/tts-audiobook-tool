@@ -16,6 +16,7 @@ import importlib
 import io
 import os
 import posixpath
+import re
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from tts_audiobook_tool.text_ops.epub_extractor import (
     EpubImageAnchor,
     EpubSourceChapter,
     EpubTextChapter,
+    count_words,
 )
 
 # An image whose smaller native dimension is below this is treated as
@@ -38,6 +40,16 @@ DECORATIVE_MAX_MIN_DIMENSION = 200
 # An image resource referenced at least this many times is treated as
 # decorative (eg a scene-break ornament reused throughout the book)
 DECORATIVE_MIN_REFERENCE_COUNT = 3
+# A small image is still content (eg a diagram, or a figure of mirrored text)
+# when it sits mid-text: at least SMALL_CONTENT_MIN_WORDS words of its document
+# on each side. Ornaments, chapter-heading art, logos and icons sit at the edges
+# of a document instead. Images smaller than SMALL_CONTENT_MIN_DIMENSION
+# (scene-break rules, word glyphs, icons) never qualify.
+SMALL_CONTENT_MIN_DIMENSION = 100
+SMALL_CONTENT_MIN_WORDS = 50
+# Alt text naming a heading ("part seven"): heading art, which can sit mid-text
+# when a book's parts share one document
+_HEADING_ALT_RE = re.compile(r"^\s*(part|chapter|book|act|prologue|epilogue|interlude)\b", re.IGNORECASE)
 
 # Raster formats that browsers display and Pillow can measure
 SUPPORTED_MEDIA_TYPES = {
@@ -375,54 +387,96 @@ def place_anchors(
     return result
 
 
-def is_decorative_image(info: ImageInfo, reference_count: int) -> bool:
+def is_decorative_image(info: ImageInfo, reference_count: int, is_mid_text: bool = False) -> bool:
     """
     Whether an image is decorative (an ornament, divider or flourish) rather
-    than an illustration: it is small, or one resource is reused throughout the
-    book (eg a scene-break ornament). Decorative images are not displayed.
+    than an illustration: it is small (unless it is small content, see
+    `is_small_content_image`), or one resource is reused throughout the book
+    (eg a scene-break ornament). Decorative images are not displayed.
     """
-    return (
-        min(info.width, info.height) < DECORATIVE_MAX_MIN_DIMENSION
-        or reference_count >= DECORATIVE_MIN_REFERENCE_COUNT
-    )
+    if reference_count >= DECORATIVE_MIN_REFERENCE_COUNT:
+        return True
+    return is_small_image(info) and not is_small_content_image(info, is_mid_text)
 
 
-def count_image_references(chapters: list[EpubSourceChapter]) -> dict[str, int]:
+def is_small_image(info: ImageInfo) -> bool:
+    return min(info.width, info.height) < DECORATIVE_MAX_MIN_DIMENSION
+
+
+def is_small_content_image(info: ImageInfo, is_mid_text: bool) -> bool:
     """
-    Number of `<img>` / SVG `<image>` references to each image (package path)
-    in the documents of `chapters`.
+    Whether a small image is content despite its size: it sits mid-text (see
+    `EpubImageReferences.mid_text`) and isn't tiny.
+    """
+    return is_mid_text and is_small_image(info) and min(info.width, info.height) >= SMALL_CONTENT_MIN_DIMENSION
+
+
+@dataclass
+class EpubImageReferences:
+    """What the documents of a book say about each image (package path)."""
+    # Number of `<img>` / SVG `<image>` references
+    counts: dict[str, int] = field(default_factory=dict)
+    # Images with a reference that has at least SMALL_CONTENT_MIN_WORDS words of
+    # its document on each side and alt text that doesn't name a heading
+    mid_text: set[str] = field(default_factory=set)
+
+
+def scan_image_references(chapters: list[EpubSourceChapter]) -> EpubImageReferences:
+    """
+    Counts the `<img>` / SVG `<image>` references to each image in the
+    documents of `chapters`, and finds the images referenced mid-text.
 
     Every reference counts, including inline images and those in sections
     import drops, so a count is never below the one `assign_epub_images` uses:
     an image decorative by reuse there is decorative by these counts too.
     """
     bs4 = importlib.import_module("bs4")
-    strainer = bs4.SoupStrainer(["img", "image"])
-    counts: dict[str, int] = {}
+    references = EpubImageReferences()
     for chapter in chapters:
         # Cheap pre-check: most documents have no images
         if "<im" not in chapter.html.lower():
             continue
-        soup = bs4.BeautifulSoup(chapter.html, "html.parser", parse_only=strainer)
-        sources: list[tuple[int, str]] = []
-        for element in soup.find_all(["img", "image"]):
-            src = element.get("src") if element.name == "img" else element.get("xlink:href") or element.get("href")
-            if isinstance(src, str) and src.strip():
-                sources.append((0, src.strip()))
-        for _, path in BeautifulSoupEpubChapterTextExtractor.resolve_image_sources(chapter.href, sources):
-            counts[path] = counts.get(path, 0) + 1
-    return counts
+        soup = bs4.BeautifulSoup(chapter.html, "html.parser")
+        root = soup.body or soup
+        # (src, words before it, alt names a heading), in document order
+        found: list[tuple[str, int, bool]] = []
+        num_words = 0
+        for node in root.descendants:
+            if type(node) is bs4.NavigableString:
+                # (Exact type: comments, CDATA, script and style text are subclasses)
+                if node.parent is None or node.parent.name not in ("script", "style", "title"):
+                    num_words += count_words(node)
+            elif isinstance(node, bs4.Tag) and node.name in ("img", "image"):
+                src = node.get("src") if node.name == "img" else node.get("xlink:href") or node.get("href")
+                if isinstance(src, str) and src.strip():
+                    alt = node.get("alt")
+                    is_heading_alt = isinstance(alt, str) and _HEADING_ALT_RE.match(alt) is not None
+                    found.append((src.strip(), num_words, is_heading_alt))
+        resolved = BeautifulSoupEpubChapterTextExtractor.resolve_image_sources(
+            chapter.href, [(index, src) for index, (src, _, _) in enumerate(found)]
+        )
+        for index, path in resolved:
+            references.counts[path] = references.counts.get(path, 0) + 1
+            _, words_before, is_heading_alt = found[index]
+            words_after = num_words - words_before
+            if (
+                not is_heading_alt
+                and words_before >= SMALL_CONTENT_MIN_WORDS
+                and words_after >= SMALL_CONTENT_MIN_WORDS
+            ):
+                references.mid_text.add(path)
+    return references
 
 
 def make_display_image_predicate(
         library: EpubImageLibrary,
-        reference_counts: dict[str, int],
+        references: EpubImageReferences,
 ) -> Callable[[str], bool]:
     """
     Whether an image (package path) is displayed at its position in the text:
     readable, not decorative, and not the cover (which is placed at the start
-    of the book instead). Decides like `assign_epub_images`, given reference
-    counts from `count_image_references`.
+    of the book instead). Decides like `assign_epub_images`, given the
+    references from `scan_image_references`.
     """
     cover_path = library.usable_cover_path()
 
@@ -430,7 +484,9 @@ def make_display_image_predicate(
         if path == cover_path:
             return False
         info = library.info(path)
-        return info is not None and not is_decorative_image(info, reference_counts.get(path, 0))
+        return info is not None and not is_decorative_image(
+            info, references.counts.get(path, 0), path in references.mid_text
+        )
 
     return is_display_image
 
@@ -442,13 +498,19 @@ def make_image_file_name(index: int, media_type: str) -> str:
 def assign_epub_images(
         sections: list[tuple[list[PhraseGroup], EpubTextChapter | None]],
         library: EpubImageLibrary,
+        references: EpubImageReferences | None = None,
 ) -> EpubImageAssignment:
     """
     Replaces the image references of every group in `sections` (in book order;
     a section paired with no EPUB chapter only has its references cleared) and
     returns the referenced image files. The cover image is placed first, before
     the first group of the book.
+
+    `references` (from `scan_image_references`) tells which small images are
+    content; without it, every small image is decorative.
     """
+    mid_text = references.mid_text if references is not None else set()
+    logged_small_content: set[str] = set()
     all_groups = [group for groups, _ in sections for group in groups]
     for group in all_groups:
         group.images_before = []
@@ -473,9 +535,13 @@ def assign_epub_images(
         if info is None:
             assignment.num_unavailable += 1
             return False
-        if is_decorative_image(info, reference_counts.get(path, 0)):
+        is_mid_text = path in mid_text
+        if is_decorative_image(info, reference_counts.get(path, 0), is_mid_text):
             assignment.num_decorative += 1
             return False
+        if is_small_content_image(info, is_mid_text) and path not in logged_small_content:
+            logged_small_content.add(path)
+            L.d(f"Small EPUB image {path} ({info.width}x{info.height}) is mid-text; displayed as content")
         return True
 
     file_names: dict[str, str | None] = {}

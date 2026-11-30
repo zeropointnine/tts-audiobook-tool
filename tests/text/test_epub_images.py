@@ -21,10 +21,13 @@ from tts_audiobook_tool.text_ops.epub_extractor import (
 )
 from tts_audiobook_tool.text_ops.epub_format_reapply import reapply_epub_formatting
 from tts_audiobook_tool.text_ops.epub_images import (
+    SMALL_CONTENT_MIN_WORDS,
     EpubImageLibrary,
+    EpubImageReferences,
     assign_epub_images,
     place_anchors,
     replace_project_images,
+    scan_image_references,
 )
 
 
@@ -150,6 +153,74 @@ def test_assign_filters_decorative_images_and_places_cover_once() -> None:
     assert sorted(assignment.files) == ["img-0001.jpg", "img-0002.jpg"]
     assert assignment.files["img-0001.jpg"] == library.resources["cover.jpg"]
     assert (assignment.num_placed, assignment.num_decorative, assignment.num_unavailable) == (2, 4, 1)
+
+
+def words(count: int) -> str:
+    return " ".join(f"w{index}" for index in range(count))
+
+
+def test_scan_finds_images_referenced_mid_text() -> None:
+    # An image with enough words of its document on both sides is mid-text;
+    # one at a document's edge (chapter-heading art) or whose alt text names a
+    # heading (a "Part Two" banner in a one-document book) is not. Every
+    # reference counts towards reuse, mid-text or not.
+    enough = words(SMALL_CONTENT_MIN_WORDS)
+    documents = [
+        f'<p>{enough}</p><figure><img src="../Images/mid.jpg"/></figure><p>{enough}</p>',
+        f'<figure><img src="../Images/edge.jpg"/></figure><p>{enough} {enough}</p>',
+        f'<p>{enough}</p><p><img alt="Part Two" src="../Images/part.jpg"/></p><p>{enough}</p>',
+        f'<p>{enough}</p><img src="../Images/edge.jpg"/><p>{words(SMALL_CONTENT_MIN_WORDS - 1)}</p>',
+    ]
+    chapters = [
+        EpubSourceChapter("T", f"Text/c{index}.xhtml", "application/xhtml+xml", f"<html><body>{body}</body></html>")
+        for index, body in enumerate(documents)
+    ]
+
+    references = scan_image_references(chapters)
+
+    assert references.counts == {"Images/mid.jpg": 1, "Images/edge.jpg": 2, "Images/part.jpg": 1}
+    assert references.mid_text == {"Images/mid.jpg"}
+
+
+def test_assign_displays_small_mid_text_images_as_content(monkeypatch) -> None:
+    # Below the decorative size, a mid-text image (eg a diagram) is still
+    # displayed, and logged, unless it is tiny (a rule or word glyph). Without
+    # mid-text information every small image stays decorative.
+    from tts_audiobook_tool.text_ops import epub_images
+
+    debug: list[str] = []
+    monkeypatch.setattr(epub_images.L, "d", lambda message="": debug.append(message))
+    library = make_library(**{"diagram.jpg": jpeg(400, 162), "tiny.jpg": jpeg(250, 14), "edge.jpg": jpeg(220, 155)})
+    references = EpubImageReferences(mid_text={"diagram.jpg", "tiny.jpg"})
+
+    def assign(references: EpubImageReferences | None) -> list[str]:
+        groups = [group("One.\n\n"), group("Two.")]
+        chapter = EpubTextChapter("T", "t", "One.\n\nTwo.", images=[
+            EpubImageAnchor("diagram.jpg", 1), EpubImageAnchor("tiny.jpg", 1), EpubImageAnchor("edge.jpg", 0),
+        ])
+        assign_epub_images([(groups, chapter)], library, references)
+        return [groups[0].images_before, groups[0].images_after]
+
+    assert assign(references) == [[], ["img-0001.jpg"]]
+    assert len(debug) == 1 and "diagram.jpg" in debug[0]
+    assert assign(None) == [[], []]
+
+
+def test_import_displays_small_mid_text_figure(tmp_path: Path) -> None:
+    # End to end: a small figure in the middle of a chapter is an illustration
+    # (displayed, and its block is a paragraph break, not a space break)
+    enough = words(SMALL_CONTENT_MIN_WORDS)
+    path = str(tmp_path / "book.epub")
+    write_chapter_epub(
+        path,
+        f"<p>{enough} before.</p>{figure('diagram.jpg')}<p>After {enough}</p>",
+        {"diagram.jpg": jpeg(400, 162)},
+    )
+
+    result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+
+    before = next(group for group in result.phrase_groups if "before." in group.text)
+    assert (before.last_reason, before.images_after) == (Reason.PARAGRAPH, ["img-0001.jpg"])
 
 
 def test_phrase_group_image_references_round_trip_through_json() -> None:

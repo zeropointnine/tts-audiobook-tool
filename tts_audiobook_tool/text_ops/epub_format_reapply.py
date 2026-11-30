@@ -110,6 +110,7 @@ def reapply_epub_formatting(
     image_assignment = assign_epub_images(
         [(section.phrase_groups, chapter) for section, chapter in pairs],
         extraction.image_library or EpubImageLibrary.load(epub_path),
+        extraction.image_references,
     )
     result.num_images = image_assignment.num_placed
     result.images = image_assignment.files

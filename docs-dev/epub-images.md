@@ -139,9 +139,9 @@ separates paragraphs with an ordinary paragraph break**. The image itself separa
 them on screen. Anything that is not a displayed illustration keeps the space break.
 
 "Displayed" means the image will be shown at that spot: readable, not decorative (an
-ornament: smaller dimension under 200 px, or one resource reused 3+ times), and not the
-cover (which is placed at the start of the book instead). See
-[Placement and filtering](#placement-and-filtering).
+ornament: smaller dimension under 200 px unless it sits mid-text, or one resource
+reused 3+ times), and not the cover (which is placed at the start of the book instead).
+See [Placement and filtering](#placement-and-filtering).
 
 #### Image-only blocks (within a document)
 
@@ -213,15 +213,16 @@ Man of the Princess Knight* vol. 1.
 The extractor learns which images are displayed through
 `EpubSourceChapter.is_display_image`, set by `EpubExtractor.extract_import_chapters`
 from `make_display_image_predicate`. It decides the same way as `assign_epub_images`
-(shared `is_decorative_image`, same cover rule). The reuse count comes from
-`count_image_references`, a quick first pass over every `<img>` / `<image>` in every
-spine document. It counts at least as many references as `assign_epub_images` does
+(shared `is_decorative_image`, same cover rule). The reuse count and the mid-text
+images (see [small content images](#small-content-images)) come from
+`scan_image_references`, a first pass over every spine document that has an
+`<img>` / `<image>`. It counts at least as many references as `assign_epub_images` does
 (which counts kept sections only), so any disagreement keeps the space break: an
 image can be shown while its break stays a scene break (the earlier behavior), never
-lose both. When the EPUB's images can't be read (eg tests that stub
-`load_source_chapters`), `is_display_image` is unset and both rules fall back to the
-space break. The same library instance is then reused for placement
-(`EpubChapterExtraction.image_library`).
+lose both. Both use the same mid-text set. When the EPUB's images can't be read (eg
+tests that stub `load_source_chapters`), `is_display_image` is unset and both rules fall
+back to the space break. The same library instance and scan are then reused for
+placement (`EpubChapterExtraction.image_library`, `.image_references`).
 
 `assemble_navigation_text_chapters` tracks what lies between consecutive text parts
 (images of text-less slices, and text-less documents without images) and picks each
@@ -343,12 +344,43 @@ nearest preceding matched word is used.
 `assign_epub_images` then:
 
 - drops **decorative** images: smaller native dimension below
-  `DECORATIVE_MAX_MIN_DIMENSION` (200 px; ornaments such as 66×146 or 1276×48), or a
-  resource referenced at least `DECORATIVE_MIN_REFERENCE_COUNT` (3) times (a reused
-  scene-break ornament);
+  `DECORATIVE_MAX_MIN_DIMENSION` (200 px; ornaments such as 66×146 or 1276×48) unless
+  it is a [small content image](#small-content-images), or a resource referenced at
+  least `DECORATIVE_MIN_REFERENCE_COUNT` (3) times (a reused scene-break ornament);
 - drops images Pillow can't read or that aren't JPEG/PNG/GIF/WebP (eg SVG files);
 - places the **cover** first in `images_before` of the book's first group, once,
   removing other references to it. The cover is exempt from the decorative filter.
+
+### Small content images
+
+Some real content is smaller than 200 px: a diagram, or a figure of mirrored text (eg the
+*Jabberwocky* verse in *Through the Looking-Glass*, 400×162). Pixel statistics (entropy,
+colour count, edge density) don't tell these from ornaments, but position does. Content
+sits in running prose. Chapter-heading art, part banners and ornaments sit at the start
+or end of a document, and logos, social icons and author photos sit in short front or
+back matter.
+
+So a small image is displayed anyway (`is_small_content_image`) when all of these hold:
+
+- its smaller dimension is at least `SMALL_CONTENT_MIN_DIMENSION` (100 px). Tinier
+  mid-text images are scene-break rules, word glyphs (eg an alien script) and icons;
+- it is referenced fewer than 3 times (the reuse rule still applies);
+- one of its references is **mid-text**: at least `SMALL_CONTENT_MIN_WORDS` (50) words
+  of its document's text on each side;
+- that reference's `alt` text doesn't name a heading (`part`, `chapter`, `book`, `act`,
+  `prologue`, `epilogue`, `interlude`). A book whose parts share one document has its
+  part banners mid-text.
+
+`scan_image_references` finds the mid-text images (`EpubImageReferences.mid_text`).
+Words are counted per document (XHTML file), not per section, so the extractor and
+`assign_epub_images` decide alike. Each image displayed this way is logged once at
+debug level.
+
+On a 98-book library, this rule displays 4 more images: 3 content images (the
+*Jabberwocky* figure, a diagram, a keypad illustration) and 1 author photo in an
+"About the Author" page. Without the rule, these 4 images would be dropped.
+
+### Cover detection
 
 The cover is often absent from the reading order, so `EpubImageLibrary` detects it from
 the package document, in order:
@@ -543,8 +575,14 @@ pursued.
   references that point at nothing. Supporting it needs an image sidecar next to
   `<stem>.abr.json` and a group → phrase-leaf mapping in `enhance_flow.create_output`.
 - **Thresholds** for decorative images (200 px / 3 references) and the gaiji check were
-  tuned on a few Yen Press / J-Novel books. Text rendered as an image (eg a wide
-  chapter-heading banner under 200 px tall) is dropped.
+  tuned on a few Yen Press / J-Novel books. The small-content exception (100 px / 50
+  words) was tuned on a 98-book library, where the 200 px cutoff fell in a sparse range.
+  Text rendered as an image (eg a wide chapter-heading banner under 200 px tall) is
+  dropped at a document's edge. Mid-text, it is displayed unless its alt text names a
+  heading.
+- **Back matter above the size threshold** (author photos, publisher logos, "Also by"
+  covers) is displayed when `EpubSectionSkipDetector` keeps its section. No size rule
+  can drop these without also dropping illustrations of similar size.
 - **Illustration vs scene break** follows the decorative thresholds: a large ornament
   used once or twice counts as an illustration, so its block or page becomes a
   paragraph break, as does a scene change marked only by an illustration or by the

@@ -26,7 +26,7 @@ from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_group
 from tts_audiobook_tool.text_ops.text_format import StyledText
 
 if TYPE_CHECKING:
-    from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary
+    from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary, EpubImageReferences
 
 
 # Name fragments of classes that mark a CSS-only scene break, matched against
@@ -163,6 +163,8 @@ class EpubChapterExtraction:
     significant_warnings: list[str] = field(default_factory=list)
     # The EPUB's images; None when not loaded
     image_library: EpubImageLibrary | None = None
+    # What the source documents say about each image; None when the EPUB has no images
+    image_references: EpubImageReferences | None = None
 
 
 class EpubChapterTextExtractor(Protocol):
@@ -967,6 +969,7 @@ class EpubExtractor:
         image_assignment = assign_epub_images(
             [(section.phrase_groups, chapter) for section, chapter in zip(sections, extraction.chapters, strict=True)],
             extraction.image_library or EpubImageLibrary.load(epub_path),
+            extraction.image_references,
         )
 
         if not phrase_groups:
@@ -1005,12 +1008,14 @@ class EpubExtractor:
         # only illustrations is not a spacer (see docs-dev/epub-images.md)
         from tts_audiobook_tool.text_ops.epub_images import (
             EpubImageLibrary,
-            count_image_references,
             make_display_image_predicate,
+            scan_image_references,
         )
         image_library = EpubImageLibrary.load(epub_path)
+        image_references = None
         if image_library.zip_members:
-            is_display_image = make_display_image_predicate(image_library, count_image_references(source_chapters))
+            image_references = scan_image_references(source_chapters)
+            is_display_image = make_display_image_predicate(image_library, image_references)
             for source_chapter in source_chapters:
                 source_chapter.is_display_image = is_display_image
 
@@ -1064,6 +1069,7 @@ class EpubExtractor:
             warnings=warnings,
             significant_warnings=significant_warnings,
             image_library=image_library,
+            image_references=image_references,
         )
 
     @staticmethod
