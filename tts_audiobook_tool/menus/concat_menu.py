@@ -1,5 +1,6 @@
 from tts_audiobook_tool.app_support import app_paths
 from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShelfEq, MinSegmentSentenceSilence, NormalizationType, RoomReverb, RoomReverbStereo, RoomTone
+from tts_audiobook_tool.app_types import EpubImageSize
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.app_types.output_range_info import OutputRangeInfo
@@ -11,7 +12,9 @@ from tts_audiobook_tool.constants_config import *
 from tts_audiobook_tool.menus.menu_util import MAX_AUTO_HOTKEY_MENU_ITEMS, MenuItem, MenuUtil
 from tts_audiobook_tool.text_ops.range_string_util import RangeStringUtil
 from tts_audiobook_tool import text_util
+from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.project_util import ProjectUtil
+from tts_audiobook_tool.text_ops.epub_images import get_project_images_dir
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.app_types.voice import VOLUME_DEFAULT, stereo_position_label, volume_label
 from tts_audiobook_tool.reason_pauses import ReasonPauseTypes
@@ -23,6 +26,10 @@ from tts_audiobook_tool.system_support.browser import (
 )
 from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.util import *
+
+EMBED_EPUB_IMAGES_TITLE = "Embed images from the source EPUB"
+EPUB_IMAGE_SIZE_TITLE = "Image size"
+
 
 class ConcatMenu:
 
@@ -111,6 +118,12 @@ class ConcatMenu:
                     lambda _, __: ConcatMenu.subdivide_menu(state)
                 )
             )
+
+            if ProjectBookUtil.is_epub_project(state.project):
+                items.append(MenuItem(
+                    EMBED_EPUB_IMAGES_TITLE,
+                    lambda _, __: ConcatMenu.embed_epub_images_menu(state),
+                ))
 
             items.append(
                 MenuItem(
@@ -410,6 +423,72 @@ class ConcatMenu:
             default_value=False,
             on_select=on_select,
             subheading=SUBDIVIDE_SUBHEADING,
+        )
+
+    @staticmethod
+    def embed_epub_images_menu(state: State) -> None:
+        project = state.project
+
+        def on_select(value: bool) -> None:
+            previous = project.embed_epub_images
+            project.embed_epub_images = value
+            if project.save():
+                project.embed_epub_images = previous
+
+        images_dir = get_project_images_dir(project.dir_path)
+        has_images = bool(project.dir_path) and any(
+            os.path.isfile(os.path.join(images_dir, name))
+            for group in project.phrase_groups
+            for names in (group.images_before, group.images_after)
+            for name in names
+        )
+        subheading = None if has_images else (
+            "No EPUB images are available to embed. If this project was imported before image support, "
+            "try Text → Re-apply formatting and images from EPUB."
+        )
+        MenuUtil.menu(
+            state=state,
+            heading=EMBED_EPUB_IMAGES_TITLE,
+            items=[MenuUtil.make_cycle_item(
+                label="Enabled",
+                values=[True, False],
+                value_labels=["True", "False"],
+                get_value=lambda: project.embed_epub_images,
+                default_value=None,
+                on_select=on_select,
+            ), MenuItem(
+                lambda _: make_menu_label(EPUB_IMAGE_SIZE_TITLE, project.epub_image_size.label),
+                lambda _, __: ConcatMenu.epub_image_size_menu(state),
+            )],
+            subheading=subheading,
+            breadcrumb=EMBED_EPUB_IMAGES_TITLE,
+        )
+
+    @staticmethod
+    def epub_image_size_menu(state: State) -> None:
+        project = state.project
+
+        def on_select(value: EpubImageSize) -> None:
+            previous = project.epub_image_size
+            project.epub_image_size = value
+            if project.save():
+                project.epub_image_size = previous
+
+        presets = list(EpubImageSize)
+        MenuUtil.options_menu(
+            state=state,
+            heading_text=EPUB_IMAGE_SIZE_TITLE,
+            labels=[preset.label for preset in presets],
+            values=presets,
+            current_value=project.epub_image_size,
+            default_value=EpubImageSize.get_default(),
+            on_select=on_select,
+            sublabels=[
+                f"JPEG up to {preset.max_pixels / 1_000_000:g} MP, quality {preset.jpeg_quality}"
+                if preset.max_pixels else "No resizing or re-encoding"
+                for preset in presets
+            ],
+            subheading="Applies only to exports. Transparent and animated images are kept as-is.",
         )
 
     @staticmethod

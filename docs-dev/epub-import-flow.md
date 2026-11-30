@@ -193,6 +193,10 @@ Accepted side effects:
 
 Breaks are decided at import time, so existing projects need re-importing to pick them up.
 
+### Display Images
+
+Block-level `<img>` and SVG `<image>` elements are recorded as display images during the same traversal and attached to phrase groups after segmentation (`PhraseGroup.images_before` / `images_after`). They contribute no text. See [EPUB Display Images](epub-images.md).
+
 ---
 
 ## Logical Section Boundary Strategy

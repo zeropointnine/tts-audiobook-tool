@@ -150,6 +150,22 @@ def test_abr_flac_to_aac_keeps_app_metadata(tmp_path: Path) -> None:
     assert_no_handles(flac, m4a_path)
 
 
+def test_abr_flac_to_aac_carries_image_blocks_to_mp4_atoms(tmp_path: Path) -> None:
+    # ABR image bytes move from FLAC APPLICATION blocks to MP4 freeform atoms
+    flac = tmp_path / "book.abr.flac"
+    sf.write(str(flac), sine(440, 48000, 0.5), 48000, subtype="PCM_16")
+    jpeg = b"\xff\xd8\xff\xe0" + b"j" * 100
+    assert AudioMetaUtil.set_flac_custom_metadata_field(
+        str(flac), APP_META_FLAC_FIELD, '{"version": 5}', images=[("img-0001", jpeg)]
+    ) == ""
+
+    m4a_path, error = TranscodeUtil.transcode_abr_flac_to_aac(str(flac), kbps=64)
+
+    assert error == ""
+    assert AudioMetaUtil.get_mp4_images(m4a_path, APP_META_MP4_MEAN) == [("img-0001", jpeg)]
+    assert_no_handles(flac, m4a_path)
+
+
 def test_abr_flac_to_aac_rejects_plain_flac_and_existing_output(tmp_path: Path) -> None:
     flac = tmp_path / "plain.flac"
     sf.write(str(flac), sine(440, 48000, 0.5), 48000, subtype="PCM_16")

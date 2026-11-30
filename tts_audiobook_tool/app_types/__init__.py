@@ -221,6 +221,42 @@ class MinSegmentSentenceSilence(tuple[str, float, str], Enum):
 
 # ---
 
+class EpubImageSize(tuple[str, str, int, int], Enum):
+    """ABR image export presets: (stored id, label, pixel limit, JPEG quality)."""
+
+    ORIGINAL = ("original", "Original", 0, 0)
+    MEDIUM = ("medium", "Medium size", 2_000_000, 75)
+    SMALL = ("small", "Small size", 1_000_000, 60)
+
+    @property
+    def id(self) -> str:
+        return self.value[0]
+
+    @property
+    def label(self) -> str:
+        return self.value[1]
+
+    @property
+    def max_pixels(self) -> int:
+        return self.value[2]
+
+    @property
+    def jpeg_quality(self) -> int:
+        return self.value[3]
+
+    @staticmethod
+    def get_default() -> EpubImageSize:
+        return EpubImageSize.ORIGINAL
+
+    @staticmethod
+    def get_by_id(id: str | EpubImageSize) -> EpubImageSize | None:
+        if isinstance(id, EpubImageSize):
+            return id
+        return next((item for item in EpubImageSize if item.id == id), None)
+
+
+# ---
+
 class RoomTone(tuple[str, float | None, str], Enum):
     """
     Constant low-level noise bed added under the whole output (concat and

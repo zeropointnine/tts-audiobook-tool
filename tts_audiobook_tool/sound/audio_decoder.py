@@ -86,7 +86,9 @@ class AudioDecoder:
             raise ValueError(f"Unsupported channel count: {channels}")
         self.path = path
         try:
-            self._container: Any = av.open(path, mode="r")
+            # FFmpeg can expose MP4 freeform image blobs as text metadata.
+            # Invalid UTF-8 in a tag should not prevent decoding the audio.
+            self._container: Any = av.open(path, mode="r", metadata_errors="replace")
         except Exception as e:
             raise AudioDecodeError(f"Couldn't open audio file: {_describe(e)}") from e
         try:

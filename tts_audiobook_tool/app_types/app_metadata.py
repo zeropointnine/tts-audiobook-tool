@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import Any, Literal, NamedTuple, Sequence, TypeAlias
 
 from tts_audiobook_tool.app_types import *
 from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
@@ -52,6 +52,63 @@ class AppMetadataSection(NamedTuple):
                 return f"Bad type/value for section end_index: {section.end_index}"
             result.append(section)
         return result
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+class AppMetadataImage(NamedTuple):
+    """
+    One entry of the ABR `images` overlay: a display image anchored before or
+    after a leaf of the flattened text_segments sequence. Its bytes are stored
+    in the audio container under `id` (see AbrImageBlob).
+    """
+    id: str
+    leaf_index: int
+    position: Literal["before", "after"]
+    mime: str
+    width: int
+    height: int
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "leaf_index": self.leaf_index,
+            "position": self.position,
+            "mime": self.mime,
+            "width": self.width,
+            "height": self.height,
+        }
+
+    @staticmethod
+    def from_dict(d: Any) -> AppMetadataImage | None:
+        """None when malformed; image entries are optional display data."""
+        if not isinstance(d, dict):
+            return None
+        id = d.get("id")
+        leaf_index = d.get("leaf_index")
+        position = d.get("position")
+        mime = d.get("mime")
+        width = d.get("width")
+        height = d.get("height")
+        if not isinstance(id, str) or not id:
+            return None
+        if position not in ("before", "after") or not isinstance(mime, str):
+            return None
+        if not _is_int(leaf_index) or not _is_int(width) or not _is_int(height):
+            return None
+        assert isinstance(leaf_index, int) and isinstance(width, int) and isinstance(height, int)
+        if leaf_index < 0 or width <= 0 or height <= 0:
+            return None
+        return AppMetadataImage(id, leaf_index, position, mime, width, height)
+
+
+class AbrImageBlob(NamedTuple):
+    """Image bytes stored in an ABR audio container, keyed by overlay id."""
+    id: str
+    mime: str
+    data: bytes
+
 
 AppMetadataTextSegment: TypeAlias = TimedPhrase | list[TimedPhrase]
 AppMetadataTextSegmentDict: TypeAlias = dict | list[dict]
@@ -150,6 +207,10 @@ class AppMetadata(NamedTuple):
     # Audio provenance; absent in older ABR files, where it remains unknown
     type: Literal["generated", "conversion"] | None = None
 
+    # Display image overlay; the image bytes are stored separately in the
+    # container (see AbrImageBlob)
+    images: tuple[AppMetadataImage, ...] = ()
+
     def to_json_string(self) -> str:
         dic = {
             "title": self.title,
@@ -162,6 +223,8 @@ class AppMetadata(NamedTuple):
         }
         if self.type is not None:
             dic["type"] = self.type
+        if self.images:
+            dic["images"] = [image.to_dict() for image in self.images]
         string = json.dumps(dic)
         return string
 
@@ -226,6 +289,14 @@ class AppMetadata(NamedTuple):
         if isinstance(sections_result, str):
             return sections_result
 
+        # Optional display data: malformed entries are dropped, never an error
+        raw_images = o.get("images", [])
+        images = tuple(
+            image
+            for image in (AppMetadataImage.from_dict(item) for item in (raw_images if isinstance(raw_images, list) else []))
+            if image is not None
+        )
+
         return AppMetadata(
             timed_phrases=timed_phrases, 
             title=title,
@@ -236,6 +307,7 @@ class AppMetadata(NamedTuple):
             project_snapshot=project_snapshot,
             sections=sections_result,
             type=metadata_type,
+            images=images,
         )
 
     @staticmethod
@@ -270,23 +342,36 @@ class AppMetadata(NamedTuple):
         return result
 
     @staticmethod
-    def save_to_flac(app_meta: AppMetadata, src_path: str, dest_path: str="") -> str:
+    def save_to_flac(
+            app_meta: AppMetadata,
+            src_path: str,
+            dest_path: str="",
+            image_blobs: Sequence[AbrImageBlob] | None = None,
+    ) -> str:
         """
-        Returns error string on fail
+        Returns error string on fail.
+        `image_blobs`, when not None, replaces the file's ABR image blocks.
         """
         string = app_meta.to_json_string()
         error = AudioMetaUtil.set_flac_custom_metadata_field(
             src_path=src_path,
             field_name=APP_META_FLAC_FIELD,
             value=string,
-            dest_path=dest_path
+            dest_path=dest_path,
+            images=None if image_blobs is None else [(blob.id, blob.data) for blob in image_blobs],
         )
         return error
 
     @staticmethod
-    def save_to_mp4(app_meta: AppMetadata, src_path: str,  dest_path: str="") -> str:
+    def save_to_mp4(
+            app_meta: AppMetadata,
+            src_path: str,
+            dest_path: str="",
+            image_blobs: Sequence[AbrImageBlob] | None = None,
+    ) -> str:
         """
-        Returns error string on fail
+        Returns error string on fail.
+        `image_blobs`, when not None, replaces the file's ABR image atoms.
         """
         string = app_meta.to_json_string()
         error = AudioMetaUtil.set_mp4_metadata_tag(
@@ -294,6 +379,7 @@ class AppMetadata(NamedTuple):
             mean=APP_META_MP4_MEAN,
             tag=APP_META_MP4_TAG,
             value=string,
-            dest_path=dest_path
+            dest_path=dest_path,
+            images=None if image_blobs is None else [(blob.id, blob.mime, blob.data) for blob in image_blobs],
         )
         return error

@@ -40,6 +40,7 @@ At the end of concat/export, it builds an `AppMetadata` object using:
 - `type`: `"generated"`
 - `project_snapshot`: the serialized project settings, without book/text data
 - `sections`: ranges derived from the project's structural book sections
+- `images`: display images of the full book, when embedding is enabled (see [`images`](#images-optional))
 
 The enhance flow builds the same payload shape from the supplied source text and an
 alignment of that text against an existing audio file. It writes no bookmarks, sets
@@ -83,6 +84,27 @@ Stored as a custom `----` atom with:
 - name/tag: `audiobook-data`
 
 These identifiers are the stable container-level keys for the ABR payload.
+
+### Image data
+
+The bytes of each display image listed in the [`images`](#images-optional) overlay are
+stored outside the JSON, one container entry per image, keyed by the image `id`:
+
+- **MP4**: a custom `----` atom with mean `tts-audiobook-tool` and name = the image id
+  (eg `img-0001`), in the same `ilst` as the text tag. The `data` atom's type is 13
+  (JPEG), 14 (PNG) or 0 (other). Freeform atoms are ordered by mutagen (by value size),
+  so image atoms may precede the text tag; readers must not assume an order.
+- **FLAC**: an `APPLICATION` metadata block (type 2) whose content is the 4-byte
+  application id `TTSA`, the UTF-8 image id, one `0x00` byte, then the image bytes.
+  A FLAC metadata block is limited to 16 MiB, so a larger image is skipped.
+
+Image ids start with `img-`. Writers replace all existing image entries when saving.
+Base64 inside the JSON was rejected: the whole FLAC Vorbis comment block shares one
+16 MiB limit, and readers would have to decode every image up front.
+
+Because exports use MP4 `+faststart`, image atoms are part of `moov` at the start of the
+file, which a browser `<audio>` element downloads before playback starts. Files with many
+images therefore start more slowly when loaded from a URL; local files are unaffected.
 
 ---
 
@@ -349,6 +371,39 @@ The browser player uses this to decide whether to add section-divider treatment 
 
 If missing, consumers should treat it as `false`.
 
+### `images` (optional)
+
+Array of display images (eg EPUB cover, color inserts and illustrations), anchored to
+leaves of the conceptual flattened `text_segments` sequence:
+
+```json
+"images": [
+  {"id": "img-0003", "leaf_index": 812, "position": "before",
+   "mime": "image/jpeg", "width": 1200, "height": 1700}
+]
+```
+
+- `id`: key of the image bytes in the container (see [Image data](#image-data)); several
+  entries may share one id
+- `leaf_index`: flattened leaf index
+- `position`: `"before"` (display before the leaf) or `"after"` (after it, and before any
+  section-break divider that follows)
+- `mime`: image media type
+- `width`, `height`: native pixel dimensions, so readers can reserve layout space before
+  the bytes load
+
+Producer rules: an image of a phrase group anchors `"before"` the group's first leaf or
+`"after"` its last leaf, so it never falls inside a nested subdivision group. Entries at
+the same anchor and position are in display order. When embedding is enabled, each
+concat export carries the full book's images alongside its full text, even where
+no audio is playable in that part. Writers omit the field when there are no images.
+
+Readers drop malformed entries (and entries with no matching container data) and never
+reject a payload because of them. This optional field was added under the version 5
+forward-compatibility rule and does not change the ABR version; older readers show no
+images. Images are display-only: they do not take part in bookmarks, sections, playback
+identity or timing.
+
 ### `sections` (optional)
 
 Array of structural section descriptors.
@@ -466,6 +521,8 @@ The browser player rejects the payload unless it is a JSON object with a non-emp
 - `type` is currently ignored
 - a string leaf `fmt` is passed through and validated when rendered; invalid markup
   renders as plain text, and non-string values are treated as absent
+- `images` entries are validated individually and joined with their container byte
+  locations; image bytes are read lazily, only when an image nears the viewport
 
 The browser ignores unrecognized fields at every level. It rejects files declaring a
 `version` above its supported ceiling (`MetadataUtil.MAX_SUPPORTED_ABR_VERSION`) before
@@ -490,6 +547,8 @@ compatible bookmark and playback state.
 - ignores unrecognized fields at every level; they are not preserved when loaded
   metadata is serialized again
 - preserves a leaf `fmt` that is valid for its `text` and drops any other value
+- preserves valid `images` entries and drops malformed ones (image bytes are read and
+  written separately, through `AudioMetaUtil`)
 - preserves subdivision nesting when loaded metadata is serialized again
 - rejects empty nested lists, deeper nesting, malformed segment objects, an invalid
   `title`, `version`, top-level collection type, `project_snapshot`, or section descriptor

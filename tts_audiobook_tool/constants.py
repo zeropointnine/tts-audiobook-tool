@@ -18,6 +18,8 @@ PROJECT_SOUND_SEGMENTS_SUBDIR = "segments"
 PROJECT_SEGMENTS_TEMP_SUBDIR = "segments_temp"
 PROJECT_CONCAT_SUBDIR = "combined"
 PROJECT_VOICE_SUBDIR = "voice"
+# Display-only images extracted at EPUB import (see plans/epub-images-in-browser-player.md)
+PROJECT_IMAGES_SUBDIR = "images"
 PROJECT_REALTIME_OUTPUT_SUBDIR = "realtime"
 PROJECT_CHAT_OUTPUT_SUBDIR = "chat"
 PROJECT_GEN_LOG_SUBDIR = "gen_logs"

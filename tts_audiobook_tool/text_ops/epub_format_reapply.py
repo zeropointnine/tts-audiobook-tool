@@ -1,10 +1,12 @@
 """
-Re-applies display formatting from an EPUB to an existing project's text.
+Re-applies display formatting and display images from an EPUB to an existing
+project's text.
 
-Unlike re-importing, this changes only `Phrase.fmt`: text, phrase groups,
+Unlike re-importing, this changes only `Phrase.fmt` and the groups' image
+references (`PhraseGroup.images_before` / `images_after`): text, phrase groups,
 sections, generated audio, markers and dialog assignments are untouched,
-because display formatting is not part of any audio or text identity.
-See docs-dev/text-formatting-layer.md
+because display data is not part of any audio or text identity.
+See docs-dev/text-formatting-layer.md and plans/epub-images-in-browser-player.md
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from tts_audiobook_tool.text_ops.epub_extractor import (
     EpubExtractor,
     EpubTextChapter,
 )
+from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary, assign_epub_images
 from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups
 from tts_audiobook_tool.text_ops.text_format import StyledText
 
@@ -32,6 +35,14 @@ class EpubFormatReapplyResult:
     # Words of paired sections that matched no EPUB word, and so are unformatted
     num_unmatched_words: int = 0
     significant_warnings: list[str] = field(default_factory=list)
+    # Image references placed, and the image files they use (keyed by project
+    # image file name); the caller writes the files to the project
+    num_images: int = 0
+    images: dict[str, bytes] = field(default_factory=dict)
+
+    @property
+    def num_image_files(self) -> int:
+        return len(self.images)
 
 
 def pair_sections(
@@ -71,7 +82,9 @@ def reapply_epub_formatting(
 ) -> EpubFormatReapplyResult | str:
     """
     Sets `fmt` on the phrases of every section that pairs with an EPUB section,
-    replacing existing values. Mutates `book` in place; the caller persists it.
+    replacing existing values, and replaces the image references of every
+    group (groups of unpaired sections end up with none). Mutates `book` in
+    place; the caller persists it and writes `result.images`.
     Returns an error string when the EPUB yields no readable sections.
     """
     extraction = EpubExtractor.extract_import_chapters(epub_path, extractor)
@@ -83,7 +96,8 @@ def reapply_epub_formatting(
         num_sections=len(book.sections),
         significant_warnings=list(extraction.significant_warnings),
     )
-    for section, chapter in pair_sections(book.sections, extraction.chapters):
+    pairs = pair_sections(book.sections, extraction.chapters)
+    for section, chapter in pairs:
         if chapter is None:
             result.unpaired_section_titles.append(section.title)
             continue
@@ -92,6 +106,13 @@ def reapply_epub_formatting(
         result.num_paired_sections += 1
         result.num_words += alignment.num_words
         result.num_unmatched_words += alignment.num_unmatched_words
+
+    image_assignment = assign_epub_images(
+        [(section.phrase_groups, chapter) for section, chapter in pairs],
+        EpubImageLibrary.load(epub_path),
+    )
+    result.num_images = image_assignment.num_placed
+    result.images = image_assignment.files
 
     result.num_formatted_phrases = sum(
         1

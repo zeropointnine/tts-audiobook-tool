@@ -15,6 +15,7 @@ from tts_audiobook_tool.system_support.browser import get_chromium_info, launch_
 from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShelfEq, NormalizationSpecs, RoomReverb, RoomReverbStereo, Sound
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.model_worker import ModelWorker
+from tts_audiobook_tool.project_support.abr_images_util import AbrImages, make_abr_images
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.project_support.project_serialization_util import ProjectSerializationUtil
@@ -432,13 +433,35 @@ class ConcatUtil:
                 bookmark_indices=bookmark_indices,
                 gap_trim_maps=gap_trim_maps,
             )
+        text_segment_count = count_app_metadata_text_segment_leaves(timed_phrases)
         sections = make_app_metadata_sections(
             project=state.project,
             index_start=index_start,
             index_end=index_end,
             phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
-            text_segment_count=count_app_metadata_text_segment_leaves(timed_phrases),
+            text_segment_count=text_segment_count,
         )
+        # Every part carries the full book text and its display images.
+        abr_images = AbrImages()
+        if state.project.embed_epub_images:
+            abr_images = make_abr_images(
+                phrase_groups=state.project.phrase_groups,
+                images_dir=os.path.join(state.project.dir_path, PROJECT_IMAGES_SUBDIR),
+                phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
+                text_segment_count=text_segment_count,
+                image_size=state.project.epub_image_size,
+            )
+        if abr_images.missing_file_names:
+            printt(
+                f"{COL_DIM_ITALICS}Warning: {len(abr_images.missing_file_names)} referenced "
+                f"image file(s) missing or unreadable in {PROJECT_IMAGES_SUBDIR}/; skipped"
+            )
+            L.w(f"Missing project images: {abr_images.missing_file_names}")
+        if abr_images.blobs:
+            printt(
+                f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} image(s) for the browser player. "
+                "Local files are unaffected; when hosted as a URL, playback takes longer to start."
+            )
         app_meta = AppMetadata(
             timed_phrases=timed_phrases,
             title=state.project.book.title,
@@ -449,6 +472,7 @@ class ConcatUtil:
             project_snapshot=ProjectSerializationUtil.to_snapshot_dict(state.project),
             sections=sections,
             type="generated",
+            images=abr_images.overlay,
         )
         if DEV or state.prefs.save_debug_files:
             debug_json_path = stem_path + ".abr.metadata.json"
@@ -456,9 +480,9 @@ class ConcatUtil:
             if err:
                 L.w(f"Couldn't save ABR metadata debug JSON: {err}")
         if is_aac:
-            err = AppMetadata.save_to_mp4(app_meta, concat_path, final_path)
+            err = AppMetadata.save_to_mp4(app_meta, concat_path, final_path, image_blobs=abr_images.blobs)
         else:
-            err = AppMetadata.save_to_flac(app_meta, concat_path, final_path)
+            err = AppMetadata.save_to_flac(app_meta, concat_path, final_path, image_blobs=abr_images.blobs)
         if err:
             delete_intermediate_files()
             return "", err

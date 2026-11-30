@@ -186,7 +186,10 @@ def test_encoder_write_failure_is_reported_not_swallowed(out_dir: Path) -> None:
     assert_no_handles(dest, "/dev/full")
 
 
-def test_make_file_end_to_end_m4b(out_dir: Path) -> None:
+@pytest.mark.parametrize(("image_size_id", "index_start"), [
+    ("original", 0), ("small", 0), (None, 0), ("original", 1),
+])
+def test_make_file_end_to_end_m4b(out_dir: Path, image_size_id: str | None, index_start: int) -> None:
     # The whole export flow with little stubbed: real segment rendering, the
     # AAC writer with chapters, then the ABR tag on the final file. Only the
     # final file remains. Segment files go through the real SoundFileUtil.load.
@@ -194,15 +197,29 @@ def test_make_file_end_to_end_m4b(out_dir: Path) -> None:
     from typing import cast
     from unittest.mock import patch
 
-    from tts_audiobook_tool.app_types import ExportType
+    from tts_audiobook_tool.app_types import EpubImageSize, ExportType
     from tts_audiobook_tool.app_types.app_metadata import AppMetadata
     from tts_audiobook_tool.concat_util import ConcatUtil
     from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
     from tts_audiobook_tool.state import State
+    from tts_audiobook_tool.constants import APP_META_MP4_MEAN, PROJECT_IMAGES_SUBDIR
+    from tts_audiobook_tool.sound.audio_decoder import AudioDecoder
+    from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
     from no_ffmpeg_guard import no_ffmpeg_exe
+    from PIL import Image
 
     project = project_with_two_sections()
+    project.dir_path = str(out_dir)
+    project.book.text_source_kind = "epub"
     project.export_type = ExportType.AAC
+    project.embed_epub_images = image_size_id is not None
+    project.epub_image_size = EpubImageSize.get_by_id(image_size_id or "small") or EpubImageSize.ORIGINAL
+    # Exercise both the metadata overlay and the binary entry in a real export.
+    project.phrase_groups[0].images_before = ["img-0001.png"]
+    images_dir = out_dir / PROJECT_IMAGES_SUBDIR
+    images_dir.mkdir()
+    image_path = images_dir / "img-0001.png"
+    Image.new("RGB", (1200, 1000)).save(image_path)
     segment_paths = []
     for i, seconds in enumerate(SEGMENT_SECONDS):
         if not seconds:
@@ -211,7 +228,12 @@ def test_make_file_end_to_end_m4b(out_dir: Path) -> None:
         path = out_dir / f"segment {i} ü.flac"
         soundfile.write(str(path), burst(seconds), SR, subtype="PCM_16")
         segment_paths.append(str(path))
-    pairs = [(phrase, path) for (phrase, _), path in zip(phrases_and_paths(), segment_paths)]
+    # In the split case there is no audio for the cover's group, but the
+    # output should still contain the cover at its original book position.
+    pairs = [
+        (phrase, path if i >= index_start else "")
+        for i, ((phrase, _), path) in enumerate(zip(phrases_and_paths(), segment_paths))
+    ]
     state = SimpleNamespace(project=project, prefs=SimpleNamespace(aac_bitrate="96k", save_debug_files=False))
     stem = str(out_dir / "Buch ü")
 
@@ -219,20 +241,41 @@ def test_make_file_end_to_end_m4b(out_dir: Path) -> None:
             patch.object(ProjectTextIOUtil, "load_raw_text", return_value="\n".join(TITLES)), \
             patch.object(ConcatUtil, "make_phrases_and_paths", return_value=pairs), \
             patch("tts_audiobook_tool.concat_util.DEV", False):
-        final_path, error = ConcatUtil.make_file(cast(State, state), 0, len(TITLES) - 1, [], stem, use_upsampler=False)
+        final_path, error = ConcatUtil.make_file(
+            cast(State, state), index_start, len(TITLES) - 1, [], stem, use_upsampler=False,
+        )
 
     assert error == ""
     assert final_path == stem + ".abr.m4b"
-    assert sorted(p.name for p in out_dir.iterdir() if not p.name.startswith("segment")) == ["Buch ü.abr.m4b"]
+    assert sorted(p.name for p in out_dir.iterdir() if not p.name.startswith("segment")) == [
+        "Buch ü.abr.m4b", PROJECT_IMAGES_SUBDIR,
+    ]
     structure = parse_mp4(Path(final_path))
     assert structure.faststart and structure.has_chpl and structure.chapter_track_handlers == ["text"]
     meta = AppMetadata.load_from_mp4(final_path)
     assert meta is not None
-    with av.open(final_path) as container:
-        assert container.duration is not None
-        chapters = [(c["metadata"]["title"], float(c["start"] * c["time_base"])) for c in container.chapters()]
-        assert container.metadata["title"] == "Buch ü"
-        duration = container.duration / av.time_base
+    blobs = AudioMetaUtil.get_mp4_images(final_path, APP_META_MP4_MEAN)
+    if image_size_id is None:
+        assert not meta.images and not blobs
+    elif image_size_id == "original":
+        (entry,) = meta.images
+        assert (entry.mime, entry.leaf_index, entry.position) == ("image/png", 0, "before")
+        assert blobs == [("img-0001", image_path.read_bytes())]
+        if index_start:
+            first_leaf = meta.timed_phrases[entry.leaf_index]
+            assert isinstance(first_leaf, TimedPhrase)
+            assert first_leaf.time_start == first_leaf.time_end == 0
+    else:
+        (entry,) = meta.images
+        ((image_id, data),) = blobs
+        assert image_id == entry.id == "img-0001"
+        assert entry.mime == "image/jpeg" and data.startswith(b"\xff\xd8\xff")
+        assert entry.width * entry.height <= 1_000_000
+    with AudioDecoder(final_path) as decoder:
+        chapters = [(chapter.title, chapter.start) for chapter in decoder.chapters()]
+        assert decoder.metadata["title"] == "Buch ü"
+        duration = decoder.duration
+        assert duration is not None
     starts = [segment.time_start for segment in meta.timed_phrases if isinstance(segment, TimedPhrase)]
     assert [title for title, _ in chapters] == ["Part one", "Part two"]
     assert chapters[1][1] == pytest.approx(starts[3], abs=1e-3)

@@ -1,0 +1,331 @@
+"""
+Display images from EPUB body content (cover, color inserts, illustrations),
+attached to phrase groups as `PhraseGroup.images_before` / `images_after`.
+
+Images are display-only: like display formatting, they never affect TTS text,
+phrase-group indices or audio identity. The extractor records each image as an
+`EpubImageAnchor` (a word offset into its section's text); this module maps
+those offsets onto the section's phrase groups after segmentation, filters out
+decorative images, and assigns project image file names.
+See plans/epub-images-in-browser-player.md
+"""
+
+from __future__ import annotations
+
+import importlib
+import io
+import os
+import posixpath
+from dataclasses import dataclass, field
+from typing import Any
+
+from tts_audiobook_tool.app_types.phrase import PhraseGroup
+from tts_audiobook_tool.constants import PROJECT_IMAGES_SUBDIR
+from tts_audiobook_tool.l import L
+from tts_audiobook_tool.text_ops.epub_extractor import EpubImageAnchor, EpubTextChapter
+
+# An image whose smaller native dimension is below this is treated as
+# decorative (scene-break ornaments, dividers, title flourishes)
+DECORATIVE_MAX_MIN_DIMENSION = 200
+# An image resource referenced at least this many times is treated as
+# decorative (eg a scene-break ornament reused throughout the book)
+DECORATIVE_MIN_REFERENCE_COUNT = 3
+
+# Raster formats that browsers display and Pillow can measure
+SUPPORTED_MEDIA_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+_PILLOW_FORMAT_MEDIA_TYPES = {
+    "JPEG": "image/jpeg",
+    "MPO": "image/jpeg",
+    "PNG": "image/png",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+}
+
+
+@dataclass(frozen=True)
+class ImageInfo:
+    media_type: str
+    width: int
+    height: int
+
+
+def read_image_info(data: bytes) -> ImageInfo | None:
+    """Media type and native pixel dimensions of image bytes, or None when unsupported."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as image:
+            media_type = _PILLOW_FORMAT_MEDIA_TYPES.get(image.format or "")
+            width, height = image.size
+    except Exception:
+        return None
+    if media_type is None or width <= 0 or height <= 0:
+        return None
+    return ImageInfo(media_type, width, height)
+
+
+def read_image_file_info(path: str) -> ImageInfo | None:
+    try:
+        with open(path, "rb") as file:
+            return read_image_info(file.read())
+    except OSError:
+        return None
+
+
+@dataclass
+class EpubImageLibrary:
+    """The image resources of an EPUB, keyed by package path, plus its cover image path."""
+    resources: dict[str, bytes] = field(default_factory=dict)
+    cover_path: str = ""
+    _info_memo: dict[str, ImageInfo | None] = field(default_factory=dict, repr=False)
+
+    def info(self, path: str) -> ImageInfo | None:
+        if path not in self._info_memo:
+            data = self.resources.get(path)
+            self._info_memo[path] = read_image_info(data) if data is not None else None
+        return self._info_memo[path]
+
+    @staticmethod
+    def load(epub_path: str) -> EpubImageLibrary:
+        """Returns an empty library when the EPUB can't be read."""
+        if not epub_path or not os.path.exists(epub_path):
+            return EpubImageLibrary()
+        try:
+            epub = importlib.import_module("ebooklib.epub")
+            book = epub.read_epub(epub_path, options={"ignore_ncx": True})
+        except Exception as e:
+            L.w(f"Couldn't read EPUB images: {e}")
+            return EpubImageLibrary()
+        return EpubImageLibrary.from_book(book)
+
+    @staticmethod
+    def from_book(book: Any) -> EpubImageLibrary:
+        library = EpubImageLibrary()
+        for item in book.get_items():
+            media_type = getattr(item, "media_type", "") or ""
+            if not media_type.startswith("image/"):
+                continue
+            path = posixpath.normpath(getattr(item, "file_name", "") or "")
+            try:
+                library.resources[path] = item.get_content()
+            except Exception:
+                continue
+        library.cover_path = EpubImageLibrary.find_cover_path(book)
+        return library
+
+    @staticmethod
+    def find_cover_path(book: Any) -> str:
+        """
+        The cover image, which is often absent from the reading order: EPUB 3
+        `properties="cover-image"` (EbookLib reads it as `EpubCover`), or the
+        EPUB 2 `<meta name="cover" content="item-id">`.
+        """
+        try:
+            epub = importlib.import_module("ebooklib.epub")
+            for item in book.get_items():
+                if isinstance(item, epub.EpubCover):
+                    return posixpath.normpath(item.file_name)
+            for item in book.get_items():
+                properties = getattr(item, "properties", None) or []
+                if "cover-image" in properties:
+                    return posixpath.normpath(item.file_name)
+            for _, attributes in book.get_metadata("OPF", "cover"):
+                item_id = (attributes or {}).get("content")
+                item = book.get_item_with_id(item_id) if item_id else None
+                if item is not None and (getattr(item, "media_type", "") or "").startswith("image/"):
+                    return posixpath.normpath(item.file_name)
+        except Exception:
+            pass
+        return ""
+
+
+@dataclass
+class EpubImageAssignment:
+    # Image bytes keyed by project image file name
+    files: dict[str, bytes] = field(default_factory=dict)
+    num_placed: int = 0
+    num_decorative: int = 0
+    num_unavailable: int = 0
+
+
+def word_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) character offsets of each whitespace-separated word."""
+    spans: list[tuple[int, int]] = []
+    start = -1
+    for index, char in enumerate(text):
+        if char.isspace():
+            if start >= 0:
+                spans.append((start, index))
+                start = -1
+        elif start < 0:
+            start = index
+    if start >= 0:
+        spans.append((start, len(text)))
+    return spans
+
+
+def place_anchors(
+        groups: list[PhraseGroup],
+        source_text: str,
+        anchors: list[EpubImageAnchor],
+) -> list[tuple[int, str, EpubImageAnchor]]:
+    """
+    Maps image anchors onto `groups` (one contiguous section). Returns
+    (group index, "before" | "after", anchor) in anchor order.
+
+    Default placement is after the group holding the last word preceding the
+    image. An image preceding all of the section's text goes before the first
+    group. When the groups' words differ from `source_text` (edited text),
+    words are aligned with difflib, falling back to the nearest preceding
+    matched word.
+    """
+    if not groups or not anchors:
+        return []
+    target = "".join(phrase.text for phrase in PhraseGroup.flatten_groups(groups))
+    target_spans = word_spans(target)
+    source_words = source_text.split()
+    target_words = [target[start:end] for start, end in target_spans]
+
+    # Group index of each target word, by the group holding its first character
+    group_ends: list[int] = []
+    offset = 0
+    for group in groups:
+        offset += len(group.text)
+        group_ends.append(offset)
+    word_groups: list[int] = []
+    group_index = 0
+    for start, _ in target_spans:
+        while group_index < len(group_ends) - 1 and start >= group_ends[group_index]:
+            group_index += 1
+        word_groups.append(group_index)
+
+    # Target word index for each source word, or -1
+    if source_words == target_words:
+        source_to_target = list(range(len(source_words)))
+    else:
+        import difflib
+        source_to_target = [-1] * len(source_words)
+        matcher = difflib.SequenceMatcher(None, source_words, target_words, autojunk=False)
+        for block in matcher.get_matching_blocks():
+            for i in range(block.size):
+                source_to_target[block.a + i] = block.b + i
+
+    result: list[tuple[int, str, EpubImageAnchor]] = []
+    for anchor in anchors:
+        preceding = min(anchor.word_offset, len(source_words))
+        target_index = -1
+        for source_index in range(preceding - 1, -1, -1):
+            if source_to_target[source_index] >= 0:
+                target_index = source_to_target[source_index]
+                break
+        if target_index < 0 or not word_groups:
+            result.append((0, "before", anchor))
+        else:
+            result.append((word_groups[target_index], "after", anchor))
+    return result
+
+
+def make_image_file_name(index: int, media_type: str) -> str:
+    return f"img-{index:04d}{SUPPORTED_MEDIA_TYPES.get(media_type, '')}"
+
+
+def assign_epub_images(
+        sections: list[tuple[list[PhraseGroup], EpubTextChapter | None]],
+        library: EpubImageLibrary,
+) -> EpubImageAssignment:
+    """
+    Replaces the image references of every group in `sections` (in book order;
+    a section paired with no EPUB chapter only has its references cleared) and
+    returns the referenced image files. The cover image is placed first, before
+    the first group of the book.
+    """
+    all_groups = [group for groups, _ in sections for group in groups]
+    for group in all_groups:
+        group.images_before = []
+        group.images_after = []
+    assignment = EpubImageAssignment()
+    if not all_groups:
+        return assignment
+
+    reference_counts: dict[str, int] = {}
+    for _, chapter in sections:
+        if chapter is not None:
+            for anchor in chapter.images:
+                reference_counts[anchor.path] = reference_counts.get(anchor.path, 0) + 1
+
+    cover_path = library.cover_path if library.info(library.cover_path) is not None else ""
+
+    def is_displayable(path: str) -> bool:
+        if path == cover_path:
+            # Placed separately, once
+            return False
+        info = library.info(path)
+        if info is None:
+            assignment.num_unavailable += 1
+            return False
+        if (
+            min(info.width, info.height) < DECORATIVE_MAX_MIN_DIMENSION
+            or reference_counts.get(path, 0) >= DECORATIVE_MIN_REFERENCE_COUNT
+        ):
+            assignment.num_decorative += 1
+            return False
+        return True
+
+    file_names: dict[str, str] = {}
+
+    def file_name_for(path: str) -> str:
+        if path not in file_names:
+            info = library.info(path)
+            assert info is not None
+            file_name = make_image_file_name(len(file_names) + 1, info.media_type)
+            file_names[path] = file_name
+            assignment.files[file_name] = library.resources[path]
+        return file_names[path]
+
+    if cover_path:
+        all_groups[0].images_before.append(file_name_for(cover_path))
+        assignment.num_placed += 1
+
+    for groups, chapter in sections:
+        if chapter is None or not groups:
+            continue
+        anchors = [anchor for anchor in chapter.images if is_displayable(anchor.path)]
+        for group_index, position, anchor in place_anchors(groups, chapter.text, anchors):
+            file_name = file_name_for(anchor.path)
+            group = groups[group_index]
+            (group.images_before if position == "before" else group.images_after).append(file_name)
+            assignment.num_placed += 1
+
+    return assignment
+
+
+def get_project_images_dir(project_dir: str) -> str:
+    return os.path.join(project_dir, PROJECT_IMAGES_SUBDIR)
+
+
+def replace_project_images(project_dir: str, files: dict[str, bytes]) -> str:
+    """
+    Replaces the contents of the project's images subdirectory with `files`.
+    Returns an error string on failure.
+    """
+    if not project_dir:
+        return "" if not files else "Project directory is not set"
+    images_dir = get_project_images_dir(project_dir)
+    try:
+        if os.path.isdir(images_dir):
+            for name in os.listdir(images_dir):
+                path = os.path.join(images_dir, name)
+                if os.path.isfile(path) and name not in files:
+                    os.remove(path)
+        if files:
+            os.makedirs(images_dir, exist_ok=True)
+            for name, data in files.items():
+                with open(os.path.join(images_dir, name), "wb") as file:
+                    file.write(data)
+    except OSError as e:
+        return f"Couldn't save project images: {e}"
+    return ""
