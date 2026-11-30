@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from typing import Callable, Sequence
 
+import numpy as np
+
 from tts_audiobook_tool import app_support
 from tts_audiobook_tool.app_support import app_hint_util
 from tts_audiobook_tool.app_support import app_paths
@@ -42,7 +44,7 @@ from tts_audiobook_tool.app_types.app_metadata import (
     count_app_metadata_text_segment_leaves,
 )
 from tts_audiobook_tool.constants import *
-from tts_audiobook_tool.constants_config import PROJECT_DEFAULT_LIMIT_SILENCE_GAPS_DURATION
+from tts_audiobook_tool.constants_config import ALLOW_CONCAT_WITHOUT_AUDIO, PROJECT_DEFAULT_LIMIT_SILENCE_GAPS_DURATION
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_support import app_text
@@ -893,11 +895,10 @@ class ConcatUtil:
 
             Interrupts().clear()
 
-            # TEMP: (see TEMP_ALLOW_CONCAT_WITHOUT_AUDIO in concat_menu) the
-            # writer refuses an empty file, so pad with one second of silence
-            # when no sound segments exist. Revert when done.
-            if writer.num_samples == 0:
-                import numpy as np
+            # Dev-only: the writer refuses an empty file, so pad with one
+            # second of silence when no sound segments exist. Otherwise, an
+            # empty render fails at writer.close() ("no audio was written").
+            if ALLOW_CONCAT_WITHOUT_AUDIO and writer.num_samples == 0:
                 writer.write(np.zeros((writer.sample_rate, channels), dtype=np.float32))
 
             # Chapters need the final rendered durations, so they're set last,
@@ -1017,6 +1018,10 @@ class ConcatUtil:
                 file_cut_indices=output_indices,
                 bookmark_indices=[]
             )
+            return
+
+        if state.project.sound_segments.num_generated() == 0 and not ALLOW_CONCAT_WITHOUT_AUDIO:
+            ask.ask_error("Requires generated audio")
             return
 
         if state.project.can_use_bookmark_section_markers():

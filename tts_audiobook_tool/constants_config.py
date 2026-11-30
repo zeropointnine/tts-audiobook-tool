@@ -11,6 +11,10 @@ from tts_audiobook_tool.conversation.conversation_types import ChatInputMode
 
 DEV = os.getenv("TTS_AUDIOBOOK_TOOL_DEV", "").lower() in ("true", "1", "yes") and True
 
+# Allows concat "Start" to create the audiobook file even when no sound segments
+# have been generated (missing lines are skipped as usual). Dev-only.
+ALLOW_CONCAT_WITHOUT_AUDIO = DEV
+
 PROJECT_DEFAULT_LANGUAGE = "en"
 PROJECT_DEFAULT_BREAK_EFFECT = False
 PROJECT_DEFAULT_REALTIME_SAVE = False
