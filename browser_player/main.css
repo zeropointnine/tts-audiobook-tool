@@ -780,8 +780,9 @@ html, body {
     position:relative;
 }
 
-/* Embedded book images (book-text.js). Inline width and aspect-ratio come from
-   the native dimensions, reserving space before the lazy load completes. */
+/* Embedded book images (book-text.js). Inline width, max-width and aspect-ratio
+   come from the native dimensions, reserving space before the lazy load
+   completes. max-height matches BookText.IMAGE_MAX_HEIGHT. */
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
@@ -793,6 +794,11 @@ html, body {
     width: 100%;
     height: 100%;
     object-fit: contain;
+}
+/* Transparent images (eg line art) are drawn for a white page; keep them
+   legible in the dark theme. Set once loaded, so no white box shows before. */
+.textHolder .bookImage.bookImageLoaded img {
+    background-color: #ffffff;
 }
 .textHolder .bookImage.bookImageError img {
     visibility: hidden;

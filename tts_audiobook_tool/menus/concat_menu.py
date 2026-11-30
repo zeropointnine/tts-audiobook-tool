@@ -484,11 +484,11 @@ class ConcatMenu:
             default_value=EpubImageSize.get_default(),
             on_select=on_select,
             sublabels=[
-                f"JPEG up to {preset.max_pixels / 1_000_000:g} MP, quality {preset.jpeg_quality}"
+                f"WebP up to {preset.max_pixels / 1_000_000:g} MP, quality {preset.webp_quality}"
                 if preset.max_pixels else "No resizing or re-encoding"
                 for preset in presets
             ],
-            subheading="Applies only to exports. Transparent and animated images are kept as-is.",
+            subheading="Applies only to exports.",
         )
 
     @staticmethod

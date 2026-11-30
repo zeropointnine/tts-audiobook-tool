@@ -221,12 +221,18 @@ class MinSegmentSentenceSilence(tuple[str, float, str], Enum):
 
 # ---
 
+# WebP quality of the reduced-size image presets. Currently the same; kept
+# separate so the presets can diverge later.
+EPUB_IMAGE_MEDIUM_WEBP_QUALITY = 80
+EPUB_IMAGE_SMALL_WEBP_QUALITY = 80
+
+
 class EpubImageSize(tuple[str, str, int, int], Enum):
-    """ABR image export presets: (stored id, label, pixel limit, JPEG quality)."""
+    """ABR image export presets: (stored id, label, pixel limit, WebP quality)."""
 
     ORIGINAL = ("original", "Original", 0, 0)
-    MEDIUM = ("medium", "Medium size", 2_000_000, 75)
-    SMALL = ("small", "Small size", 1_000_000, 60)
+    MEDIUM = ("medium", "Medium size", 2_000_000, EPUB_IMAGE_MEDIUM_WEBP_QUALITY)
+    SMALL = ("small", "Small size", 1_000_000, EPUB_IMAGE_SMALL_WEBP_QUALITY)
 
     @property
     def id(self) -> str:
@@ -241,7 +247,7 @@ class EpubImageSize(tuple[str, str, int, int], Enum):
         return self.value[2]
 
     @property
-    def jpeg_quality(self) -> int:
+    def webp_quality(self) -> int:
         return self.value[3]
 
     @staticmethod

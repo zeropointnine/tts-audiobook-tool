@@ -269,7 +269,7 @@ def test_make_file_end_to_end_m4b(out_dir: Path, image_size_id: str | None, inde
         (entry,) = meta.images
         ((image_id, data),) = blobs
         assert image_id == entry.id == "img-0001"
-        assert entry.mime == "image/jpeg" and data.startswith(b"\xff\xd8\xff")
+        assert entry.mime == "image/webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
         assert entry.width * entry.height <= 1_000_000
     with AudioDecoder(final_path) as decoder:
         chapters = [(chapter.title, chapter.start) for chapter in decoder.chapters()]

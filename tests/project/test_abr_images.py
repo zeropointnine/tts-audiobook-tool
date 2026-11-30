@@ -138,34 +138,60 @@ def test_make_abr_images_maps_groups_to_leaves_and_deduplicates_blobs(tmp_path: 
     assert result.missing_file_names == ["missing.jpg"]
 
 
+def rgba_png_bytes(size: tuple[int, int], alpha: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGBA", size, (10, 20, 30, alpha)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 @pytest.mark.parametrize("preset", [EpubImageSize.MEDIUM, EpubImageSize.SMALL])
-def test_abr_image_preset_resizes_and_describes_embedded_jpeg(tmp_path: Path, preset: EpubImageSize) -> None:
-    # The overlay describes the resized JPEG, not the original PNG on disk.
+def test_abr_image_preset_resizes_and_describes_embedded_webp(tmp_path: Path, preset: EpubImageSize) -> None:
+    # The overlay describes the resized WebP, not the original PNG on disk.
     path = tmp_path / "img-0001.png"
     original = image_bytes("PNG", (1600, 2400))
     path.write_bytes(original)
     sizes = make_abr_images([group([path.name])], str(tmp_path), [0], 1, preset)
     (blob,), (entry,) = sizes.blobs, sizes.overlay
     with Image.open(io.BytesIO(blob.data)) as embedded:
-        assert embedded.format == "JPEG"
+        assert embedded.format == "WEBP"
         assert embedded.size == (entry.width, entry.height)
-    assert blob.mime == entry.mime == "image/jpeg"
+    assert blob.mime == entry.mime == "image/webp"
     assert 0.99 * preset.max_pixels <= entry.width * entry.height <= preset.max_pixels
     assert entry.width / entry.height == pytest.approx(2 / 3, abs=0.002)
     assert path.read_bytes() == original
 
 
-def test_small_preset_keeps_transparency_animation_and_smaller_originals(tmp_path: Path) -> None:
-    # Neither a JPEG larger than the source nor a lossy conversion of special images is useful.
-    alpha = io.BytesIO()
-    Image.new("RGBA", (1100, 1100), (10, 20, 30, 128)).save(alpha, format="PNG")
+def test_small_preset_keeps_transparency_only_where_pixels_use_it(tmp_path: Path) -> None:
+    # An RGBA PNG is resized like any other image. Its alpha survives only if
+    # some pixel is actually transparent; a fully opaque one is stored as RGB.
+    (tmp_path / "img-0001.png").write_bytes(rgba_png_bytes((1100, 1100), 128))
+    (tmp_path / "img-0002.png").write_bytes(rgba_png_bytes((1100, 1100), 255))
+
+    sizes = make_abr_images([group(["img-0001.png", "img-0002.png"])], str(tmp_path), [0], 1, EpubImageSize.SMALL)
+
+    modes = []
+    for blob, entry in zip(sizes.blobs, sizes.overlay, strict=True):
+        assert blob.mime == entry.mime == "image/webp"
+        assert entry.width * entry.height <= EpubImageSize.SMALL.max_pixels
+        with Image.open(io.BytesIO(blob.data)) as embedded:
+            modes.append(embedded.mode)
+            if embedded.mode == "RGBA":
+                assert embedded.getchannel("A").getextrema() == (128, 128)
+    assert modes == ["RGBA", "RGB"]
+
+
+def test_small_preset_keeps_animation_and_smaller_originals(tmp_path: Path) -> None:
+    # Neither a WebP larger than an already-small source nor flattening an animation is useful.
     animation = io.BytesIO()
     frames = [Image.new("RGB", (32, 32), color) for color in ("red", "blue")]
     frames[0].save(animation, format="GIF", save_all=True, append_images=frames[1:])
+    # Noise saved at a very low quality: re-encoding at the preset quality grows it
+    noise = Image.fromarray(np.random.default_rng(0).integers(0, 256, (64, 64, 3), dtype=np.uint8))
+    compact = io.BytesIO()
+    noise.save(compact, format="WEBP", quality=5)
     sources = {
-        "img-alpha.png": alpha.getvalue(),
         "img-animated.gif": animation.getvalue(),
-        "img-tiny.png": image_bytes("PNG", (32, 32)),
+        "img-compact.webp": compact.getvalue(),
     }
     for name, data in sources.items():
         (tmp_path / name).write_bytes(data)
@@ -173,4 +199,45 @@ def test_small_preset_keeps_transparency_animation_and_smaller_originals(tmp_pat
     sizes = make_abr_images([group(list(sources))], str(tmp_path), [0], 1, EpubImageSize.SMALL)
 
     assert [blob.data for blob in sizes.blobs] == list(sources.values())
-    assert [entry.mime for entry in sizes.overlay] == ["image/png", "image/gif", "image/png"]
+    assert [entry.mime for entry in sizes.overlay] == ["image/gif", "image/webp"]
+
+
+@pytest.mark.parametrize("preset", [EpubImageSize.ORIGINAL, EpubImageSize.SMALL])
+def test_overlay_dimensions_follow_exif_rotation(tmp_path: Path, preset: EpubImageSize) -> None:
+    # Browsers display an EXIF-rotated JPEG rotated, so the overlay's reserved
+    # size must be the rotated one: whether the original bytes are embedded or
+    # a re-encoded (already rotated) WebP
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90° clockwise
+    buffer = io.BytesIO()
+    Image.new("RGB", (1600, 1200), (10, 20, 30)).save(buffer, format="JPEG", exif=exif)
+    (tmp_path / "img-0001.jpg").write_bytes(buffer.getvalue())
+
+    sizes = make_abr_images([group(["img-0001.jpg"])], str(tmp_path), [0], 1, preset)
+
+    (blob,), (entry,) = sizes.blobs, sizes.overlay
+    assert entry.width < entry.height
+    assert entry.width / entry.height == pytest.approx(3 / 4, abs=0.002)
+    with Image.open(io.BytesIO(blob.data)) as embedded:
+        if embedded.format == "WEBP":
+            assert embedded.size == (entry.width, entry.height)
+        else:
+            assert embedded.size == (entry.height, entry.width)
+
+
+def test_reduced_size_preset_skips_images_without_webp_support(tmp_path: Path, monkeypatch) -> None:
+    # Without WebP encoding, the reduced-size presets can't produce their
+    # output, so still images are left out and reported (the export warns);
+    # the Original preset doesn't encode and is unaffected
+    from tts_audiobook_tool.project_support import abr_images_util
+
+    monkeypatch.setattr(abr_images_util, "has_webp_support", lambda: False)
+    (tmp_path / "img-0001.png").write_bytes(image_bytes("PNG", (1600, 2400)))
+    groups = [group(["img-0001.png"])]
+
+    skipped = make_abr_images(groups, str(tmp_path), [0], 1, EpubImageSize.MEDIUM)
+    original = make_abr_images(groups, str(tmp_path), [0], 1, EpubImageSize.ORIGINAL)
+
+    assert (skipped.overlay, skipped.blobs, skipped.no_webp_file_names) == ((), [], ["img-0001.png"])
+    assert skipped.missing_file_names == []
+    assert len(original.blobs) == 1 and original.no_webp_file_names == []

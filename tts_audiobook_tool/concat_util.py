@@ -457,6 +457,13 @@ class ConcatUtil:
                 f"image file(s) missing or unreadable in {PROJECT_IMAGES_SUBDIR}/; skipped"
             )
             L.w(f"Missing project images: {abr_images.missing_file_names}")
+        if abr_images.no_webp_file_names:
+            printt(
+                f"{COL_DIM_ITALICS}Warning: skipped {len(abr_images.no_webp_file_names)} image(s): "
+                f"the \"{state.project.epub_image_size.label}\" image size encodes WebP, which this "
+                "Pillow installation does not support. Choose the Original image size to embed them."
+            )
+            L.w(f"Skipped images without Pillow WebP support: {abr_images.no_webp_file_names}")
         if abr_images.blobs:
             printt(
                 f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} image(s) for the browser player. "

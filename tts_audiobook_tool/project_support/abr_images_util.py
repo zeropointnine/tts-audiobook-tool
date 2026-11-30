@@ -11,6 +11,7 @@ import io
 import math
 import os
 from dataclasses import dataclass, field
+from typing import cast
 
 from PIL import Image, ImageOps
 
@@ -21,36 +22,64 @@ from tts_audiobook_tool.sound.audio_meta_util import ABR_IMAGE_ID_PREFIX
 from tts_audiobook_tool.text_ops.epub_images import ImageInfo, read_image_info
 
 
-def _prepare_image(data: bytes, info: ImageInfo, preset: EpubImageSize) -> tuple[bytes, ImageInfo]:
+def has_webp_support() -> bool:
+    """Whether this Pillow build can encode WebP (the reduced-size presets need it)."""
+    from PIL import features
+    return bool(features.check("webp"))
+
+
+def _to_webp_mode(image: Image.Image) -> Image.Image:
+    """RGBA when the image has any transparent pixel, else RGB (the modes WebP stores)."""
+    if image.has_transparency_data:
+        # A mode that can hold alpha says nothing about whether any pixel uses it
+        rgba = image.convert("RGBA")
+        # A single channel's extrema is (min, max)
+        alpha_min = cast(tuple[int, int], rgba.getchannel("A").getextrema())[0]
+        return rgba if alpha_min < 255 else rgba.convert("RGB")
+    return image if image.mode == "RGB" else image.convert("RGB")
+
+
+def _prepare_image(data: bytes, info: ImageInfo, preset: EpubImageSize) -> tuple[bytes, ImageInfo] | None:
+    """
+    The bytes to embed for `preset`, and their description. The reduced-size
+    presets re-encode still images as WebP, which keeps transparency; the
+    original is kept when re-encoding an image that needs no resizing would
+    not make it smaller. Returns None when WebP is needed but unavailable.
+    """
     if preset is EpubImageSize.ORIGINAL:
         return data, info
 
     try:
         with Image.open(io.BytesIO(data)) as source:
-            if source.has_transparency_data or getattr(source, "is_animated", False):
+            if getattr(source, "is_animated", False):
                 return data, info
+            if not has_webp_support():
+                return None
 
-            # Bake in EXIF orientation before stripping metadata in the JPEG.
+            # A CMYK profile does not describe the RGB conversion
+            icc_profile = source.info.get("icc_profile") if source.mode != "CMYK" else None
+            # Bake in EXIF orientation, since the WebP carries no EXIF
             ImageOps.exif_transpose(source, in_place=True)
-            image: Image.Image = source
+            image = _to_webp_mode(source)
             width, height = image.size
             needs_resize = width * height > preset.max_pixels
             if needs_resize:
                 scale = math.sqrt(preset.max_pixels / (width * height))
                 width = max(1, int(width * scale))
                 height = max(1, min(int(height * scale), preset.max_pixels // width))
-                image = image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
-            elif image.mode != "RGB":
-                image = image.convert("RGB")
+                image = image.resize((width, height), Image.Resampling.LANCZOS)
 
             output = io.BytesIO()
-            image.save(output, format="JPEG", quality=preset.jpeg_quality, optimize=True)
+            if icc_profile:
+                image.save(output, format="WEBP", quality=preset.webp_quality, method=4, icc_profile=icc_profile)
+            else:
+                image.save(output, format="WEBP", quality=preset.webp_quality, method=4)
     except (OSError, ValueError, SyntaxError):
         return data, info
 
     if not needs_resize and output.tell() >= len(data):
         return data, info
-    return output.getvalue(), ImageInfo("image/jpeg", width, height)
+    return output.getvalue(), ImageInfo("image/webp", width, height)
 
 
 @dataclass
@@ -59,6 +88,9 @@ class AbrImages:
     blobs: list[AbrImageBlob] = field(default_factory=list)
     # File names that are referenced but missing or unreadable
     missing_file_names: list[str] = field(default_factory=list)
+    # File names left out because the image size preset needs WebP encoding,
+    # which this Pillow build lacks
+    no_webp_file_names: list[str] = field(default_factory=list)
 
 
 def make_abr_images(
@@ -90,10 +122,13 @@ def make_abr_images(
             except OSError:
                 data = None
             info = read_image_info(data) if data is not None else None
+            prepared = _prepare_image(data, info, image_size) if data is not None and info is not None else None
             if data is None or info is None:
                 result.missing_file_names.append(file_name)
+            elif prepared is None:
+                result.no_webp_file_names.append(file_name)
             else:
-                data, info = _prepare_image(data, info, image_size)
+                data, info = prepared
                 image_id = os.path.splitext(file_name)[0]
                 if not image_id.startswith(ABR_IMAGE_ID_PREFIX):
                     image_id = ABR_IMAGE_ID_PREFIX + image_id

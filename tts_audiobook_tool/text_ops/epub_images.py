@@ -54,13 +54,30 @@ class ImageInfo:
     height: int
 
 
+# EXIF orientations that rotate the image by 90° (or 270°), swapping its
+# displayed width and height
+_EXIF_ORIENTATION_TAG = 0x0112
+_EXIF_TRANSPOSING_ORIENTATIONS = {5, 6, 7, 8}
+
+
 def read_image_info(data: bytes) -> ImageInfo | None:
-    """Media type and native pixel dimensions of image bytes, or None when unsupported."""
+    """
+    Media type and native pixel dimensions of image bytes, or None when
+    unsupported. Dimensions are as displayed: browsers apply an EXIF
+    orientation, so one that rotates by 90° swaps width and height.
+    """
     try:
         from PIL import Image
         with Image.open(io.BytesIO(data)) as image:
             media_type = _PILLOW_FORMAT_MEDIA_TYPES.get(image.format or "")
             width, height = image.size
+            try:
+                orientation = image.getexif().get(_EXIF_ORIENTATION_TAG)
+            except Exception:
+                # Malformed EXIF doesn't make the image unreadable
+                orientation = None
+            if orientation in _EXIF_TRANSPOSING_ORIENTATIONS:
+                width, height = height, width
     except Exception:
         return None
     if media_type is None or width <= 0 or height <= 0:

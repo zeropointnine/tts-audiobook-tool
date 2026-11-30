@@ -89,11 +89,18 @@ submenu offers the toggle even before any images are available and suggests re-a
 from the EPUB to backfill older projects.
 
 **Image size** sets the export-only `epub_image_size` preset: `original` (default),
-`medium` (JPEG up to 2 MP, quality 75), or `small` (JPEG up to 1 MP, quality 60).
-The JPEG presets preserve aspect ratio without upscaling and keep transparent or
-animated images unchanged. An image already within the pixel limit is kept as-is
-if JPEG encoding would not reduce its file size. The project image files are not
-modified, and the ABR overlay describes the actual embedded bytes.
+`medium` (up to 2 MP), or `small` (up to 1 MP). The reduced-size presets re-encode
+every still image as lossy WebP (quality: `EPUB_IMAGE_MEDIUM_WEBP_QUALITY` /
+`EPUB_IMAGE_SMALL_WEBP_QUALITY`, currently both 80), preserving aspect ratio without
+upscaling. Alpha is kept only when some pixel is actually transparent; a fully opaque
+RGBA image is stored as RGB. EXIF orientation is applied and an RGB ICC profile is
+kept. Animated images are kept unchanged, and an image already within the pixel
+limit is kept as-is if re-encoding would not reduce its file size. When Pillow lacks
+WebP support, these presets skip still images, with a warning at export. The project
+image files are not modified, and the ABR overlay describes the actual embedded bytes.
+
+The browser player gives loaded images a white background, so transparent line art
+stays legible in the dark theme.
 
 `project_support/abr_images_util.make_abr_images` builds the ABR `images` overlay and
 blobs for the full book, even in a split export or when some groups have no generated

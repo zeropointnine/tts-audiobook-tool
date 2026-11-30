@@ -197,8 +197,29 @@ test("populateText places images between entries and before section dividers", (
     ]);
     assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
     assert.equal(bookText.imageHolders.length, 6);
-    assert.deepEqual(plain(bookText.imageHolders[0].holder.style), { width: "400px", aspectRatio: "400 / 300" });
+    // max-width keeps the aspect ratio when the image is height-limited
+    assert.deepEqual(plain(bookText.imageHolders[0].holder.style), {
+        width: "400px",
+        maxWidth: "min(100%, calc(90vh * 400 / 300))",
+        aspectRatio: "400 / 300",
+    });
     assert.equal(bookText.imageHolders[0].img.alt, "");
+});
+
+// A paragraph's indentation follows its last line break. "Before" images go
+// between the line breaks and the indentation, so the paragraph after the
+// image keeps its indent (eg Japanese text's U+3000 ideographic space).
+test("before images keep the entry's indentation on its text", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("One.\n\n"), leaf("\n\n\u3000Two.")],
+        false,
+        [],
+        [],
+        [image("A", 1, "before")],
+    );
+
+    assert.deepEqual(bookText.textHolder.children.map(render), ["<One.>\n\n\n\n[img:A]\u3000<Two.>"]);
 });
 
 // Section navigation scrolls to the section's first image when it precedes

@@ -11,6 +11,9 @@ class BookText {
     //  Too many callbacks. Make BookText more of a dumb view. 
     //  With extra controller layer on top as a new class maybe.
 
+    // Height limit of embedded images (matches .bookImage max-height in main.css)
+    static IMAGE_MAX_HEIGHT = "90vh";
+
     /**
      * @param {Object} config - Configuration object
      * @param {HTMLElement} config.textHolder - The container element for generated text blocks
@@ -675,13 +678,12 @@ class BookText {
             this._appendText(parent, text);
             return;
         }
-        if (text && text.includes("\n")) {
-            this._appendText(parent, text);
-            this._appendImages(parent, images);
-        } else {
-            this._appendImages(parent, images);
-            this._appendText(parent, text);
-        }
+        // Split after the last line break (-1 when there is none: all inline)
+        const leading = text || "";
+        const splitIndex = leading.lastIndexOf("\n") + 1;
+        this._appendText(parent, leading.slice(0, splitIndex));
+        this._appendImages(parent, images);
+        this._appendText(parent, leading.slice(splitIndex));
     }
 
     /**
@@ -736,6 +738,9 @@ class BookText {
         holder.className = "bookImage";
         holder.dataset.imageId = image.id;
         holder.style.width = `${image.width}px`;
+        // Narrow enough that the height limit (see main.css) keeps the aspect
+        // ratio, so the image fills the holder without letterboxing
+        holder.style.maxWidth = `min(100%, calc(${BookText.IMAGE_MAX_HEIGHT} * ${image.width} / ${image.height}))`;
         holder.style.aspectRatio = `${image.width} / ${image.height}`;
 
         const img = document.createElement("img");
@@ -756,6 +761,7 @@ class BookText {
             this.imageLoader.observe(holder, image, (url) => {
                 if (url) {
                     img.addEventListener("error", () => holder.classList.add("bookImageError"), { once: true });
+                    img.addEventListener("load", () => holder.classList.add("bookImageLoaded"), { once: true });
                     img.src = url;
                 } else {
                     holder.classList.add("bookImageError");
