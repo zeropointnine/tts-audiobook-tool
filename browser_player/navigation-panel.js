@@ -281,7 +281,7 @@ class NavigationPanel {
         const itemClasses = isPlayable ? "navigationItem" : "navigationItem navigationItemDisabled";
         const location = isPlayable ? `${targetIndex + 1}` : "—";
         const textAttrs = isPlayable
-            ? `data-index="${targetIndex}" tabindex="-1" title="${escapedTitle}"`
+            ? `data-index="${targetIndex}" data-section-index="${sectionIndex}" tabindex="-1" title="${escapedTitle}"`
             : `tabindex="-1" aria-disabled="true" title="${escapedTitle}"`;
 
         const itemEl = this._makeElement(`<div class="${itemClasses}">`);
@@ -332,7 +332,8 @@ class NavigationPanel {
     _onItemClick = (e) => {
         let index = e.currentTarget.dataset.index;
         index = parseInt(index);
-        this.onSelected(index);
+        const isSection = e.currentTarget.dataset.sectionIndex !== undefined;
+        this.onSelected(index, isSection);
     }
 
     _onItemDeleteButton(e) {

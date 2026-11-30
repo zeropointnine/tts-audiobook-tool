@@ -133,6 +133,7 @@ class Header {
     showLoadUrlInfo() {
         let s = "For easy sharing...\n\n";
         s += "In the address bar, append ?url= followed by your hosted file's URL to share your audiobook with others.\n\n";
+        s += "Images (eg EPUB illustrations) are embedded in the audiobook file. Local files are unaffected, but when loading from a URL, files with many images take longer to start playing.\n\n";
         s += "CORS info:\n\n";
         s += `When hosting audio files to be used by the player, remember to set "Access-Control-Allow-Origin" appropriately.\n\n`;
         s += `For example:\n`;

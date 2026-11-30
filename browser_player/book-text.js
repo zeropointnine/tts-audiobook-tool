@@ -23,10 +23,11 @@ class BookText {
      * @param {Function} config.onIsPaused - Callback to check if audio is paused () => boolean
      * @param {Function} config.onIsEnded - Callback to check if audio has ended () => boolean
      * @param {Function} config.onPause - Callback to pause audio () => void
+     * @param {ImageLoader} [config.imageLoader] - Optional lazy loader for embedded images
      */
     constructor(config) {
         const requiredKeys = ["textHolder", "fileNameLabel", "onSeek", "onPlay", "onStorePosition", "onShouldUpdateHighlight", "onAdvancedOnce", "onIsPaused", "onIsEnded", "onPause"]
-        const err = Util.validateObject(config, requiredKeys);
+        const err = Util.validateObject(config, requiredKeys, ["imageLoader"]);
         if (err) {
             throw new Error(err)
         }
@@ -46,6 +47,7 @@ class BookText {
         this.onIsPaused = config.onIsPaused;
         this.onIsEnded = config.onIsEnded;
         this.onPause = config.onPause;
+        this.imageLoader = config.imageLoader || null;
 
         // Internal state
         this.textSegments = [];
@@ -56,6 +58,9 @@ class BookText {
         
         this.spans = [];
         this.segmentGroupSpans = [];
+        this.images = []; // normalized embedded image entries
+        this.imageAnchors = new Map(); // see computeImageAnchors()
+        this.imageHolders = []; // rendered image placeholders, in document order
         this.currentIndex = -1; // the current segment index
         this.directSelections = [];
         this.hasAdvancedOnce = false;
@@ -69,11 +74,13 @@ class BookText {
      * contains half-open ranges for ABR entries that were explicitly nested.
      * time_start and time_end are monotonically increasing,
      * with the exception that they can both be 0.0.
+     * `images` are normalized embedded image entries (MetadataUtil).
      */
-    init(textSegments, addSectionDividers = false, sections = [], textSegmentGroups = []) {
+    init(textSegments, addSectionDividers = false, sections = [], textSegmentGroups = [], images = []) {
         
         this.textSegments = textSegments;
         this.textSegmentGroups = Array.isArray(textSegmentGroups) ? textSegmentGroups : [];
+        this.images = Array.isArray(images) ? images : [];
         this.currentIndex = -1;
         this.directSelections = [];
         this.hasAdvancedOnce = false;
@@ -115,6 +122,9 @@ class BookText {
         this.textHolder.style.display = "none";
         this.spans = [];
         this.segmentGroupSpans = [];
+        this.images = [];
+        this.imageAnchors = new Map();
+        this.imageHolders = [];
         this.textSegments = [];
         this.textSegmentGroups = [];
         this.audioIndices = [];
@@ -325,9 +335,33 @@ class BookText {
      * when the highlighted segment changes.
      * 
      * @param {number} i - Segment index
+     * @param {boolean} revealLeadingImages - When the segment's section text block
+     *     has images ahead of the segment, scroll the first of them into view instead
+     *     (eg section navigation to a chapter that opens with an illustration)
      */
-    scrollToIndex(i) {
-        this._scrollSpanIntoView(this.getSpanByIndex(i));
+    scrollToIndex(i, revealLeadingImages = false) {
+        const span = this.getSpanByIndex(i);
+        if (revealLeadingImages && span) {
+            const imageHolder = this._getLeadingSectionImage(span);
+            if (imageHolder) {
+                this._scrollSpanIntoView(imageHolder, "start");
+                return;
+            }
+        }
+        this._scrollSpanIntoView(span);
+    }
+
+    /**
+     * First image placeholder in the span's section text block, if it precedes the span.
+     */
+    _getLeadingSectionImage(span) {
+        const textBlock = span.closest("pre.textHolder");
+        const imageHolder = textBlock ? textBlock.querySelector(".bookImage") : null;
+        if (!imageHolder) {
+            return null;
+        }
+        const isBeforeSpan = (imageHolder.compareDocumentPosition(span) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        return isBeforeSpan ? imageHolder : null;
     }
 
     /**
@@ -482,6 +516,8 @@ class BookText {
 
         this.spans = new Array(this.textSegments.length);
         this.segmentGroupSpans = new Array(this.textSegments.length).fill(null);
+        this.imageAnchors = BookText.computeImageAnchors(this.images, this.textSegmentGroups, this.textSegments.length);
+        this.imageHolders = [];
 
         const fragment = document.createDocumentFragment();
         for (const [sectionIndex, section] of sectionRanges.entries()) {
@@ -510,14 +546,16 @@ class BookText {
         for (const textBlock of this.textHolder.querySelectorAll(".textHolder")) {
             textBlock.style.display = "block";
         }
+        this._observeImages();
     }
 
     _appendFlatSegment(textBlock, index, addSectionDividers) {
+        const anchor = this._getImageAnchor(index);
         const split = BookText._splitTextSegment(this.textSegments[index].text);
-        this._appendText(textBlock, split.before);
+        this._appendLeadingText(textBlock, split.before, anchor ? anchor.before : null);
         const contentMasks = this._getContentMasks(index, split);
         textBlock.appendChild(this._makeSegmentSpan(index, split.content, contentMasks));
-        this._appendTrailingText(textBlock, split.after, addSectionDividers);
+        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null);
     }
 
     /**
@@ -565,9 +603,11 @@ class BookText {
             }
         };
 
-        // Keep surrounding structural whitespace outside the inline group. All
-        // separators between child leaves remain inside and receive group tint.
-        this._appendText(textBlock, splits[0].before);
+        // Keep surrounding structural whitespace (and any images) outside the
+        // inline group. All separators between child leaves remain inside and
+        // receive group tint.
+        const anchor = this._getImageAnchor(firstIndex);
+        this._appendLeadingText(textBlock, splits[0].before, anchor ? anchor.before : null);
 
         const groupSpan = document.createElement("span");
         const groupHasAudio = this.textSegments
@@ -598,7 +638,7 @@ class BookText {
         }
 
         textBlock.appendChild(groupSpan);
-        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers);
+        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
     }
 
     /**
@@ -625,21 +665,103 @@ class BookText {
         }
     }
 
-    _appendTrailingText(parent, text, addSectionDividers) {
+    /**
+     * Leading whitespace of a top-level entry, plus its "before" images. Line
+     * breaks go ahead of the images, so they sit between paragraphs; inline
+     * whitespace (eg indentation) stays with the entry's text after them.
+     */
+    _appendLeadingText(parent, text, images = null) {
+        if (!images || images.length === 0) {
+            this._appendText(parent, text);
+            return;
+        }
+        if (text && text.includes("\n")) {
+            this._appendText(parent, text);
+            this._appendImages(parent, images);
+        } else {
+            this._appendImages(parent, images);
+            this._appendText(parent, text);
+        }
+    }
+
+    /**
+     * Trailing whitespace of a top-level entry, plus its "after" images. Images
+     * go before a section-break divider, since they belong to the section the
+     * divider closes.
+     */
+    _appendTrailingText(parent, text, addSectionDividers, images = null) {
+        const hasImages = Array.isArray(images) && images.length > 0;
         if (!text) {
+            if (hasImages) {
+                this._appendImages(parent, images);
+            }
             return;
         }
 
         const numLfs = text.split('\n').length - 1;
         if (!addSectionDividers || numLfs < 3) {
             this._appendText(parent, text);
+            if (hasImages) {
+                this._appendImages(parent, images);
+            }
             return;
         }
 
+        if (hasImages) {
+            this._appendText(parent, "\n\n");
+            this._appendImages(parent, images);
+        }
         parent.appendChild(document.createElement("br"));
         parent.appendChild(document.createTextNode("\u00a0"));
         parent.appendChild(document.createElement("hr"));
         parent.appendChild(document.createElement("br"));
+    }
+
+    _getImageAnchor(entryStartIndex) {
+        return this.imageAnchors ? this.imageAnchors.get(entryStartIndex) : undefined;
+    }
+
+    _appendImages(parent, images) {
+        for (const image of images) {
+            parent.appendChild(this._makeImageHolder(image));
+        }
+    }
+
+    /**
+     * Block-level placeholder sized from the image's native dimensions, so lazy
+     * loading does not shift layout (and the auto-scroll to the playing segment).
+     */
+    _makeImageHolder(image) {
+        const holder = document.createElement("span");
+        holder.className = "bookImage";
+        holder.dataset.imageId = image.id;
+        holder.style.width = `${image.width}px`;
+        holder.style.aspectRatio = `${image.width} / ${image.height}`;
+
+        const img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.draggable = false;
+        holder.appendChild(img);
+
+        this.imageHolders.push({ holder, img, image });
+        return holder;
+    }
+
+    _observeImages() {
+        if (!this.imageLoader) {
+            return;
+        }
+        for (const { holder, img, image } of this.imageHolders) {
+            this.imageLoader.observe(holder, image, (url) => {
+                if (url) {
+                    img.addEventListener("error", () => holder.classList.add("bookImageError"), { once: true });
+                    img.src = url;
+                } else {
+                    holder.classList.add("bookImageError");
+                }
+            });
+        }
     }
 
     _getDisplaySectionRanges(sections) {
@@ -719,11 +841,11 @@ class BookText {
      * @param {HTMLElement|null} span - The span element, or null
      * @private
      */
-    _scrollSpanIntoView(span) {
+    _scrollSpanIntoView(span, block = 'center') {
         if (span && !(document.activeElement instanceof HTMLInputElement)) {
             span.scrollIntoView({
                 behavior: 'smooth',
-                block: 'center',
+                block,
                 inline: 'nearest'
             });
         }
@@ -737,6 +859,59 @@ class BookText {
         if (this.onPlay) {
             await this.onPlay();
         }
+    }
+
+    /**
+     * Groups images by the top-level entry they attach to, keyed by the entry's
+     * first leaf index: a flat leaf, or a nested group's startIndex. Images are
+     * never placed inside a group's inline span, so a "before" image anchored
+     * mid-group is hoisted to the group start and an "after" image is pushed to
+     * the group end. Overlay order is kept within each position.
+     *
+     * @returns {Map<number, {before: Array, after: Array}>}
+     */
+    static computeImageAnchors(images, textSegmentGroups, leafCount) {
+        const anchors = new Map();
+        if (!Array.isArray(images) || images.length === 0) {
+            return anchors;
+        }
+        const groups = Array.isArray(textSegmentGroups) ? textSegmentGroups : [];
+
+        // Groups are ordered and non-overlapping; binary search for the container
+        const findGroup = (leafIndex) => {
+            let lo = 0;
+            let hi = groups.length - 1;
+            while (lo <= hi) {
+                const mid = Math.floor((lo + hi) / 2);
+                const group = groups[mid];
+                if (leafIndex < group.startIndex) {
+                    hi = mid - 1;
+                } else if (leafIndex >= group.endIndex) {
+                    lo = mid + 1;
+                } else {
+                    return group;
+                }
+            }
+            return null;
+        };
+
+        for (const image of images) {
+            if (!image || !Number.isInteger(image.leafIndex) || image.leafIndex < 0 || image.leafIndex >= leafCount) {
+                continue;
+            }
+            if (image.position !== "before" && image.position !== "after") {
+                continue;
+            }
+            const group = findGroup(image.leafIndex);
+            const entryStart = group ? group.startIndex : image.leafIndex;
+            let anchor = anchors.get(entryStart);
+            if (!anchor) {
+                anchor = { before: [], after: [] };
+                anchors.set(entryStart, anchor);
+            }
+            anchor[image.position].push(image);
+        }
+        return anchors;
     }
 
     static _isPlayableSegment(segment) {

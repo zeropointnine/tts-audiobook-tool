@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import test from "node:test";
+
+// Minimal DOM stand-in: enough for BookText._populateText to build text blocks.
+class FakeNode {
+    constructor(tagName) {
+        this.tagName = tagName;
+        this.className = "";
+        this.id = "";
+        this.dataset = {};
+        this.style = {};
+        this.children = [];
+        this._textContent = "";
+        this.classList = {
+            toggle: () => {},
+            add: (name) => { this.className = `${this.className} ${name}`.trim(); },
+        };
+    }
+    appendChild(child) {
+        if (child.isFragment) {
+            this.children.push(...child.children);
+        } else {
+            this.children.push(child);
+        }
+        return child;
+    }
+    replaceChildren(...children) {
+        this.children = [];
+        children.forEach((child) => this.appendChild(child));
+    }
+    querySelectorAll(selector) {
+        const className = selector.replace(/^\./, "");
+        const found = [];
+        const visit = (node) => {
+            for (const child of node.children || []) {
+                if ((child.className || "").split(" ").includes(className)) {
+                    found.push(child);
+                }
+                visit(child);
+            }
+        };
+        visit(this);
+        return found;
+    }
+    set textContent(value) {
+        this._textContent = value;
+        this.children = [];
+    }
+    get textContent() {
+        return this._textContent;
+    }
+}
+const fakeDocument = {
+    activeElement: null,
+    createElement: (tagName) => new FakeNode(tagName.toUpperCase()),
+    createTextNode: (text) => ({ text }),
+    createDocumentFragment: () => Object.assign(new FakeNode("#fragment"), { isFragment: true }),
+};
+
+/** Serializes the fake tree compactly: <leaf>, {group}, [img:id], and br/hr markers. */
+function render(node) {
+    if (node.text !== undefined) {
+        return node.text;
+    }
+    if (node.className === "bookImage") {
+        return `[img:${node.dataset.imageId}]`;
+    }
+    if (node.tagName === "BR" || node.tagName === "HR") {
+        return `<${node.tagName.toLowerCase()}>`;
+    }
+    const inner = node.children.length > 0 ? node.children.map(render).join("") : node.textContent;
+    if (node.className.startsWith("textSegment")) {
+        return `<${inner}>`;
+    }
+    if (node.className.startsWith("segmentGroup")) {
+        return `{${inner}}`;
+    }
+    return inner;
+}
+
+const objectUrls = { created: [], revoked: [] };
+const fakeUrl = {
+    createObjectURL: (blob) => {
+        const url = `blob:${objectUrls.created.length}`;
+        objectUrls.created.push({ url, blob });
+        return url;
+    },
+    revokeObjectURL: (url) => objectUrls.revoked.push(url),
+};
+
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const context = vm.createContext({
+    console,
+    document: fakeDocument,
+    Blob,
+    URL: fakeUrl,
+    Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
+    HTMLInputElement: class {},
+});
+for (const [file, name] of [
+    ["util.js", "Util"],
+    ["text-format.js", "TextFormat"],
+    ["book-text.js", "BookText"],
+    ["image-loader.js", "ImageLoader"],
+]) {
+    const source = readFileSync(`${repoRoot}/browser_player/${file}`, "utf8");
+    vm.runInContext(`${source}\nglobalThis.${name} = ${name};`, context);
+}
+const { BookText, ImageLoader } = context;
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+const leaf = (text) => ({ text, fmt: null, time_start: 0, time_end: 1, playable: true });
+const image = (id, leafIndex, position) => ({
+    id, leafIndex, position, mime: "image/png", width: 400, height: 300, offset: 0, length: 1,
+});
+
+function makeBook() {
+    const bookText = Object.create(BookText.prototype);
+    bookText.textHolder = new FakeNode("DIV");
+    bookText.imageLoader = null;
+    return bookText;
+}
+
+// The real constructor validates its config keys strictly; App passes an
+// imageLoader, which must be an accepted optional key.
+test("constructor accepts an imageLoader config key", () => {
+    const noop = () => {};
+    const holder = new FakeNode("DIV");
+    holder.addEventListener = noop;
+    const loader = new ImageLoader();
+    const bookText = new BookText({
+        textHolder: holder, fileNameLabel: new FakeNode("DIV"),
+        onSeek: noop, onPlay: noop, onStorePosition: noop, onShouldUpdateHighlight: noop,
+        onAdvancedOnce: noop, onIsPaused: noop, onIsEnded: noop, onPause: noop,
+        imageLoader: loader,
+    });
+    assert.equal(bookText.imageLoader, loader);
+});
+
+// Images attach to top-level entries only: anchors inside a nested group are
+// hoisted to its start ("before") or pushed to its end ("after"), so an image
+// never lands inside the group's inline span. Overlay order is kept.
+test("image anchors resolve to top-level entries", () => {
+    const groups = [{ groupIndex: 0, startIndex: 1, endIndex: 4, leafCount: 3 }];
+    const anchors = BookText.computeImageAnchors([
+        image("a", 0, "before"),
+        image("b", 2, "before"),
+        image("c", 2, "after"),
+        image("d", 1, "before"),
+        image("e", 4, "after"),
+        image("bad", 9, "after"),
+        image("bad", 0, "inline"),
+    ], groups, 5);
+
+    const ids = (list) => plain(list.map((item) => item.id));
+    assert.deepEqual([...anchors.keys()].sort(), [0, 1, 4]);
+    assert.deepEqual(ids(anchors.get(0).before), ["a"]);
+    assert.deepEqual(ids(anchors.get(1).before), ["b", "d"]);
+    assert.deepEqual(ids(anchors.get(1).after), ["c"]);
+    assert.deepEqual(ids(anchors.get(4).after), ["e"]);
+});
+
+// End-to-end placement: "before" images precede their entry (after its line
+// breaks), "after" images follow the trailing text but precede the section
+// divider, and each image renders in the text block of its own section.
+// Span indexing is unaffected by the inserted images.
+test("populateText places images between entries and before section dividers", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [
+            leaf("Intro.\n\n"),
+            leaf("Para one, "),
+            leaf("para two.\n\n\n\n"),
+            leaf("\n\nNext."),
+            leaf("  Indented. "),
+        ],
+        true,
+        [{ start_index: 0, end_index: 3 }, { start_index: 3, end_index: 5 }],
+        [{ groupIndex: 0, startIndex: 1, endIndex: 3, leafCount: 2 }],
+        [
+            image("A", 0, "before"),
+            image("B", 2, "before"), // mid-group: hoisted
+            image("C", 1, "after"), // mid-group: pushed to group end
+            image("D", 3, "before"),
+            image("E", 4, "before"),
+            image("F", 4, "after"),
+        ],
+    );
+
+    const blocks = bookText.textHolder.children.map(render);
+    assert.deepEqual(blocks, [
+        "[img:A]<Intro.>\n\n[img:B]{<Para one,> <para two.>}\n\n[img:C]<br>\u00a0<hr><br>",
+        "\n\n[img:D]<Next.>[img:E]  <Indented.> [img:F]",
+    ]);
+    assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
+    assert.equal(bookText.imageHolders.length, 6);
+    assert.deepEqual(plain(bookText.imageHolders[0].holder.style), { width: "400px", aspectRatio: "400 / 300" });
+    assert.equal(bookText.imageHolders[0].img.alt, "");
+});
+
+// Section navigation scrolls to the section's first image when it precedes
+// the target leaf; otherwise (and for plain scrolls) the leaf is centered.
+test("scrollToIndex can reveal a section's leading image", () => {
+    const scrolls = [];
+    const imageHolder = {
+        compareDocumentPosition: () => 4, // span follows image
+        scrollIntoView: (options) => scrolls.push(["image", options.block]),
+    };
+    const span = {
+        closest: () => ({ querySelector: () => imageHolder }),
+        scrollIntoView: (options) => scrolls.push(["span", options.block]),
+    };
+    const bookText = makeBook();
+    bookText.spans = [span];
+
+    bookText.scrollToIndex(0, true);
+    bookText.scrollToIndex(0);
+    imageHolder.compareDocumentPosition = () => 2; // image after span
+    bookText.scrollToIndex(0, true);
+
+    assert.deepEqual(scrolls, [["image", "start"], ["span", "center"], ["span", "center"]]);
+});
+
+// Local files are sliced lazily (no bytes read); URL mode fetches exactly the
+// image's byte range. Both blobs carry the overlay's mime type.
+test("image blobs come from a lazy slice or a range read", async () => {
+    const entry = { id: "img", mime: "image/jpeg", offset: 100, length: 5 };
+    const sliced = [];
+    const localFile = {
+        slice: (start, end, type) => {
+            sliced.push([start, end, type]);
+            return { lazy: true, arrayBuffer: () => assert.fail("must not read") };
+        },
+    };
+    assert.equal((await ImageLoader.makeBlob(localFile, entry)).lazy, true);
+    assert.deepEqual(sliced, [[100, 105, "image/jpeg"]]);
+
+    const ranges = [];
+    const remote = {
+        readRange: async (start, end) => {
+            ranges.push([start, end]);
+            return new Uint8Array(end - start).buffer;
+        },
+    };
+    const blob = await ImageLoader.makeBlob(remote, entry);
+    assert.deepEqual(ranges, [[100, 105]]);
+    assert.equal(blob.type, "image/jpeg");
+    assert.equal(blob.size, 5);
+
+    const shortRemote = { readRange: async () => new ArrayBuffer(2) };
+    await assert.rejects(ImageLoader.makeBlob(shortRemote, entry));
+});
+
+// Without IntersectionObserver the loader loads immediately; reset revokes
+// every object URL and drops loads still in flight for the previous file.
+test("image loader revokes object URLs on reset and ignores stale loads", async () => {
+    objectUrls.created.length = 0;
+    objectUrls.revoked.length = 0;
+    const loader = new ImageLoader();
+    const source = { slice: (start, end, type) => ({ start, end, type }) };
+    const applied = [];
+
+    loader.setSource(source);
+    loader.observe({}, { id: "a", mime: "image/png", offset: 0, length: 3 }, (url) => applied.push(url));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(applied, ["blob:0"]);
+
+    loader.observe({}, { id: "b", mime: "image/png", offset: 3, length: 3 }, (url) => applied.push(url));
+    loader.reset(); // before the pending load resolves
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(applied, ["blob:0"]);
+    assert.deepEqual(objectUrls.revoked, ["blob:0"]);
+
+    loader.observe({}, { id: "c", mime: "image/png", offset: 0, length: 3 }, (url) => applied.push(url));
+    assert.deepEqual(applied, ["blob:0"]); // no source after reset
+});

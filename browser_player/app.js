@@ -1,5 +1,7 @@
 "use strict";
 
+/* global ImageLoader, RemoteFileLike */
+
 // Developer toggle: when true, segment-group highlight/hover tints are
 // suppressed at init by setting a root attribute the CSS reacts to.
 const DISABLE_SEGMENT_GROUP_COLORS = false;
@@ -27,6 +29,7 @@ class App {
     storageController;
     rootAttributer;
     playerVisibility;
+    imageLoader;
 
     // State variables
     file = null;
@@ -84,9 +87,10 @@ class App {
             container: this.playerHolder,
             onPlay: () => this.playerPlay()
         });
+        this.imageLoader = new ImageLoader();
         this.navigationPanel = new NavigationPanel({
             mainEl: document.getElementById("navigationPanel"),
-            onSelected: (index) => this.onNavigationItemSelected(index),
+            onSelected: (index, isSection) => this.onNavigationItemSelected(index, isSection),
             onChanged: () => this.onBookmarksChanged()
         });
         this.bookText = new BookText({
@@ -99,7 +103,8 @@ class App {
             onAdvancedOnce: () => { this.overlayManager.collapseMenuButton(); },
             onIsPaused: () => this.audio.paused,
             onIsEnded: () => this.audio.ended,
-            onPause: () => this.audio.pause()
+            onPause: () => this.audio.pause(),
+            imageLoader: this.imageLoader
         });
         this.header = new Header({
             mainEl: document.getElementById("loadHolder"),
@@ -207,6 +212,8 @@ class App {
         this.bookText.hideFileName();
         this.updateCurrentTitle(null);
         this.bookText.clear();
+        // Revokes the previous file's image object URLs
+        this.imageLoader.reset();
 
         this.overlayManager.hideNavigationPanelButton();
     }
@@ -314,11 +321,16 @@ class App {
         // Init book text (heavy operation)
         const addSectionDividers = (appMetadata.hasBreakAudio === true);
         const textSegments = appMetadata.textSegments;
+        const images = appMetadata.images || [];
+        if (images.length > 0) {
+            this.imageLoader.setSource(file || new RemoteFileLike(url));
+        }
         this.bookText.init(
             textSegments,
             addSectionDividers,
             appMetadata.sections || [],
             appMetadata.textSegmentGroups || [],
+            images,
         );
         this.bookText.showFileName(fileName)
         this.updateCurrentTitle(appMetadata.title);
@@ -485,7 +497,7 @@ class App {
         }
     }
 
-    onNavigationItemSelected(index) {
+    onNavigationItemSelected(index, isSection = false) {
         const seeked = this.bookText.seekBySegmentIndex(index);
         this.playerPlay();
         this.overlayManager.hideAll();
@@ -493,7 +505,8 @@ class App {
             // Scroll the text to the selected bookmark immediately. The poll-driven
             // follow-along scroll only fires when the highlighted segment changes
             // (and is animated), so it can't be relied upon here.
-            this.bookText.scrollToIndex(index);
+            // Sections that open with images scroll to show those too.
+            this.bookText.scrollToIndex(index, isSection === true);
         }
     }
 

@@ -20,16 +20,17 @@ class MetadataUtil {
             file = new RemoteFileLike(url)
         }
 
-        // Read "abr" metadata (json string)
+        // Read "abr" metadata (json string), plus embedded image entry locations
         let tagValue = null;
+        let imageLocations = new Map();
         try {
             const isFlac = url ? url.toLowerCase().endsWith("flac") : file.name.toLowerCase().endsWith("flac");
-            if (isFlac) {
-                tagValue = await MetadataUtil.findCustomFlacTag(file, FLAC_FIELD);
-            } else {
+            const entries = isFlac
+                ? await MetadataUtil.readFlacEntries(file, FLAC_FIELD)
                 // Will assume is mp4/m4a
-                tagValue = await MetadataUtil.findCustomMp4Tag(file, MP4_MEAN, MP4_TAG);
-            }
+                : await MetadataUtil.readMp4Entries(file, MP4_MEAN, MP4_TAG);
+            tagValue = entries.value;
+            imageLocations = entries.images;
         } catch (error) {
             return "Error parsing data:" + error;
         } finally {
@@ -52,10 +53,15 @@ class MetadataUtil {
             return "Couldn't parse metadata"
         }
 
-        return MetadataUtil.normalizeAppMetadata(o)
+        return MetadataUtil.normalizeAppMetadata(o, imageLocations)
     }
 
-    static normalizeAppMetadata(rawMetadata) {
+    /**
+     * @param {Object} rawMetadata - parsed ABR JSON payload
+     * @param {Map|Object|null} imageLocations - container image entries,
+     *     id -> {offset, length}. Overlay images without an entry are dropped.
+     */
+    static normalizeAppMetadata(rawMetadata, imageLocations = null) {
 
         if (!rawMetadata || typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {
             return "Couldn't parse metadata"
@@ -94,6 +100,14 @@ class MetadataUtil {
         const projectSnapshot = MetadataUtil.normalizeProjectSnapshot(rawMetadata["project_snapshot"]);
         const sections = MetadataUtil.normalizeSections(rawMetadata["sections"], textSegments.length);
         const identity = MetadataUtil.makePlaybackIdentity(textSegments);
+        let images = [];
+        try {
+            const overlay = MetadataUtil.normalizeImageOverlay(rawMetadata["images"], textSegments.length);
+            images = MetadataUtil.joinImageLocations(overlay, imageLocations);
+        } catch (error) {
+            // Never reject the file because of images
+            console.warn("Ignoring malformed image metadata", error);
+        }
 
         return {
             title,
@@ -106,6 +120,7 @@ class MetadataUtil {
             projectSnapshot,
             sections,
             identity,
+            images,
 
             // Backward-compatible aliases for existing callers during transition.
             "raw_text": rawText,
@@ -259,6 +274,67 @@ class MetadataUtil {
         return sections;
     }
 
+    /**
+     * Validates the optional top-level `images` overlay. Malformed entries are
+     * dropped silently. Returns [{id, leafIndex, position, mime, width, height}]
+     * in overlay order.
+     */
+    static normalizeImageOverlay(rawImages, textSegmentCount) {
+        if (!Array.isArray(rawImages)) {
+            return [];
+        }
+
+        const images = [];
+        for (const raw of rawImages) {
+            if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+                continue;
+            }
+            const { id, leaf_index: leafIndex, position, mime, width, height } = raw;
+            if (typeof id !== "string" || id === "") {
+                continue;
+            }
+            if (!Number.isInteger(leafIndex) || leafIndex < 0 || leafIndex >= textSegmentCount) {
+                continue;
+            }
+            if (position !== "before" && position !== "after") {
+                continue;
+            }
+            if (typeof mime !== "string" || !mime.toLowerCase().startsWith("image/")) {
+                continue;
+            }
+            if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
+                continue;
+            }
+            images.push({ id, leafIndex, position, mime, width, height });
+        }
+        return images;
+    }
+
+    /**
+     * Joins overlay entries with their container byte locations, dropping
+     * entries without a usable container entry.
+     * @param {Map|Object|null} imageLocations - id -> {offset, length}
+     */
+    static joinImageLocations(overlayImages, imageLocations) {
+        if (!imageLocations || overlayImages.length === 0) {
+            return [];
+        }
+        const getLocation = (id) => (typeof imageLocations.get === "function")
+            ? imageLocations.get(id)
+            : (Object.hasOwn(imageLocations, id) ? imageLocations[id] : undefined);
+
+        const images = [];
+        for (const image of overlayImages) {
+            const location = getLocation(image.id);
+            if (!location || !Number.isInteger(location.offset) || location.offset < 0
+                || !Number.isInteger(location.length) || location.length <= 0) {
+                continue;
+            }
+            images.push({ ...image, offset: location.offset, length: location.length });
+        }
+        return images;
+    }
+
     static makePlaybackIdentity(textSegments) {
         const textIdentity = MetadataUtil.makeTextIdentity(textSegments);
         const timelineIdentity = MetadataUtil.makeTimelineIdentity(textSegments, textIdentity);
@@ -323,299 +399,304 @@ class MetadataUtil {
     }
 
     /**
-     * Returns value or null, or throws error.
+     * Returns the MP4 text tag value or null, or throws error.
      */
     static async findCustomMp4Tag(file, targetMean, targetTagName) {
+        const entries = await MetadataUtil.readMp4Entries(file, targetMean, targetTagName);
+        return entries.value;
+    }
 
+    /**
+     * Scans moov/udta/meta/ilst for freeform ('----') atoms with the given mean.
+     *
+     * Only a small head of each freeform atom is read (mean, name and the data
+     * sub-atom header). The payload is read only for the text tag. Other names
+     * are recorded as embedded image entries by payload location, unread.
+     *
+     * Returns { value: string|null, images: Map<id, {offset, length}> }, or throws.
+     */
+    static async readMp4Entries(file, targetMean, targetTagName) {
+
+        const reader = new MetadataByteReader(file);
         const textDecoder = new TextDecoder('utf-8');
-        const CHUNK_SIZE = 1024 * 64; // 64KB chunks for reading
+        const CONTAINER_ATOMS = new Set(["moov", "udta", "meta", "ilst"]);
+        const state = { value: null, images: new Map(), done: false };
 
-        async function readChunk(offset, length) {
-            if (offset < 0) throw new Error("readChunk: start offset cannot be negative.");
-            const end = offset + length;
-            let effectiveLength = length;
-
-            if (offset >= file.size) {
-                console.debug(`readChunk: Attempt to read at or beyond EOF. Offset: ${offset}, File size: ${file.size}`);
-                return null; // Or throw error, depending on desired strictness
+        async function parseFreeformAtom(contentStart, contentEnd) {
+            const contentSize = contentEnd - contentStart;
+            if (contentSize <= 0) {
+                return;
+            }
+            let head = await reader.read(contentStart, Math.min(contentSize, MetadataUtil.FREEFORM_HEAD_SIZE));
+            let parsed = MetadataUtil.parseFreeformHead(head, contentSize, textDecoder);
+            if (parsed.needBytes) {
+                // Headers don't fit the default head; retry once with a bounded larger read
+                if (parsed.needBytes > MetadataUtil.FREEFORM_HEAD_MAX_SIZE) {
+                    return;
+                }
+                head = await reader.read(contentStart, parsed.needBytes);
+                parsed = MetadataUtil.parseFreeformHead(head, contentSize, textDecoder);
+                if (parsed.needBytes) {
+                    return;
+                }
+            }
+            if (parsed.mean !== targetMean || !parsed.name || !parsed.data) {
+                return;
             }
 
-            if (end > file.size) {
-                effectiveLength = file.size - offset;
-                console.debug(`readChunk: Adjusted read length to EOF. Original: ${length}, Effective: ${effectiveLength}`);
+            const payloadOffset = contentStart + parsed.data.payloadOffset;
+            const payloadLength = Math.min(parsed.data.payloadLength, contentEnd - payloadOffset);
+            if (parsed.name === targetTagName) {
+                // Type '1' indicates UTF-8 encoded string
+                const typeIndicator = parsed.data.typeIndicator;
+                const isUtf8 = (typeIndicator >> 24) === 1 || typeIndicator === 1;
+                if (state.value === null && isUtf8 && payloadLength >= 0) {
+                    const bytes = await reader.read(payloadOffset, payloadLength);
+                    state.value = textDecoder.decode(bytes);
+                }
+            } else if (payloadLength > 0 && !state.images.has(parsed.name)) {
+                state.images.set(parsed.name, { offset: payloadOffset, length: payloadLength });
             }
-            if (effectiveLength <= 0) {
-                console.debug(`readChunk: Effective length is zero or negative. Offset: ${offset}, File size: ${file.size}`);
-                return null;
-            }
-
-            const slice = file.slice(offset, offset + effectiveLength);
-            const arrayBuffer = await slice.arrayBuffer();
-            return new DataView(arrayBuffer);
         }
 
-        async function parseAtoms(currentOffset, maxOffset, path = []) {
-            let offset = currentOffset;
-            while (offset < maxOffset && offset < file.size) {
-                if (offset + 8 > file.size) { // Need at least 8 bytes for size and type
-                    console.debug(`parseAtoms: Not enough data for atom header at offset ${offset}. Path: ${path.join('/')}`);
+        async function parseAtoms(start, end, path) {
+            let offset = start;
+            while (!state.done && offset + 8 <= end && offset + 8 <= file.size) {
+                const header = await reader.read(offset, 16);
+                if (header.byteLength < 8) {
+                    console.debug(`parseAtoms: insufficient data for atom header at offset ${offset}. Path: ${path.join('/')}`);
                     break;
                 }
-                const headerView = await readChunk(offset, 8);
-                if (!headerView || headerView.byteLength < 8) {
-                    console.debug(`parseAtoms: Failed to read atom header or insufficient data at offset ${offset}. Path: ${path.join('/')}`);
-                    break;
-                }
-
+                const headerView = new DataView(header.buffer, header.byteOffset, header.byteLength);
                 let atomSize = headerView.getUint32(0, false); // Big-endian
-                const atomTypeBuffer = headerView.buffer.slice(4, 8);
-                const atomType = textDecoder.decode(atomTypeBuffer);
-                // console.debug(`Atom: Type=${atomType}, Size=${atomSize}, Offset=${offset}, Path: ${path.join('/')}`);
-
-                let atomDataOffset = offset + 8;
-                let atomDataSize = atomSize - 8;
+                const atomType = textDecoder.decode(header.subarray(4, 8));
+                let headerSize = 8;
 
                 if (atomSize === 1) { // 64-bit size
-                    if (offset + 16 > file.size) {
-                        // console.warn(`parseAtoms: Not enough data for 64-bit atom size at offset ${offset}. Path: ${path.join('/')}`);
+                    if (header.byteLength < 16) {
                         break;
                     }
-                    const sizeView = await readChunk(offset + 8, 8);
-                    if (!sizeView || sizeView.byteLength < 8) {
-                        // console.warn(`parseAtoms: Failed to read 64-bit atom size at offset ${offset}. Path: ${path.join('/')}`);
-                        break;
-                    }
-                    // JavaScript doesn't handle 64-bit integers natively well,
-                    // but for file parsing, we assume sizes fit in Number.MAX_SAFE_INTEGER
-                    atomSize = Number(sizeView.getBigUint64(0, false));
-                    atomDataOffset = offset + 16;
-                    atomDataSize = atomSize - 16;
-                } else if (atomSize === 0) { // Atom extends to end of file (or enclosing atom)
-                    atomSize = maxOffset - offset;
-                    atomDataSize = atomSize - 8;
-                    // console.debug(`Atom ${atomType} extends to end of current scope. New Size=${atomSize}`);
+                    // Assume sizes fit in Number.MAX_SAFE_INTEGER
+                    atomSize = Number(headerView.getBigUint64(8, false));
+                    headerSize = 16;
+                } else if (atomSize === 0) { // Atom extends to end of enclosing scope
+                    atomSize = end - offset;
                 }
-
-                if (atomSize < 8 && atomSize !== 0 && atomSize !== 1) { // Minimum size for type and size fields
+                if (atomSize < headerSize) {
                     throw new Error(`Invalid atom size ${atomSize} for type ${atomType} at offset ${offset}. Path: ${path.join('/')}`);
                 }
-                if (atomDataOffset + atomDataSize > file.size) {
-                    console.warn(`Atom ${atomType} at offset ${offset} with size ${atomSize} extends beyond file size ${file.size}. Truncating. Path: ${path.join('/')}`);
-                    atomDataSize = file.size - atomDataOffset;
-                    if (atomDataSize < 0) atomDataSize = 0;
-                }
 
-                const newPath = [...path, atomType];
+                let contentStart = offset + headerSize;
+                const contentEnd = Math.min(offset + atomSize, end, file.size);
 
-                if (atomType === 'moov' || atomType === 'udta' || atomType === 'meta' || atomType === 'ilst' || atomType.startsWith('©') || atomType === '----') {
+                if (atomType === "----") {
+                    await parseFreeformAtom(contentStart, contentEnd);
+                } else if (CONTAINER_ATOMS.has(atomType)) {
                     if (atomType === 'meta') {
                         // The 'meta' atom has a 4-byte version/flags field after the type
-                        atomDataOffset += 4;
-                        atomDataSize -= 4;
+                        contentStart += 4;
                     }
-                    if (atomType === '----') {
-                        // This is the custom tag container
-                        if (atomDataSize > 0) {
-                            const dashContentView = await readChunk(atomDataOffset, atomDataSize);
-                            if (dashContentView) {
-                                const foundValue = await parseDashAtomContent(dashContentView, targetMean, targetTagName, newPath);
-                                if (foundValue !== null) return foundValue;
-                            }
-                        }
-                    } else {
-                        // Recursively parse container atoms
-                        const result = await parseAtoms(atomDataOffset, atomDataOffset + atomDataSize, newPath);
-                        if (result !== null) return result;
+                    await parseAtoms(contentStart, contentEnd, [...path, atomType]);
+                    if (atomType === "ilst") {
+                        // All tags (text and images) live in this ilst; no need to scan further
+                        state.done = true;
                     }
                 }
                 // else, skip unknown/uninteresting atom content
 
                 offset += atomSize;
-                if (atomSize === 0) { // Should not happen if 'atom extends to end' was handled correctly
-                    // console.warn("Atom size was 0, breaking loop to prevent infinite loop. This might indicate a parsing issue or malformed file.");
-                    break;
-                }
             }
-            return null; // Target not found in this branch
         }
 
-        async function parseDashAtomContent(dashContentDataView, expectedMean, expectedTagName, path) {
-            // A '----' atom contains sub-atoms: 'mean', 'name', and 'data'
-            let actualMean = null;
-            let actualName = null;
-            let dataPayload = null;
-            let subOffset = 0;
+        try {
+            await parseAtoms(0, file.size, []);
+        } catch (error) {
+            // Never reject a file over trouble past its text tag (eg image entries)
+            if (state.value === null) {
+                throw error;
+            }
+            console.warn("Stopped MP4 tag scan early", error);
+        }
+        return { value: state.value, images: state.images };
+    }
 
-            // console.debug(`Parsing '----' atom content. Size: ${dashContentDataView.byteLength}. Path: ${path.join('/')}`);
+    static FREEFORM_HEAD_SIZE = 1024;
+    static FREEFORM_HEAD_MAX_SIZE = 64 * 1024;
 
-            while (subOffset < dashContentDataView.byteLength) {
-                if (subOffset + 8 > dashContentDataView.byteLength) {
-                    console.debug(`----: Not enough data for sub-atom header at offset ${subOffset}. Path: ${path.join('/')}`);
-                    break;
-                }
-                const subAtomSize = dashContentDataView.getUint32(subOffset, false);
-                const subAtomTypeBuffer = dashContentDataView.buffer.slice(dashContentDataView.byteOffset + subOffset + 4, dashContentDataView.byteOffset + subOffset + 8);
-                const subAtomType = textDecoder.decode(subAtomTypeBuffer);
+    /**
+     * Parses the 'mean', 'name' and 'data' sub-atom headers from the start of
+     * a '----' atom's content.
+     *
+     * @param {Uint8Array} bytes - leading bytes of the atom content
+     * @param {number} contentSize - full size of the atom content
+     * @returns {{mean, name, data: {typeIndicator, payloadOffset, payloadLength}|null}
+     *     | {needBytes: number}} offsets relative to the content start; needBytes
+     *     when the headers extend past `bytes`
+     */
+    static parseFreeformHead(bytes, contentSize, textDecoder) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let mean = null;
+        let name = null;
+        let data = null;
+        let pos = 0;
 
-                // console.debug(`---- Sub-atom: Type=${subAtomType}, Size=${subAtomSize}, Offset=${subOffset}. Path: ${path.join('/')}`);
+        while (pos + 8 <= contentSize) {
+            if (pos + 8 > bytes.byteLength) {
+                return { needBytes: pos + 8 };
+            }
+            const size = view.getUint32(pos, false);
+            const type = textDecoder.decode(bytes.subarray(pos + 4, pos + 8));
+            if (size < 8) {
+                break; // Malformed; ignore the rest of this atom
+            }
 
-                if (subAtomSize < 8) {
-                    throw new Error(`Invalid sub-atom size ${subAtomSize} for type ${subAtomType} at offset ${subOffset}. Path: ${path.join('/')}`);
-                }
-
-                const subAtomDataOffset = subOffset + 8;
-                let subAtomDataLength = subAtomSize - 8;
-
-                if (subAtomDataOffset + subAtomDataLength > dashContentDataView.byteLength) {
-                    console.warn(`----: Sub-atom ${subAtomType} extends beyond parent '----' atom. Truncating. Path: ${path.join('/')}`);
-                    subAtomDataLength = dashContentDataView.byteLength - subAtomDataOffset;
-                    if (subAtomDataLength < 0) subAtomDataLength = 0;
-                }
-
-                // The 'mean' and 'name' atoms have a 4-byte version/flags field
-                const contentStart = subAtomDataOffset + 4; // Skip version (1 byte) and flags (3 bytes)
-                const contentLength = subAtomDataLength - 4;
-
-                if (contentLength < 0) {
-                    console.warn(`----: Sub-atom ${subAtomType} content length is negative after accounting for version/flags. Path: ${path.join('/')}`);
-                    subOffset += subAtomSize;
-                    continue;
-                }
-
-                if (subAtomType === 'mean') {
-                    const meanSlice = new Uint8Array(dashContentDataView.buffer, dashContentDataView.byteOffset + contentStart, contentLength);
-                    actualMean = textDecoder.decode(meanSlice);
-                    // console.debug(`---- Found mean: '${actualMean}'. Path: ${path.join('/')}`);
-                } else if (subAtomType === 'name') {
-                    const nameSlice = new Uint8Array(dashContentDataView.buffer, dashContentDataView.byteOffset + contentStart, contentLength);
-                    actualName = textDecoder.decode(nameSlice);
-                    // console.debug(`---- Found name: '${actualName}'. Path: ${path.join('/')}`);
-                } else if (subAtomType === 'data') {
-                    // Data atom: type (4 bytes), version (1), flags (3), locale (4), data
-                    // The first 8 bytes of data atom content are type indicator and locale.
-                    // Actual string data starts after that.
-                    if (subAtomDataLength >= 8) { // 4 bytes for type/version, 4 for locale
-                        const dataIndicator = dashContentDataView.getUint32(subAtomDataOffset, false); // type + version/flags
-                        // const localeIndicator = dashContentDataView.getUint32(subAtomDataOffset + 4, false);
-
-                        // Type '1' indicates UTF-8 encoded string.
-                        // Others could be integers, images, etc. We only care about UTF-8 strings.
-                        if ((dataIndicator >> 24) === 1 || dataIndicator === 1) { // Check if the type code (first byte of dataIndicator) is 1 for UTF-8
-                            const dataSlice = new Uint8Array(dashContentDataView.buffer, dashContentDataView.byteOffset + subAtomDataOffset + 8, subAtomDataLength - 8);
-                            dataPayload = textDecoder.decode(dataSlice);
-                            // console.debug(`---- Found data (UTF-8): '${dataPayload.substring(0,100)}...'. Path: ${path.join('/')}`);
-                        } else {
-                            console.debug(`---- Data atom is not UTF-8 (type ${dataIndicator >> 24}), skipping. Path: ${path.join('/')}`);
-                        }
-                    } else {
-                        console.debug(`---- Data atom too short for content. Length: ${subAtomDataLength}. Path: ${path.join('/')}`);
+            if (type === "mean" || type === "name") {
+                if (pos + size > bytes.byteLength) {
+                    if (pos + size > contentSize) {
+                        break;
                     }
+                    return { needBytes: pos + size };
                 }
-                subOffset += subAtomSize;
+                // Skip the 4-byte version/flags field
+                const value = size > 12 ? textDecoder.decode(bytes.subarray(pos + 12, pos + size)) : "";
+                if (type === "mean") {
+                    mean = value;
+                } else {
+                    name = value;
+                }
+            } else if (type === "data" && data === null) {
+                // Data atom: type indicator (4 bytes), locale (4 bytes), payload
+                if (size < 16) {
+                    break;
+                }
+                if (pos + 16 > bytes.byteLength) {
+                    if (pos + 16 > contentSize) {
+                        break;
+                    }
+                    return { needBytes: pos + 16 };
+                }
+                data = {
+                    typeIndicator: view.getUint32(pos + 8, false),
+                    payloadOffset: pos + 16,
+                    payloadLength: size - 16,
+                };
             }
 
-            if (actualMean === expectedMean && actualName === expectedTagName && dataPayload !== null) {
-                // console.log(`Found target MP4 tag: mean='${actualMean}', name='${actualName}'. Path: ${path.join('/')}`);
-                return dataPayload;
+            if (mean !== null && name !== null && data !== null) {
+                break;
             }
-            return null;
+            pos += size;
         }
 
-        // Start parsing from the beginning of the file
-        return await parseAtoms(0, file.size);
+        return { mean, name, data };
     }
 
     /**
      * Using the given file handle,
      * returns a FLAC file's metadata value for the given tag name,
-     * or null if error or not found.
-     *
+     * or null if not found. Throws on error.
      */
     static async findCustomFlacTag(file, tagName) {
+        const entries = await MetadataUtil.readFlacEntries(file, tagName);
+        return entries.value;
+    }
 
-        let offset = 0;
+    /**
+     * Walks the FLAC metadata blocks. Reads the Vorbis comment tag value and
+     * records APPLICATION "TTSA" image blocks by payload location, unread.
+     *
+     * Returns { value: string|null, images: Map<id, {offset, length}> }, or throws.
+     */
+    static async readFlacEntries(file, tagName) {
+
+        const reader = new MetadataByteReader(file);
         const textDecoder = new TextDecoder('utf-8');
-
-        // Helper function to read a chunk of the file
-        async function readChunk(start, length) {
-            if (start + length > file.size) {
-                throw new Error("Attempting to read beyond file end.");
-            }
-            const slice = file.slice(start, start + length);
-            const arrayBuffer = await slice.arrayBuffer();
-            return new DataView(arrayBuffer);
-        }
+        const state = { value: null, images: new Map() };
 
         // Confirm "fLaC" marker (4 bytes)
-
-        let dataView = await readChunk(offset, 4);
-        const marker = textDecoder.decode(dataView.buffer);
-        if (marker !== "fLaC") {
+        const marker = await reader.read(0, 4);
+        if (textDecoder.decode(marker) !== "fLaC") {
             throw new Error("Missing 'fLaC' marker");
         }
-        offset += 4;
+        let offset = 4;
 
-        // Loop through metadata blocks
+        try {
+            let isLastMetadataBlock = false;
+            while (!isLastMetadataBlock) {
 
-        let isLastMetadataBlock = false;
+                // Read metadata block header (4 bytes)
+                const header = await reader.read(offset, 4);
+                if (header.byteLength < 4) {
+                    throw new Error("Unexpected end of file while reading metadata block header");
+                }
+                offset += 4;
 
-        while (!isLastMetadataBlock) {
+                isLastMetadataBlock = (header[0] & 0x80) !== 0; // MSB
+                const blockType = header[0] & 0x7F; // 7 LSBs
+                // Three bytes, big-endian
+                const blockLength = (header[1] << 16) | (header[2] << 8) | header[3];
 
-            if (offset + 4 > file.size) {
-                throw new Error("Unexpected end of file while reading metadata block header");
-            }
-
-            // Read metadata block header (4 bytes)
-            dataView = await readChunk(offset, 4);
-            offset += 4;
-
-            const headerByte1 = dataView.getUint8(0);
-            isLastMetadataBlock = (headerByte1 & 0x80) !== 0; // MSB
-            const blockType = headerByte1 & 0x7F; // 7 LSBs
-
-            // Three bytes, big-endian
-            const blockLength = (dataView.getUint8(1) << 16) | (dataView.getUint8(2) << 8) | dataView.getUint8(3);
-
-            // console.log(`Metadata Block: Type=${blockType}, Length=${blockLength}, IsLast=${isLastMetadataBlock}`);
-
-            if (blockType === 4) { // VORBIS_COMMENT block
-
-                // console.log("Found VORBIS_COMMENT block. Parsing...");
-
-                if (offset + blockLength > file.size) {
-                    throw new Error("VORBIS_COMMENT block length exceeds file size.");
+                if (blockType === 4 && state.value === null) { // VORBIS_COMMENT block
+                    const block = await reader.read(offset, blockLength);
+                    if (block.byteLength < blockLength) {
+                        throw new Error("VORBIS_COMMENT block length exceeds file size.");
+                    }
+                    const blockView = new DataView(block.buffer, block.byteOffset, block.byteLength);
+                    state.value = MetadataUtil.parseVorbisCommentBlock(blockView, tagName, textDecoder);
+                } else if (blockType === 2) { // APPLICATION block
+                    const entry = await MetadataUtil.readFlacImageEntry(reader, offset, blockLength, textDecoder);
+                    if (entry && !state.images.has(entry.id)) {
+                        state.images.set(entry.id, { offset: entry.offset, length: entry.length });
+                    }
                 }
 
-                const vorbisCommentDataView = await readChunk(offset, blockLength);
-                const foundValue = MetadataUtil.parseVorbisCommentBlock(vorbisCommentDataView, tagName, textDecoder);
+                // Move to the next block
+                offset += blockLength;
 
-                if (foundValue !== null) {
-                    // Tag found, return its value
-                    return foundValue;
+                if (offset > file.size && !isLastMetadataBlock) {
+                    throw new Error("File ended prematurely before last metadata block flag.");
                 }
-
-                // If not found in this block, continue
-                // (though typically there's only one VORBIS_COMMENT block)
+                if (offset === file.size && !isLastMetadataBlock) {
+                    console.warn("Reached end of file, but last metadata block flag was not set. Assuming no more metadata.");
+                    break;
+                }
             }
-
-            // Move to the next block
-            offset += blockLength;
-
-            if (offset > file.size && !isLastMetadataBlock) {
-                throw new Error("File ended prematurely before last metadata block flag.");
+        } catch (error) {
+            // Never reject a file over trouble past its text tag (eg image entries)
+            if (state.value === null) {
+                throw error;
             }
-
-            if (offset === file.size && !isLastMetadataBlock) {
-                // This can happen if the last block exactly fills the file
-                // but isn't marked as last, or if audio data is missing.
-                // For our purpose of finding tags, if we haven't found it by now, it's not there.
-                console.warn("Reached end of file, but last metadata block flag was not set. Assuming no more metadata.");
-                break;
-            }
+            console.warn("Stopped FLAC metadata scan early", error);
         }
 
-        // Target tag not found after checking all relevant blocks
-        return null;
+        return { value: state.value, images: state.images };
+    }
+
+    static FLAC_IMAGE_APP_ID = "TTSA";
+
+    /**
+     * Reads the head of an APPLICATION block: "TTSA" + UTF-8 image id + 0x00 + image bytes.
+     * Returns { id, offset, length } of the image bytes, or null for other blocks.
+     */
+    static async readFlacImageEntry(reader, blockOffset, blockLength, textDecoder) {
+        if (blockLength < 7) {
+            return null;
+        }
+        let head = await reader.read(blockOffset, Math.min(blockLength, 256));
+        if (head.byteLength < 7 || textDecoder.decode(head.subarray(0, 4)) !== MetadataUtil.FLAC_IMAGE_APP_ID) {
+            return null;
+        }
+        let nulIndex = head.indexOf(0, 4);
+        if (nulIndex < 0 && blockLength > head.byteLength) {
+            head = await reader.read(blockOffset, Math.min(blockLength, 4096));
+            nulIndex = head.indexOf(0, 4);
+        }
+        // Require a non-empty id and at least one image byte
+        if (nulIndex <= 4 || nulIndex + 1 >= blockLength) {
+            return null;
+        }
+        const id = textDecoder.decode(head.subarray(4, nulIndex));
+        return { id, offset: blockOffset + nulIndex + 1, length: blockLength - (nulIndex + 1) };
     }
 
     static parseVorbisCommentBlock(dataView, targetTagName, textDecoder) {
@@ -663,6 +744,54 @@ class MetadataUtil {
 
         }
         return null; // Target tag not found in this block
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+
+/**
+ * Sequential reader over a File (or RemoteFileLike) with a small read-ahead window.
+ *
+ * Neighbouring small reads (atom/block headers) are served from one cached window,
+ * which keeps HTTP Range request counts low in URL mode. Reads larger than the window
+ * are fetched exactly and not cached.
+ * Returned Uint8Arrays may be shorter than requested at end of file.
+ */
+class MetadataByteReader {
+
+    static WINDOW_SIZE = 4096;
+
+    constructor(file) {
+        this.file = file;
+        this.cacheOffset = 0;
+        this.cache = new Uint8Array(0);
+        this.readCount = 0;
+    }
+
+    async read(offset, length) {
+        if (offset < 0 || length < 0) {
+            throw new Error(`Invalid read: offset ${offset}, length ${length}`);
+        }
+        const size = this.file.size;
+        if (offset >= size || length === 0) {
+            return new Uint8Array(0);
+        }
+        length = Math.min(length, size - offset);
+
+        const cacheStart = offset - this.cacheOffset;
+        if (cacheStart >= 0 && cacheStart + length <= this.cache.byteLength) {
+            return this.cache.subarray(cacheStart, cacheStart + length);
+        }
+
+        const fetchLength = Math.min(Math.max(length, MetadataByteReader.WINDOW_SIZE), size - offset);
+        const buffer = await this.file.slice(offset, offset + fetchLength).arrayBuffer();
+        this.readCount += 1;
+        const bytes = new Uint8Array(buffer);
+        if (length <= MetadataByteReader.WINDOW_SIZE) {
+            this.cacheOffset = offset;
+            this.cache = bytes;
+        }
+        return bytes.subarray(0, Math.min(length, bytes.byteLength));
     }
 }
 
