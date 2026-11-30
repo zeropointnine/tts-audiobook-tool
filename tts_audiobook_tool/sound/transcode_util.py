@@ -89,7 +89,7 @@ class TranscodeUtil:
         """
         1) Reads the app metadata from flac file
         2) Encodes the audio to AAC/M4A (PyAV, no FFmpeg executable)
-        3) Adds the app metadata (and ABR image blobs) using mutagen
+        3) Writes the MP4 ABR metadata tag and trailing image box
 
         Control-C cancels. Returns tuple of output file path and error message, mutually exclusive
         """
@@ -114,14 +114,10 @@ class TranscodeUtil:
         finally:
             Interrupts().clear()
 
-        # The JSON is copied verbatim, so its image overlay carries over; the
-        # image bytes move from FLAC APPLICATION blocks to MP4 atoms
-        images = [
-            (image_id, AudioMetaUtil.guess_image_mime(data), data)
-            for image_id, data in AudioMetaUtil.get_flac_images(src_path)
-        ]
-        err = AudioMetaUtil.set_mp4_metadata_tag(
-            m4a_path, APP_META_MP4_MEAN, APP_META_MP4_TAG, meta_string, images=images
+        # Keep the full overlay and unknown fields; only the version and the
+        # container storage for the FLAC APPLICATION image bytes may change.
+        err = AudioMetaUtil.set_mp4_abr_metadata(
+            m4a_path, meta_string, images=AudioMetaUtil.get_flac_images(src_path),
         )
         if err:
             try:

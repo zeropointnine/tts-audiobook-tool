@@ -17,6 +17,7 @@ class FakeNode {
         this.classList = {
             toggle: () => {},
             add: (name) => { this.className = `${this.className} ${name}`.trim(); },
+            remove: (name) => { this.className = this.className.split(" ").filter((item) => item !== name).join(" "); },
             contains: (name) => this.className.split(" ").includes(name),
         };
     }
@@ -103,6 +104,7 @@ const context = vm.createContext({
     console,
     document: fakeDocument,
     Blob,
+    AbortController,
     URL: fakeUrl,
     Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
     HTMLInputElement: class {},
@@ -205,10 +207,10 @@ test("populateText places images between entries and before section dividers", (
     ]);
     assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
     assert.equal(bookText.imageHolders.length, 6);
-    // max-width keeps the aspect ratio when the image is height-limited
+    // Small images can fill the text width; max-width still caps their height.
     assert.deepEqual(plain(bookText.imageHolders[0].holder.style), {
-        width: "400px",
-        maxWidth: "min(100%, calc(90vh * 400 / 300))",
+        width: "100%",
+        maxWidth: "min(100%, calc(100vh * 400 / 300))",
         aspectRatio: "400 / 300",
     });
     assert.equal(bookText.imageHolders[0].img.alt, "");
@@ -320,8 +322,8 @@ test("scrollToIndex can reveal a section's leading image", () => {
 });
 
 // Local files are sliced lazily (no bytes read); URL mode fetches exactly the
-// image's byte range. Both blobs carry the overlay's mime type.
-test("image blobs come from a lazy slice or a range read", async () => {
+// image's byte range at low priority. Both blobs carry the overlay's mime type.
+test("image blobs come from a lazy slice or a low-priority range read", async () => {
     const entry = { id: "img", mime: "image/jpeg", offset: 100, length: 5 };
     const sliced = [];
     const localFile = {
@@ -335,18 +337,85 @@ test("image blobs come from a lazy slice or a range read", async () => {
 
     const ranges = [];
     const remote = {
-        readRange: async (start, end) => {
-            ranges.push([start, end]);
+        readRange: async (start, end, { priority }) => {
+            ranges.push([start, end, priority]);
             return new Uint8Array(end - start).buffer;
         },
     };
     const blob = await ImageLoader.makeBlob(remote, entry);
-    assert.deepEqual(ranges, [[100, 105]]);
+    assert.deepEqual(ranges, [[100, 105, "low"]]);
     assert.equal(blob.type, "image/jpeg");
     assert.equal(blob.size, 5);
 
     const shortRemote = { readRange: async () => new ArrayBuffer(2) };
     await assert.rejects(ImageLoader.makeBlob(shortRemote, entry));
+});
+
+// Opening the book starts only the shared index lookup. The first nearby
+// holder reserves its space while waiting, then fetches only its own bytes.
+test("remote holders wait for the shared index only when near the viewport", async (t) => {
+    context.IntersectionObserver = class {
+        constructor(callback, options) {
+            this.show = (target) => callback([{target, isIntersecting: true}], this);
+            assert.equal(options.rootMargin, "1500px 0px");
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    };
+    t.after(() => { delete context.IntersectionObserver; });
+    const book = makeBook();
+    const loader = book.imageLoader = new ImageLoader();
+    t.after(() => loader.reset());
+    const ranges = [];
+    let finishIndex;
+    const index = new Promise((resolve) => { finishIndex = resolve; });
+    let lookups = 0;
+    loader.setSource({ readRange: async (start, end) => {
+        ranges.push([start, end]);
+        return new ArrayBuffer(end - start);
+    } }, () => { lookups++; return index; });
+    const {offset, length, ...a} = image("a", 0, "before");
+    book.init([leaf("One"), leaf("Two")], false, [], [], [a, {...a, id: "b", leafIndex: 1}]);
+    const [first, second] = book.imageHolders;
+    first.img.decode = async () => {};
+    await Promise.resolve();
+    assert.equal(lookups, 1);
+    assert.deepEqual(ranges, []);
+    assert.equal(first.holder.style.aspectRatio, "400 / 300");
+    assert.equal(first.holder.classList.contains("bookImageLoading"), false);
+    loader.observer.show(first.holder);
+    assert.equal(first.holder.classList.contains("bookImageLoading"), true);
+    assert.deepEqual(ranges, []);
+    finishIndex(new Map([["a", {offset: 100, length: 5}]]));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(ranges, [[100, 105]]);
+    assert.equal(first.holder.classList.contains("bookImageLoaded"), true);
+    assert.equal(first.holder.classList.contains("bookImageLoading"), false);
+    assert.equal(second.holder.classList.contains("bookImageLoading"), false);
+    loader.observer.show(second.holder);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(second.holder.classList.contains("bookImageError"), true);
+    assert.equal(second.holder.classList.contains("bookImageLoading"), false);
+});
+
+// A slow local decode still reserves space but never enables the tint.
+test("local image holders never enter the tinted loading state", async () => {
+    const book = makeBook();
+    const loader = book.imageLoader = new ImageLoader();
+    let finishIndex;
+    loader.setSource(new Blob(["image"]), () => new Promise((resolve) => { finishIndex = resolve; }));
+    const {offset, length, ...a} = image("a", 0, "before");
+    book.init([leaf("One")], false, [], [], [a]);
+    const [{holder, img}] = book.imageHolders;
+    img.decode = async () => { throw new Error("invalid image"); };
+    await Promise.resolve();
+    assert.equal(holder.classList.contains("bookImageLoading"), false);
+    finishIndex(new Map([["a", {offset: 0, length: 5}]]));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(holder.classList.contains("bookImageError"), true);
+    assert.equal(holder.classList.contains("bookImageLoading"), false);
+    loader.reset();
 });
 
 // Without IntersectionObserver the loader loads immediately; reset revokes

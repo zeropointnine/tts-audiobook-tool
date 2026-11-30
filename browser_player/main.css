@@ -796,9 +796,10 @@ html, body {
     position:relative;
 }
 
-/* Embedded book images (book-text.js). Inline width, max-width and aspect-ratio
-   come from the native dimensions, reserving space before the lazy load
-   completes. max-height matches BookText.IMAGE_MAX_HEIGHT.
+/* Embedded book images (book-text.js). Images fill the text width unless
+   limited by height. Inline max-width and aspect-ratio use the image dimensions
+   to reserve space before the lazy load completes. max-height matches
+   BookText.IMAGE_MAX_HEIGHT.
    book-text.js drops the line breaks around images, so the margin alone sets
    their spacing: one line, like the blank line between paragraphs (the em
    value is the fallback for browsers without the lh unit; see .textHolder
@@ -806,7 +807,7 @@ html, body {
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
-    max-height: 90vh;
+    max-height: 100vh;
     margin: 1.6em auto;
     margin: 1lh auto;
 }
@@ -825,13 +826,38 @@ html, body {
     height: 100%;
     object-fit: contain;
 }
-/* Transparent images (eg line art) are drawn for a white page; keep them
-   legible in the dark theme. Set once loaded, so no white box shows before. */
+.textHolder .bookImage:not(.bookImageLoaded) img {
+    visibility: hidden;
+}
+/* Transparent images (eg line art) are drawn for a white page. */
 .textHolder .bookImage.bookImageLoaded img {
     background-color: #ffffff;
 }
-.textHolder .bookImage.bookImageError img {
-    visibility: hidden;
+/* Only the loader for a URL adds this state. Fast loads remove it before the
+   tint has a chance to appear; there is no delay on the image itself. */
+.textHolder .bookImage.bookImageLoading {
+    animation: book-image-tint 0s 150ms forwards;
+}
+@keyframes book-image-tint {
+    to { background-color: color-mix(in srgb, currentColor 7%, transparent); }
+}
+.textHolder .bookImage.bookImageError {
+    position: relative;
+}
+.textHolder .bookImage.bookImageError::before,
+.textHolder .bookImage.bookImageError::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 0.85em;
+    height: 2px;
+    border-radius: 1px;
+    background-color: #d95757;
+    transform: rotate(45deg);
+}
+.textHolder .bookImage.bookImageError::after {
+    transform: rotate(-45deg);
 }
 
 .textSegment {

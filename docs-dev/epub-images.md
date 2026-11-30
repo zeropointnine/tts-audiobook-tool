@@ -454,7 +454,7 @@ the JSON payload:
 
 | Container | Entry per image |
 |---|---|
-| MP4 / M4A / M4B | freeform `----` atom, mean `tts-audiobook-tool`, name = image id |
+| MP4 / M4A / M4B | ABR v6: one trailing `uuid` box with an index by image ID; v5: a freeform `----` atom per image |
 | FLAC | APPLICATION block (type 2) with application id `TTSA`, the UTF-8 image id, `0x00`, then the bytes; other players ignore it, whereas PICTURE blocks might show up as artwork |
 
 The JSON payload gets a top-level `images` overlay that indexes the flattened leaf
@@ -492,35 +492,50 @@ Format details are in the [ABR metadata spec](abr-metadata-spec.md#image-data).
   `AppMetadata.save_to_mp4` / `save_to_flac` write the blobs
   ([audio_meta_util.py](../tts_audiobook_tool/sound/audio_meta_util.py)).
 - The FLAC → AAC transcode (`TranscodeUtil.transcode_abr_flac_to_aac`) moves image
-  blocks to MP4 atoms along with the JSON.
+  bytes to the trailing MP4 box and updates the ABR version.
 - The `*.abr.metadata.json` debug sidecar shows the overlay only, not the bytes.
 
-mutagen orders MP4 freeform atoms by value size, so image atoms can come before the
-`audiobook-data` atom. The browser parser handles either order.
+### URL loading and hosting requirements
 
-### URL loading cost
+With ABR v6 MP4, `+faststart` still places `moov` ahead of the audio, but the image
+bytes and their index are in a box at the end. The player doesn't wait for that box
+before showing the text and starting audio. Generic remuxing may strip the private
+box; it is not required for playback.
 
-Exports use MP4 `+faststart`, so image atoms are part of `moov` at the start of the
-file, and the `<audio>` element downloads all of `moov` before playback starts. A file
-with many images therefore starts more slowly when loaded from a URL; local files are
-unaffected. This is stated in the player's "Load URL" help text (`header.js`) and in a
-console line at export when images are embedded (`concat_util.py`). A custom top-level
-box after `mdat` would avoid the cost, but remuxing drops unknown boxes, so it wasn't
-pursued.
+For HTTP(S) URL loading, the audiobook endpoint must honor byte-range requests with
+`206 Partial Content`. This is a player requirement for hosted files, not an ABR v6
+format requirement, and it does not apply to local files. CORS permissions, where
+needed, are separate from range support.
+
+Lack of range support is uncommon on typical static-file hosts, but it can happen
+with simple development servers (for example, Python's stock `http.server`) or custom
+download endpoints. Failure in that case is intentional: the player rejects a full-file
+`200 OK` rather than silently downloading the whole audiobook. The existing load error
+is sufficient; no dedicated user-facing message or full-download fallback is planned.
 
 ## Browser player
 
 ### Reading
 
-- `metadata-util.js` reads only the `mean`/`name` sub-atoms of `----` atoms (and the
-  header of FLAC APPLICATION blocks) and records each image payload's offset and
-  length, without reading the bytes.
-- `image-loader.js` loads images lazily, when they come within 1500 px of the viewport
-  (`IntersectionObserver`): object URLs from `File.slice` for local files, Range
-  requests through `RemoteFileLike` for URLs. Object URLs are revoked on file change
-  or reset.
-- Malformed overlay entries, and entries without a matching container entry, are
-  ignored. A file is never rejected because of its images.
+- For v6 MP4, `metadata-util.js` retains the JSON placements and sizes before it
+  knows the image locations. The player resolves the shared trailing index without
+  blocking text or audio. For legacy MP4 and FLAC it still reads image-entry headers
+  during metadata discovery, not the image payloads.
+- The image loader starts each image when its holder first comes within 1500 px of
+  the viewport, once the image location is known. Local files use `File.slice`;
+  HTTP(S) image bytes use range requests with the `fetch` hint `priority: "low"`.
+  Audio and metadata (including the image index) keep their default priority.
+- Several images can become eligible at once and their requests can overlap. The
+  player deliberately leaves scheduling to the browser: no app-level queue,
+  concurrency cap, reprioritization, or cancellation on scroll. Low priority is
+  a hint, not a guarantee of download order. On reset or book change, the loader
+  cancels pending image work and revokes object URLs.
+- Malformed overlay entries are ignored. A v6 MP4 image that is missing or fails to
+  load shows a small red × in its reserved space once approached. A file is never
+  rejected because of its images.
+- Loading space is untinted for local files. For URL images only, a delayed CSS
+  animation tints the area after 150 ms of waiting and disappears when the image
+  is ready or fails.
 
 ### Rendering
 
@@ -548,9 +563,10 @@ pursued.
   three lines between image and rule). The divider leaves out `<br>&nbsp;` after
   "after" images and the last `<br>` before the next entry's "before" images, so the
   image's margin is the one line of spacing on that side.
-- Space is reserved with `aspect-ratio` from `width` / `height`, so lazy loads don't
-  shift the layout or break auto-scroll to the playing segment. Tall images are
-  letterboxed at `max-height: 90vh`.
+- Images fill the available text width, upscaling if needed, unless doing so would
+  exceed `100vh`. In that case they render narrower and stay centered, preserving
+  their aspect ratio without letterboxing. Space is reserved before lazy loading
+  so layout and auto-scroll to the playing segment stay stable.
 - Loaded images get a white background, so transparent line art stays legible in the
   dark theme.
 - Section navigation (`navigation-panel.js`) scrolls a section's leading images into
@@ -606,11 +622,10 @@ pursued.
 - **Back-matter image pages** after the last chapter land at the start of the following
   kept section (eg "About J-Novel Club" on Rebuild World v5). Visually this is the same
   place as "after the last chapter"; only the section block differs.
-- **URL mode** never learns the true file size, so a truncated image read is detected
-  only after the download, by its length.
-- **Older players** reading a file with images: image atoms may come before the text
-  atom, and older parsers read every `----` atom in full. In URL mode that downloads all
-  images before the text. Local files are unaffected.
+- **URL mode** can learn the true size from `Content-Range` when exposed by CORS;
+  otherwise it checks the lengths of received image ranges.
+- **Older players** with a v5 version ceiling cannot read v6 exports. A v6 player can
+  still load older exports, though those formats don't get the v6 MP4 startup benefit.
 
 ## Future considerations: images that belong to neither section
 

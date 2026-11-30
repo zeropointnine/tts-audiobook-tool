@@ -100,12 +100,13 @@ APP_META_MP4_TAG = "audiobook-data"
 # - 4: preserves phrase subdivisions as nested text_segments lists
 # - 5: readers must ignore unrecognized fields (payload, text segment leaves,
 #      section descriptors) instead of rejecting the file
+# - 6: MP4 display image bytes live in a trailing UUID box, not in moov
 #
 # Bump this only when a reader must change to handle a file. Producer-side
 # changes to 'project_snapshot' contents — such as dropping 'dir_path' in
 # favor of the display-only 'source_dir_display' — are not version bumps:
 # no reader is required to treat those snapshots any differently.
-ABR_VERSION = 5
+ABR_VERSION = 6
 PROJECT_SPEC_VERSION = 5
 
 AAC_SUFFIXES = [".m4a", ".m4b", ".mp4"]

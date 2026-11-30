@@ -1,11 +1,14 @@
-"""ABR display images: JSON overlay, container storage (MP4 atoms / FLAC blocks) and export building."""
+"""ABR display images: JSON overlay, container storage (MP4 UUID / FLAC blocks) and export building."""
 
 from __future__ import annotations
 
 import io
 import json
 from pathlib import Path
+import struct
+from uuid import UUID
 
+from mutagen.mp4 import MP4, MP4FreeForm
 import numpy as np
 import pytest
 import soundfile as sf
@@ -15,7 +18,7 @@ from tts_audiobook_tool.app_types import EpubImageSize
 from tts_audiobook_tool.app_types.app_metadata import AbrImageBlob, AppMetadata, AppMetadataImage
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.timed_phrase import TimedPhrase
-from tts_audiobook_tool.constants import APP_META_MP4_MEAN
+from tts_audiobook_tool.constants import ABR_VERSION, APP_META_MP4_MEAN
 from tts_audiobook_tool.project_support.abr_images_util import make_abr_images
 from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
 
@@ -70,23 +73,115 @@ def test_malformed_overlay_entries_are_dropped_not_errors() -> None:
     assert isinstance(loaded, AppMetadata) and loaded.images == ()
 
 
-def test_mp4_image_atoms_round_trip_and_replace_previous(tmp_path: Path) -> None:
-    # Image atoms sit in moov (before mdat, with the text tag) and a re-save
-    # replaces rather than accumulates them. Atom order among freeform tags is
-    # mutagen's (by value size), so it is not asserted.
+IMAGE_UUID = UUID("9d15d235-e421-4bcf-aeda-db1bf46ce596").bytes
+
+
+def test_mp4_image_box_round_trip_and_replace_previous(tmp_path: Path) -> None:
+    # Verify the wire format independently of the Python image reader, then
+    # exercise keeping, replacing and explicitly clearing existing images.
     dest = tmp_path / "book.abr.m4a"
     jpg, png = image_bytes(), image_bytes("PNG")
-    blobs = [AbrImageBlob("img-0001", "image/jpeg", jpg), AbrImageBlob("img-0002", "image/png", png)]
+    blobs = [AbrImageBlob("img-0001", "image/jpeg", jpg), AbrImageBlob("img-ö", "image/png", png)]
     assert AppMetadata.save_to_mp4(make_meta((IMAGE,)), str(DEMO_M4A), str(dest), image_blobs=blobs) == ""
 
-    assert sorted(AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN)) == [("img-0001", jpg), ("img-0002", png)]
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-0001", jpg), ("img-ö", png)]
     data = dest.read_bytes()
-    assert data.find(b"audiobook-data") < data.find(b"mdat") and data.find(b"img-0001") < data.find(b"mdat")
+    start = data.index(IMAGE_UUID) - 8
+    size, kind, image_uuid, layout, index_size = struct.unpack_from(">I4s16sII", data, start)
+    assert (size, kind, image_uuid, layout) == (len(data) - start, b"uuid", IMAGE_UUID, 1)
+    assert data.find(b"audiobook-data") < data.find(b"mdat") < start
+    index_start = start + 32
+    index = json.loads(data[index_start:index_start + index_size].decode("utf-8"))
+    assert index == [["img-0001", 0, len(jpg)], ["img-ö", len(jpg), len(png)]]
+    assert data[index_start + index_size:] == jpg + png
+    tags = MP4(dest).tags
+    assert tags is not None and not any(key.startswith(f"----:{APP_META_MP4_MEAN}:img-") for key in tags)
     loaded = AppMetadata.load_from_file(str(dest))
-    assert loaded is not None and loaded.images == (IMAGE,)
+    assert loaded is not None and loaded.images == (IMAGE,) and loaded.version == ABR_VERSION == 6
 
+    assert AppMetadata.save_to_mp4(make_meta((IMAGE,)), str(dest)) == ""
+    assert dest.read_bytes().endswith(data[start:])
     assert AppMetadata.save_to_mp4(make_meta(), str(dest), image_blobs=[blobs[1]]) == ""
-    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-0002", png)]
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-ö", png)]
+    assert dest.read_bytes().count(IMAGE_UUID) == 1
+    assert AppMetadata.save_to_mp4(make_meta(), str(dest), image_blobs=[]) == ""
+    assert IMAGE_UUID not in dest.read_bytes()
+
+
+def test_mp4_legacy_images_migrate_without_affecting_other_tags(tmp_path: Path) -> None:
+    dest = tmp_path / "book.m4a"
+    dest.write_bytes(DEMO_M4A.read_bytes())
+    legacy = f"----:{APP_META_MP4_MEAN}:img-0001"
+    ordinary = "----:com.example:img-not-an-abr-image"
+    mp4 = MP4(dest)
+    mp4[legacy] = MP4FreeForm(b"abc")
+    mp4[ordinary] = MP4FreeForm(b"tag")
+    mp4.save()
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-0001", b"abc")]
+
+    assert AppMetadata.save_to_mp4(make_meta((IMAGE,)), str(dest)) == ""
+    tags = MP4(dest).tags
+    assert tags is not None and legacy not in tags and tags[ordinary] == [b"tag"]
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-0001", b"abc")]
+    assert IMAGE_UUID in dest.read_bytes()
+
+
+def test_mp4_extended_image_box_can_be_replaced_without_touching_foreign_uuid(tmp_path: Path) -> None:
+    # Use a small extended-size box to exercise the parser and replacement
+    # without allocating multigigabyte fixtures. The writer uses the same
+    # large-size header when the normal 32-bit size field overflows.
+    from tts_audiobook_tool.sound.abr_mp4_images import _uuid_header
+
+    assert _uuid_header(0xFFFFFFFF - 24) == struct.pack(">I4s16s", 0xFFFFFFFF, b"uuid", IMAGE_UUID)
+    assert _uuid_header(0x100000000 - 24) == struct.pack(">I4sQ16s", 1, b"uuid", 0x100000008, IMAGE_UUID)
+    dest = tmp_path / "book.m4a"
+    other = struct.pack(">I4s16s", 24, b"uuid", bytes(range(16)))
+    index = b'[["img-old",0,3]]'
+    payload = struct.pack(">II", 1, len(index)) + index + b"abc"
+    header = struct.pack(">I4sQ16s", 1, b"uuid", 32 + len(payload), IMAGE_UUID)
+    dest.write_bytes(DEMO_M4A.read_bytes() + other + header + payload)
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-old", b"abc")]
+    assert AppMetadata.save_to_mp4(
+        make_meta(), str(dest), image_blobs=[AbrImageBlob("img-new", "image/jpeg", b"xyz")],
+    ) == ""
+    assert other in dest.read_bytes() and b"img-old" not in dest.read_bytes()
+    assert AudioMetaUtil.get_mp4_images(str(dest), APP_META_MP4_MEAN) == [("img-new", b"xyz")]
+
+
+@pytest.mark.parametrize(("footer", "error_text"), [
+    (struct.pack(">I4s", 0, b"free"), "size-zero"),
+    (struct.pack(">I4s", 9, b"free"), "Invalid top-level"),
+    (struct.pack(">I4s16sI4s", 24, b"uuid", IMAGE_UUID, 8, b"free"), "must be the last"),
+])
+def test_unsafe_mp4_layout_keeps_existing_file(tmp_path: Path, footer: bytes, error_text: str) -> None:
+    # Appending to an EOF-sized box or truncating a nontrailing UUID could
+    # corrupt unrelated audio or metadata. A failed edit leaves no staging file.
+    dest = tmp_path / "book.m4a"
+    original = DEMO_M4A.read_bytes() + footer
+    dest.write_bytes(original)
+    error = AppMetadata.save_to_mp4(
+        make_meta(), str(dest), image_blobs=[AbrImageBlob("img-new", "image/jpeg", b"abc")],
+    )
+    assert error_text in error
+    assert dest.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [dest]
+
+
+@pytest.mark.parametrize(("image_id", "data", "error_text"), [
+    ("ü" * (1 << 19), b"abc", "exceeds 1 MiB"),
+    ("img-empty", b"", "is empty"),
+], ids=["oversized-index", "empty-image"])
+def test_invalid_mp4_image_index_leaves_destination_untouched(
+    tmp_path: Path, image_id: str, data: bytes, error_text: str,
+) -> None:
+    # An index that the reader cannot accept must not replace an existing destination.
+    dest = tmp_path / "book.m4a"
+    dest.write_bytes(b"existing")
+    error = AppMetadata.save_to_mp4(make_meta(), str(DEMO_M4A), str(dest), image_blobs=[
+        AbrImageBlob(image_id, "image/jpeg", data),
+    ])
+    assert error_text in error
+    assert dest.read_bytes() == b"existing"
 
 
 def test_flac_image_application_blocks_round_trip(tmp_path: Path) -> None:

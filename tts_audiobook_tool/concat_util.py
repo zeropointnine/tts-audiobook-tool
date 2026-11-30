@@ -476,7 +476,7 @@ class ConcatUtil:
         if abr_images.blobs:
             printt(
                 f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} image(s) for the browser player. "
-                "Local files are unaffected; when hosted as a URL, playback takes longer to start."
+                "This increases the exported file size."
             )
         app_meta = AppMetadata(
             timed_phrases=timed_phrases,

@@ -1,26 +1,27 @@
+import json
 from pathlib import Path
-from typing import cast
 import shutil
+import tempfile
+from typing import Sequence, cast
+
 import mutagen.mp4
 from mutagen.mp4 import MP4, MP4Tags, MP4FreeForm, AtomDataType
 from mutagen.flac import FLAC, FLACNoHeaderError, FLACVorbisError, MetadataBlock
 
 from tts_audiobook_tool.constants import *
 from tts_audiobook_tool.l import L
+from tts_audiobook_tool.sound.abr_mp4_images import make_image_box_prefix, read_images, scan_top_level
 from tts_audiobook_tool.util import *
 
 # ABR image storage (see docs-dev/abr-metadata-spec.md, "images"):
 # - FLAC: APPLICATION metadata block = application id + UTF-8 image id + NUL + image bytes
-# - MP4: freeform atom `----:<APP_META_MP4_MEAN>:<image id>`
+# - MP4: trailing UUID box; v5 used freeform tags `----:<APP_META_MP4_MEAN>:<image id>`
 FLAC_APPLICATION_BLOCK_CODE = 2
 FLAC_ABR_IMAGE_APPLICATION_ID = b"TTSA"
 # 24-bit FLAC metadata block length
 FLAC_MAX_BLOCK_SIZE = (1 << 24) - 1
 ABR_IMAGE_ID_PREFIX = "img-"
-_MP4_IMAGE_DATAFORMATS = {
-    "image/jpeg": AtomDataType.JPEG,
-    "image/png": AtomDataType.PNG,
-}
+_LEGACY_MP4_IMAGE_PREFIX = f"----:{APP_META_MP4_MEAN}:{ABR_IMAGE_ID_PREFIX}"
 
 
 class AudioMetaUtil:
@@ -142,19 +143,25 @@ class AudioMetaUtil:
 
     @staticmethod
     def get_mp4_images(path: str, mean: str) -> list[tuple[str, bytes]]:
-        """The ABR image atoms of an MP4 file as (id, bytes); empty on error."""
-        prefix = f"----:{mean}:{ABR_IMAGE_ID_PREFIX}"
+        """ABR images as (id, bytes); falls back to v5 tags, or empty on error."""
         try:
-            audio = MP4(path)
+            if mean == APP_META_MP4_MEAN:
+                with open(path, "rb") as file:
+                    box = scan_top_level(file).image_box
+                    if box is not None:
+                        return read_images(file, box)
+            return AudioMetaUtil._legacy_mp4_images(MP4(path).tags, mean)
         except Exception:
             return []
-        if audio.tags is None:
+
+    @staticmethod
+    def _legacy_mp4_images(tags: MP4Tags | None, mean: str) -> list[tuple[str, bytes]]:
+        if tags is None:
             return []
-        result: list[tuple[str, bytes]] = []
-        for key, values in audio.tags.items():
-            if key.startswith(prefix) and values:
-                result.append((key[len(f"----:{mean}:"):], bytes(values[0])))
-        return result
+        namespace = f"----:{mean}:"
+        prefix = namespace + ABR_IMAGE_ID_PREFIX
+        return [(key[len(namespace):], bytes(values[0])) for key, values in tags.items()
+                if key.startswith(prefix) and values]
 
     @staticmethod
     def get_mp4_metadata_tag(mp4_path: str, mean: str, tag: str) -> tuple[str, str]:
@@ -187,52 +194,97 @@ class AudioMetaUtil:
             tag: str,
             value: str,
             dest_path: str = "",
-            images: list[tuple[str, str, bytes]] | None = None,
     ) -> str:
-        """
-        Adds tag to pre-existing or to copied mp4 file.
-        `images` (id, mime, bytes), when not None, replaces the ABR image atoms.
-        Note: mutagen orders freeform atoms by value size, so image atoms may
-        precede the text tag in the file; readers must not assume an order.
-        Returns error string on fail
-        """
-
-        tag_key = f"----:{mean}:{tag}"
-
+        """Adds a raw UTF-8 freeform tag to an existing or copied MP4."""
         try:
-            utf8_bytes = value.encode('utf-8')
-        except UnicodeEncodeError as e:
-            return make_error_string(e)
-
-        try:
-            file_to_modify = dest_path if dest_path else src_path
+            utf8_bytes = value.encode("utf-8")
+            file_to_modify = dest_path or src_path
             if dest_path and src_path != dest_path:
                 shutil.copy2(src_path, dest_path)
             mp4 = MP4(file_to_modify)
+            AudioMetaUtil._set_mp4_freeform(mp4, mean, tag, utf8_bytes)
+            mp4.save(file_to_modify)
         except mutagen.mp4.MP4StreamInfoError as e:
             return f"Couldn't open mp4 file with mutagen: {e}"
         except FileNotFoundError:
             return f"File not found: {src_path}"
+        except Exception as e:
+            return make_error_string(e)
+        return ""
 
+    @staticmethod
+    def _set_mp4_freeform(mp4: MP4, mean: str, tag: str, value: bytes) -> None:
         if mp4.tags is None:
             mp4.add_tags()
-
         tags = cast(MP4Tags, mp4.tags)
-        if images is not None:
-            image_prefix = f"----:{mean}:{ABR_IMAGE_ID_PREFIX}"
-            for key in [key for key in tags.keys() if key.startswith(image_prefix)]:
-                del tags[key]
-        tags[tag_key] = MP4FreeForm(utf8_bytes, dataformat=AtomDataType.UTF8)
-        for image_id, mime, data in images or []:
-            dataformat = _MP4_IMAGE_DATAFORMATS.get(mime, AtomDataType.IMPLICIT)
-            tags[f"----:{mean}:{image_id}"] = MP4FreeForm(data, dataformat=dataformat)
-        mp4.save(file_to_modify)
+        tags[f"----:{mean}:{tag}"] = MP4FreeForm(value, dataformat=AtomDataType.UTF8)
 
+    @staticmethod
+    def set_mp4_abr_metadata(
+            src_path: str,
+            value: str,
+            dest_path: str = "",
+            images: Sequence[tuple[str, bytes]] | None = None,
+    ) -> str:
+        """Write ABR metadata and replace images, or preserve them when omitted."""
+        stage: Path | None = None
         try:
-            mp4.save()
-        except Exception as e:
-            return f"{e}"
+            payload = json.loads(value)
+            if not isinstance(payload, dict):
+                raise ValueError("ABR metadata must be a JSON object")
+            version = payload.get("version", 1)
+            if type(version) is not int or version < 1:
+                raise ValueError("Invalid ABR metadata version")
+            if version < ABR_VERSION:
+                payload["version"] = ABR_VERSION
+                value = json.dumps(payload)
+            utf8_bytes = value.encode("utf-8")
+            prefix = make_image_box_prefix(images) if images else b""
 
+            # Stage the entire edit, so failure cannot lose the old tags or
+            # image box (especially when updating an existing file in place).
+            target = Path(dest_path or src_path).resolve()
+            fd, stage_name = tempfile.mkstemp(dir=target.parent, prefix=".abr-", suffix=".mp4")
+            stage = Path(stage_name)
+            os.close(fd)
+            shutil.copy2(src_path, stage)
+            with stage.open("r+b") as file:
+                layout = scan_top_level(file)
+                if images is not None and layout.image_box is not None:
+                    file.truncate(layout.image_box.start)
+
+            mp4 = MP4(stage)
+            if images is None and layout.image_box is None:
+                images = AudioMetaUtil._legacy_mp4_images(mp4.tags, APP_META_MP4_MEAN)
+                if images:
+                    prefix = make_image_box_prefix(images)
+            if mp4.tags is not None:
+                for key in list(mp4.tags):
+                    if key.startswith(_LEGACY_MP4_IMAGE_PREFIX):
+                        del mp4.tags[key]
+            AudioMetaUtil._set_mp4_freeform(mp4, APP_META_MP4_MEAN, APP_META_MP4_TAG, utf8_bytes)
+            mp4.save(stage)
+
+            if images:
+                with stage.open("r+b") as file:
+                    layout = scan_top_level(file)
+                    if layout.ends_with_size_zero:
+                        raise ValueError("Cannot append ABR images after a size-zero MP4 box")
+                    if layout.image_box is not None:
+                        raise ValueError("Cannot append a duplicate ABR image box")
+                    file.seek(layout.eof)
+                    file.write(prefix)
+                    for _, data in images:
+                        file.write(data)
+            os.replace(stage, target)
+        except Exception as e:
+            return make_error_string(e)
+        finally:
+            if stage is not None:
+                try:
+                    stage.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return ""
 
     @staticmethod

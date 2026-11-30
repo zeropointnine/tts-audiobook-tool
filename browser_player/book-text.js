@@ -12,7 +12,7 @@ class BookText {
     //  With extra controller layer on top as a new class maybe.
 
     // Height limit of embedded images (matches .bookImage max-height in main.css)
-    static IMAGE_MAX_HEIGHT = "90vh";
+    static IMAGE_MAX_HEIGHT = "100vh";
 
     /**
      * @param {Object} config - Configuration object
@@ -772,9 +772,9 @@ class BookText {
         const holder = document.createElement("span");
         holder.className = "bookImage";
         holder.dataset.imageId = image.id;
-        holder.style.width = `${image.width}px`;
-        // Narrow enough that the height limit (see main.css) keeps the aspect
-        // ratio, so the image fills the holder without letterboxing
+        holder.style.width = "100%";
+        // Fill the text width even for small images, but narrow tall images so
+        // they stay under the height limit without letterboxing.
         holder.style.maxWidth = `min(100%, calc(${BookText.IMAGE_MAX_HEIGHT} * ${image.width} / ${image.height}))`;
         holder.style.aspectRatio = `${image.width} / ${image.height}`;
 
@@ -793,15 +793,24 @@ class BookText {
             return;
         }
         for (const { holder, img, image } of this.imageHolders) {
+            const finish = (loaded) => {
+                holder.classList.remove("bookImageLoading");
+                holder.classList.add(loaded ? "bookImageLoaded" : "bookImageError");
+            };
             this.imageLoader.observe(holder, image, (url) => {
-                if (url) {
-                    img.addEventListener("error", () => holder.classList.add("bookImageError"), { once: true });
-                    img.addEventListener("load", () => holder.classList.add("bookImageLoaded"), { once: true });
-                    img.src = url;
-                } else {
-                    holder.classList.add("bookImageError");
+                if (!url) {
+                    finish(false);
+                    return;
                 }
-            });
+                if (typeof img.decode === "function") {
+                    img.src = url;
+                    img.decode().then(() => finish(true), () => finish(false));
+                } else {
+                    img.addEventListener("load", () => finish(true), { once: true });
+                    img.addEventListener("error", () => finish(false), { once: true });
+                    img.src = url;
+                }
+            }, () => holder.classList.add("bookImageLoading"));
         }
     }
 

@@ -7,61 +7,79 @@ class MetadataUtil {
     // Highest ABR metadata spec version this player understands. Files
     // declaring a newer version are rejected before any field validation.
     // Unrecognized fields are ignored, as ABR v5 requires of readers.
-    static MAX_SUPPORTED_ABR_VERSION = 5;
+    static MAX_SUPPORTED_ABR_VERSION = 6;
+
+    // The end of the top-level box that held the v6 text tag. Trailing image
+    // discovery starts here and is not part of loading the playable metadata.
+    static #imageScanStarts = new WeakMap();
+
+    static async openUrlSource(url, base = globalThis.document?.baseURI) {
+        const resolved = new URL(url, base);
+        if (resolved.protocol !== "file:") {
+            return new RemoteFileLike(url);
+        }
+        // Local file responses may be 200 even when sent a Range header.
+        // Open once and let metadata and images use Blob slices instead.
+        const response = await fetch(resolved.href);
+        if (!response.ok) {
+            throw new Error(`Could not open local file: ${response.status}`);
+        }
+        return response.blob();
+    }
 
     static async loadAppMetadata(file, url) {
+        let rawMetadata;
+        let parseError;
+        const parseTextTag = (value) => {
+            try {
+                rawMetadata = JSON.parse(value);
+            } catch (error) {
+                parseError = error;
+            }
+            // v6 MP4 images are not in freeform tags. Future versions will be
+            // rejected, so also avoid looking for any more freeform tags there.
+            return !!parseError || (Number.isInteger(rawMetadata?.version) && rawMetadata.version >= 6);
+        };
 
-        const FLAC_FIELD = "TTS_AUDIOBOOK_TOOL"
-        const MP4_MEAN = "tts-audiobook-tool"
-        const MP4_TAG = "audiobook-data"
-
-        if (url) {
-            // Create File-like adapter
-            file = new RemoteFileLike(url)
-        }
-
-        // Read "abr" metadata (json string), plus embedded image entry locations
-        let tagValue = null;
-        let imageLocations = new Map();
+        let entries;
+        let isFlac;
         try {
-            const isFlac = url ? url.toLowerCase().endsWith("flac") : file.name.toLowerCase().endsWith("flac");
-            const entries = isFlac
-                ? await MetadataUtil.readFlacEntries(file, FLAC_FIELD)
-                // Will assume is mp4/m4a
-                : await MetadataUtil.readMp4Entries(file, MP4_MEAN, MP4_TAG);
-            tagValue = entries.value;
-            imageLocations = entries.images;
+            if (!file && url) {
+                file = await MetadataUtil.openUrlSource(url);
+            }
+            isFlac = /\.flac(?:[?#]|$)/i.test(url || file.url || file.name);
+            entries = isFlac
+                ? await MetadataUtil.readFlacEntries(file, "TTS_AUDIOBOOK_TOOL")
+                : await MetadataUtil.readMp4Entries(file, "tts-audiobook-tool", "audiobook-data", parseTextTag);
         } catch (error) {
             return "Error parsing data:" + error;
-        } finally {
-            // "Closing the file stream" is handled by the browser implicitly
-            // when the File/Blob objects are no longer referenced and garbage collected.
-            // There's no explicit close() method for File objects in the browser.
         }
-        if (!tagValue) {
+        if (!entries.value) {
             return "File has no ABR metadata";
         }
-
-        // Parse json, validate
-        let o;
-        try {
-            o = JSON.parse(tagValue)
-        } catch (e) {
-            return "Couldn't parse metadata: " + e
+        if (isFlac) {
+            parseTextTag(entries.value);
         }
-        if (!o) {
-            return "Couldn't parse metadata"
+        if (parseError) {
+            return "Couldn't parse metadata: " + parseError;
         }
 
-        return MetadataUtil.normalizeAppMetadata(o, imageLocations)
+        const trailingImages = !isFlac && rawMetadata?.version === 6;
+        const metadata = MetadataUtil.normalizeAppMetadata(rawMetadata,
+            trailingImages ? null : entries.images, { trailingImages });
+        if (trailingImages && typeof metadata !== "string" && metadata.images.length) {
+            MetadataUtil.#imageScanStarts.set(metadata, entries.scanStart);
+        }
+        return metadata;
     }
 
     /**
      * @param {Object} rawMetadata - parsed ABR JSON payload
-     * @param {Map|Object|null} imageLocations - container image entries,
-     *     id -> {offset, length}. Overlay images without an entry are dropped.
+     * @param {Map|Object|null} imageLocations - container image entries, id -> {offset, length}
+     * @param {Object} options - v6 MP4 placements precede their byte locations
      */
-    static normalizeAppMetadata(rawMetadata, imageLocations = null) {
+    static normalizeAppMetadata(rawMetadata, imageLocations = null,
+        { trailingImages = false } = {}) {
 
         if (!rawMetadata || typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {
             return "Couldn't parse metadata"
@@ -103,7 +121,7 @@ class MetadataUtil {
         let images = [];
         try {
             const overlay = MetadataUtil.normalizeImageOverlay(rawMetadata["images"], textSegments.length);
-            images = MetadataUtil.joinImageLocations(overlay, imageLocations);
+            images = trailingImages ? overlay : MetadataUtil.joinImageLocations(overlay, imageLocations);
         } catch (error) {
             // Never reject the file because of images
             console.warn("Ignoring malformed image metadata", error);
@@ -415,26 +433,26 @@ class MetadataUtil {
      *
      * Returns { value: string|null, images: Map<id, {offset, length}> }, or throws.
      */
-    static async readMp4Entries(file, targetMean, targetTagName) {
+    static async readMp4Entries(file, targetMean, targetTagName, stopAfterValue = null) {
 
         const reader = new MetadataByteReader(file);
         const textDecoder = new TextDecoder('utf-8');
         const CONTAINER_ATOMS = new Set(["moov", "udta", "meta", "ilst"]);
-        const state = { value: null, images: new Map(), done: false };
+        const state = { value: null, images: new Map(), done: false, scanStart: null };
 
-        async function parseFreeformAtom(contentStart, contentEnd) {
+        async function parseFreeformAtom(contentStart, contentEnd, topLevelEnd) {
             const contentSize = contentEnd - contentStart;
             if (contentSize <= 0) {
                 return;
             }
-            let head = await reader.read(contentStart, Math.min(contentSize, MetadataUtil.FREEFORM_HEAD_SIZE));
+            let head = await reader.read(contentStart, Math.min(contentSize, MetadataUtil.FREEFORM_HEAD_SIZE), topLevelEnd);
             let parsed = MetadataUtil.parseFreeformHead(head, contentSize, textDecoder);
             if (parsed.needBytes) {
                 // Headers don't fit the default head; retry once with a bounded larger read
                 if (parsed.needBytes > MetadataUtil.FREEFORM_HEAD_MAX_SIZE) {
                     return;
                 }
-                head = await reader.read(contentStart, parsed.needBytes);
+                head = await reader.read(contentStart, parsed.needBytes, topLevelEnd);
                 parsed = MetadataUtil.parseFreeformHead(head, contentSize, textDecoder);
                 if (parsed.needBytes) {
                     return;
@@ -451,65 +469,54 @@ class MetadataUtil {
                 const typeIndicator = parsed.data.typeIndicator;
                 const isUtf8 = (typeIndicator >> 24) === 1 || typeIndicator === 1;
                 if (state.value === null && isUtf8 && payloadLength >= 0) {
-                    const bytes = await reader.read(payloadOffset, payloadLength);
+                    const bytes = await reader.read(payloadOffset, payloadLength, topLevelEnd);
                     state.value = textDecoder.decode(bytes);
+                    if (stopAfterValue?.(state.value)) {
+                        state.done = true;
+                        state.scanStart = topLevelEnd;
+                    }
                 }
             } else if (payloadLength > 0 && !state.images.has(parsed.name)) {
                 state.images.set(parsed.name, { offset: payloadOffset, length: payloadLength });
             }
         }
 
-        async function parseAtoms(start, end, path) {
+        async function parseAtoms(start, end, topLevelEnd = null) {
             let offset = start;
-            while (!state.done && offset + 8 <= end && offset + 8 <= file.size) {
-                const header = await reader.read(offset, 16);
-                if (header.byteLength < 8) {
-                    console.debug(`parseAtoms: insufficient data for atom header at offset ${offset}. Path: ${path.join('/')}`);
+            while (!state.done && offset + 8 <= Math.min(end, file.size)) {
+                // At top level, only read the header: read-ahead could pull in
+                // mdat payload or even the trailing images in a small file.
+                const atom = await MetadataUtil.readMp4Header(
+                    (at, length) => reader.read(at, length, topLevelEnd ?? at + length),
+                    offset, Math.min(end, file.size), textDecoder);
+                if (!atom) {
                     break;
                 }
-                const headerView = new DataView(header.buffer, header.byteOffset, header.byteLength);
-                let atomSize = headerView.getUint32(0, false); // Big-endian
-                const atomType = textDecoder.decode(header.subarray(4, 8));
-                let headerSize = 8;
-
-                if (atomSize === 1) { // 64-bit size
-                    if (header.byteLength < 16) {
-                        break;
-                    }
-                    // Assume sizes fit in Number.MAX_SAFE_INTEGER
-                    atomSize = Number(headerView.getBigUint64(8, false));
-                    headerSize = 16;
-                } else if (atomSize === 0) { // Atom extends to end of enclosing scope
-                    atomSize = end - offset;
-                }
-                if (atomSize < headerSize) {
-                    throw new Error(`Invalid atom size ${atomSize} for type ${atomType} at offset ${offset}. Path: ${path.join('/')}`);
-                }
-
+                const { type, size, headerSize } = atom;
                 let contentStart = offset + headerSize;
-                const contentEnd = Math.min(offset + atomSize, end, file.size);
+                const contentEnd = Math.min(offset + size, end, file.size);
+                const readAheadEnd = topLevelEnd ?? contentEnd;
 
-                if (atomType === "----") {
-                    await parseFreeformAtom(contentStart, contentEnd);
-                } else if (CONTAINER_ATOMS.has(atomType)) {
-                    if (atomType === 'meta') {
+                if (type === "----") {
+                    await parseFreeformAtom(contentStart, contentEnd, readAheadEnd);
+                } else if (CONTAINER_ATOMS.has(type)) {
+                    if (type === 'meta') {
                         // The 'meta' atom has a 4-byte version/flags field after the type
                         contentStart += 4;
                     }
-                    await parseAtoms(contentStart, contentEnd, [...path, atomType]);
-                    if (atomType === "ilst") {
-                        // All tags (text and images) live in this ilst; no need to scan further
+                    await parseAtoms(contentStart, contentEnd, readAheadEnd);
+                    if (type === "ilst") {
+                        // All legacy tags live in this ilst; no need to scan further.
                         state.done = true;
                     }
                 }
                 // else, skip unknown/uninteresting atom content
-
-                offset += atomSize;
+                offset += size;
             }
         }
 
         try {
-            await parseAtoms(0, file.size, []);
+            await parseAtoms(0, file.size);
         } catch (error) {
             // Never reject a file over trouble past its text tag (eg image entries)
             if (state.value === null) {
@@ -517,7 +524,132 @@ class MetadataUtil {
             }
             console.warn("Stopped MP4 tag scan early", error);
         }
-        return { value: state.value, images: state.images };
+        return { value: state.value, images: state.images, scanStart: state.scanStart };
+    }
+
+    static async readMp4Header(read, offset, end, textDecoder) {
+        if (end - offset < 8) {
+            return null;
+        }
+        const header = await read(offset, 8);
+        if (header.byteLength !== 8) {
+            return null;
+        }
+        let size = new DataView(header.buffer, header.byteOffset, 8).getUint32(0, false);
+        const type = textDecoder.decode(header.subarray(4, 8));
+        let headerSize = 8;
+        const extendsToEnd = size === 0;
+        if (size === 1) {
+            headerSize = 16;
+            if (end - offset < headerSize) {
+                return null;
+            }
+            const extended = await read(offset + 8, 8);
+            if (extended.byteLength !== 8) {
+                return null;
+            }
+            size = Number(new DataView(extended.buffer, extended.byteOffset, 8).getBigUint64(0, false));
+        } else if (extendsToEnd) {
+            size = end - offset;
+        }
+        if (size < headerSize || !Number.isSafeInteger(offset + size)) {
+            throw new Error(`Invalid MP4 box size ${size} for type ${type} at offset ${offset}`);
+        }
+        return { type, size, headerSize, extendsToEnd };
+    }
+
+    static #IMAGE_UUID = new Uint8Array([
+        0x9d, 0x15, 0xd2, 0x35, 0xe4, 0x21, 0x4b, 0xcf,
+        0xae, 0xda, 0xdb, 0x1b, 0xf4, 0x6c, 0xe5, 0x96,
+    ]);
+    static #MAX_IMAGE_INDEX_BYTES = 1024 * 1024;
+    static #MAX_TRAILING_BOXES = 1024;
+
+    /**
+     * Resolve v6 MP4 image locations for metadata returned by loadAppMetadata.
+     * Call after rendering the text, with the same source. Returns absolute
+     * byte locations keyed by overlay image id, or null when unavailable.
+     * Range I/O and cancellation errors can reject this optional operation.
+     */
+    static async resolveAppMetadataImages(file, metadata, { signal } = {}) {
+        let offset = MetadataUtil.#imageScanStarts.get(metadata);
+        if (!Number.isSafeInteger(offset)) {
+            return null;
+        }
+        const read = async (at, length) => {
+            signal?.throwIfAborted();
+            const buffer = typeof file.readRange === "function"
+                ? await file.readRange(at, at + length, { signal })
+                : await file.slice(at, at + length).arrayBuffer();
+            signal?.throwIfAborted();
+            return new Uint8Array(buffer);
+        };
+        const decoder = new TextDecoder('utf-8');
+        for (let i = 0; i < MetadataUtil.#MAX_TRAILING_BOXES; i++) {
+            const box = await MetadataUtil.readMp4Header(read, offset, file.size, decoder);
+            if (!box || box.extendsToEnd || offset + box.size > file.size) {
+                break;
+            }
+            const end = offset + box.size;
+            const uuidStart = offset + box.headerSize;
+            if (box.type === "uuid" && end - uuidStart >= 16) {
+                const uuid = await read(uuidStart, 16);
+                if (uuid.length === 16 && uuid.every((byte, j) => byte === MetadataUtil.#IMAGE_UUID[j])) {
+                    return MetadataUtil.readMp4ImageIndex(read, uuidStart + 16, end, metadata.images);
+                }
+            }
+            // In particular, seek over mdat without reading any of its body.
+            offset = end;
+        }
+        return null;
+    }
+
+    static async readMp4ImageIndex(read, offset, end, images) {
+        if (end - offset < 8) {
+            return null;
+        }
+        const header = await read(offset, 8);
+        if (header.byteLength !== 8) {
+            return null;
+        }
+        const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+        const layoutVersion = view.getUint32(0, false);
+        const indexSize = view.getUint32(4, false);
+        const indexStart = offset + 8;
+        if (layoutVersion !== 1 || !indexSize || indexSize > MetadataUtil.#MAX_IMAGE_INDEX_BYTES
+            || indexSize > end - indexStart) {
+            return null;
+        }
+        const bytes = await read(indexStart, indexSize);
+        if (bytes.length !== indexSize) {
+            return null;
+        }
+        let entries;
+        try {
+            entries = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        } catch {
+            return null;
+        }
+        if (!Array.isArray(entries)) {
+            return null;
+        }
+        const locations = new Map();
+        const wanted = new Set(images.map(({ id }) => id));
+        const imageStart = indexStart + indexSize;
+        const imageBytes = end - imageStart;
+        for (const entry of entries) {
+            if (!Array.isArray(entry) || entry.length !== 3) {
+                continue;
+            }
+            const [id, relativeOffset, length] = entry;
+            if (!wanted.has(id) || locations.has(id)
+                || !Number.isSafeInteger(relativeOffset) || relativeOffset < 0 || relativeOffset > imageBytes
+                || !Number.isSafeInteger(length) || length <= 0 || length > imageBytes - relativeOffset) {
+                continue;
+            }
+            locations.set(id, { offset: imageStart + relativeOffset, length });
+        }
+        return locations.size ? locations : null;
     }
 
     static FREEFORM_HEAD_SIZE = 1024;
@@ -768,11 +900,11 @@ class MetadataByteReader {
         this.readCount = 0;
     }
 
-    async read(offset, length) {
+    async read(offset, length, readAheadEnd = Infinity) {
         if (offset < 0 || length < 0) {
             throw new Error(`Invalid read: offset ${offset}, length ${length}`);
         }
-        const size = this.file.size;
+        const size = Math.min(this.file.size, readAheadEnd);
         if (offset >= size || length === 0) {
             return new Uint8Array(0);
         }
@@ -800,10 +932,8 @@ class MetadataByteReader {
 /**
  * Adapter to use urls like Files.
  *
- * For compatibility reasons, it has a "size" property, but is spurious (returns max int).
- * This is done to prevent triggering elevated CORS-related requirements
- * (which happens when you make a header request for file size).
- * It is the responsibility of the client to take account of this limitation, basically.
+ * The size starts as an upper bound; it is learned from Content-Range when
+ * exposed by CORS. No preliminary HEAD request is needed.
  */
 class RemoteFileLike {
 
@@ -812,23 +942,77 @@ class RemoteFileLike {
         this.size = Number.MAX_SAFE_INTEGER;
     }
 
-    slice(start = 0, end = this.size) {
-        return new RemoteBlob(this, start, end);
+    slice(start = 0, end = Infinity, options) {
+        return new RemoteBlob(this, start, end, options);
     }
 
-    async readRange(start, end) {
-        // end === Infinity or > real length → turn into open-range request
-        const rangeVal = end === Infinity || end === this.size
-            ? `bytes=${start}-`
-            : `bytes=${start}-${end - 1}`;
-
-        const res = await fetch(this.url, { headers: { Range: rangeVal } });
-        if (!res.ok) {
-            // 416 can happen when start is past EOF; treat as empty
-            if (res.status === 416) return new ArrayBuffer(0);
-            throw new Error(`Range request failed: ${res.status}`);
+    async readRange(start, end = Infinity, { signal, priority } = {}) {
+        signal?.throwIfAborted();
+        if (!Number.isSafeInteger(start) || start < 0
+            || (end !== Infinity && (!Number.isSafeInteger(end) || end < 0))) {
+            throw new Error(`Invalid byte range: ${start}-${end}`);
         }
-        return res.arrayBuffer();
+        if (this.size !== Number.MAX_SAFE_INTEGER) {
+            end = Math.min(end, this.size);
+        }
+        if (start >= end) {
+            return new ArrayBuffer(0);
+        }
+        const rangeVal = end === Infinity ? `bytes=${start}-` : `bytes=${start}-${end - 1}`;
+        const res = await fetch(this.url, { headers: { Range: rangeVal }, signal, priority });
+        const cancelBody = () => { void res.body?.cancel().catch(() => {}); };
+        const rejectRange = (message) => {
+            cancelBody();
+            throw new Error(message);
+        };
+        // Do not consume a 200 body: it may be the entire audiobook.
+        if (res.status !== 206 && res.status !== 416) {
+            rejectRange(`Range request failed: expected HTTP 206, got ${res.status}`);
+        }
+        const contentRange = res.headers.get("Content-Range");
+        const matchesSize = (size) => Number.isSafeInteger(size)
+            && (this.size === Number.MAX_SAFE_INTEGER || this.size === size);
+        if (res.status === 416) {
+            if (contentRange !== null) {
+                const match = /^bytes \*\/(\d+)$/i.exec(contentRange);
+                const size = match ? Number(match[1]) : NaN;
+                if (!matchesSize(size) || start < size) {
+                    rejectRange("Invalid Content-Range for HTTP 416");
+                }
+                this.size = size;
+            }
+            cancelBody();
+            return new ArrayBuffer(0);
+        }
+        let expectedLength;
+        let size;
+        if (contentRange !== null) {
+            const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(contentRange);
+            if (!match) {
+                rejectRange("Malformed Content-Range for HTTP 206");
+            }
+            const first = Number(match[1]);
+            const last = Number(match[2]);
+            size = match[3] === "*" ? undefined : Number(match[3]);
+            const knownSize = size ?? this.size;
+            if (first !== start || !Number.isSafeInteger(last + 1) || last < first || last >= end
+                || (size !== undefined && !matchesSize(size))
+                || (knownSize !== Number.MAX_SAFE_INTEGER && last + 1 !== Math.min(end, knownSize))) {
+                rejectRange("Content-Range does not match the requested byte range");
+            }
+            expectedLength = last - first + 1;
+        } else if (this.size !== Number.MAX_SAFE_INTEGER) {
+            expectedLength = end - start;
+        }
+        const buffer = await res.arrayBuffer();
+        if (!buffer.byteLength || buffer.byteLength > end - start
+            || (expectedLength !== undefined && buffer.byteLength !== expectedLength)) {
+            throw new Error("HTTP 206 body length does not match the byte range");
+        }
+        if (size !== undefined) {
+            this.size = size;
+        }
+        return buffer;
     }
 }
 
@@ -836,14 +1020,15 @@ class RemoteFileLike {
  * RemoteFileLike helper class
  */
 class RemoteBlob {
-    constructor(remote, start, end) {
+    constructor(remote, start, end, options) {
         this.remote = remote;
         this.start = Math.max(0, start);
         this.end = end;
+        this.options = options;
     }
 
     async arrayBuffer() {
-        return this.remote.readRange(this.start, this.end);
+        return this.remote.readRange(this.start, this.end, this.options);
     }
 
     async text() {

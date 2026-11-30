@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import av
@@ -11,7 +12,7 @@ import soundfile as sf
 
 from audio_fixture_support import assert_no_handles, dominant_frequency, sine, write_encoded
 from tts_audiobook_tool.app_support.interrupts import Interrupts
-from tts_audiobook_tool.constants import APP_META_FLAC_FIELD, APP_META_MP4_MEAN, APP_META_MP4_TAG
+from tts_audiobook_tool.constants import ABR_VERSION, APP_META_FLAC_FIELD, APP_META_MP4_MEAN, APP_META_MP4_TAG
 from tts_audiobook_tool.menus import tools_menu
 from tts_audiobook_tool.sound import audio_convert, play_sound_util
 from tts_audiobook_tool.sound.audio_convert import choose_output_format
@@ -128,12 +129,14 @@ def test_concatenation_cancel_removes_partial_output(tmp_path: Path, monkeypatch
     assert_no_handles(*tmp_path.iterdir())
 
 
-def test_abr_flac_to_aac_keeps_app_metadata(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 99])
+def test_abr_flac_to_aac_keeps_app_metadata(tmp_path: Path, version: int) -> None:
+    # Even without images, upgrade known ABR versions and preserve future JSON verbatim.
     folder = tmp_path / "Ausgabe ü"
     folder.mkdir()
     flac = folder / "book.abr.flac"
     sf.write(str(flac), np.stack([sine(440, 48000, 2.0)] * 2, axis=1), 48000, subtype="PCM_16")
-    app_data = '{"version": 1, "text": "' + "x" * 5000 + '"}'
+    app_data = json.dumps({"version": version, "text": "x" * 5000}, indent=2)
     assert AudioMetaUtil.set_flac_custom_metadata_field(str(flac), APP_META_FLAC_FIELD, app_data) == ""
 
     m4a_path, error = TranscodeUtil.transcode_abr_flac_to_aac(str(flac), kbps=64)
@@ -141,7 +144,10 @@ def test_abr_flac_to_aac_keeps_app_metadata(tmp_path: Path) -> None:
     assert error == ""
     assert m4a_path == str(flac.with_suffix(".m4a"))
     value, tag_error = AudioMetaUtil.get_mp4_metadata_tag(m4a_path, APP_META_MP4_MEAN, APP_META_MP4_TAG)
-    assert tag_error == "" and value == app_data
+    assert tag_error == ""
+    assert json.loads(value) == {"version": max(version, ABR_VERSION), "text": "x" * 5000}
+    if version > ABR_VERSION:
+        assert value == app_data
     with av.open(m4a_path) as container:
         stream = container.streams.audio[0]
         assert (stream.codec_context.name, stream.rate, stream.channels) == ("aac", 48000, 2)
@@ -150,19 +156,24 @@ def test_abr_flac_to_aac_keeps_app_metadata(tmp_path: Path) -> None:
     assert_no_handles(flac, m4a_path)
 
 
-def test_abr_flac_to_aac_carries_image_blocks_to_mp4_atoms(tmp_path: Path) -> None:
-    # ABR image bytes move from FLAC APPLICATION blocks to MP4 freeform atoms
+def test_abr_flac_to_aac_carries_image_blocks_to_mp4_uuid(tmp_path: Path) -> None:
+    # Preserve the image overlay and bytes while moving them to the new container layout.
     flac = tmp_path / "book.abr.flac"
     sf.write(str(flac), sine(440, 48000, 0.5), 48000, subtype="PCM_16")
     jpeg = b"\xff\xd8\xff\xe0" + b"j" * 100
+    overlay = [{"id": "img-0001", "position": "before", "leaf_index": 0}]
     assert AudioMetaUtil.set_flac_custom_metadata_field(
-        str(flac), APP_META_FLAC_FIELD, '{"version": 5}', images=[("img-0001", jpeg)]
+        str(flac), APP_META_FLAC_FIELD, json.dumps({"version": 5, "images": overlay}),
+        images=[("img-0001", jpeg)],
     ) == ""
 
     m4a_path, error = TranscodeUtil.transcode_abr_flac_to_aac(str(flac), kbps=64)
 
     assert error == ""
     assert AudioMetaUtil.get_mp4_images(m4a_path, APP_META_MP4_MEAN) == [("img-0001", jpeg)]
+    value, tag_error = AudioMetaUtil.get_mp4_metadata_tag(m4a_path, APP_META_MP4_MEAN, APP_META_MP4_TAG)
+    assert tag_error == "" and json.loads(value) == {"version": ABR_VERSION, "images": overlay}
+    assert Path(m4a_path).read_bytes().endswith(jpeg)
     assert_no_handles(flac, m4a_path)
 
 

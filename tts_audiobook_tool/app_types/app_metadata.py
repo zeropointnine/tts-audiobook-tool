@@ -371,15 +371,13 @@ class AppMetadata(NamedTuple):
     ) -> str:
         """
         Returns error string on fail.
-        `image_blobs`, when not None, replaces the file's ABR image atoms.
+        `image_blobs`, when not None, replaces the file's ABR image box.
         """
         string = app_meta.to_json_string()
-        error = AudioMetaUtil.set_mp4_metadata_tag(
+        error = AudioMetaUtil.set_mp4_abr_metadata(
             src_path=src_path,
-            mean=APP_META_MP4_MEAN,
-            tag=APP_META_MP4_TAG,
             value=string,
             dest_path=dest_path,
-            images=None if image_blobs is None else [(blob.id, blob.mime, blob.data) for blob in image_blobs],
+            images=None if image_blobs is None else [(blob.id, blob.data) for blob in image_blobs],
         )
         return error

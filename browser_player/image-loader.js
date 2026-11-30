@@ -15,21 +15,42 @@ class ImageLoader {
     static ROOT_MARGIN = "1500px 0px";
 
     source = null;
+    controller = null;
+    locations = null;
     observer = null;
-    pending = new Map(); // observed element -> { image, apply }
+    pending = new Map(); // observed element -> { image, apply, onRemoteLoad }
     objectUrls = new Set();
     generation = 0;
 
     /**
      * @param {File|RemoteFileLike|null} source - the audiobook file the images live in
+     * @param {Function|null} resolveLocations - optional shared trailing-box lookup
      */
-    setSource(source) {
+    setSource(source, resolveLocations = null) {
         this.reset();
         this.source = source || null;
+        if (this.source) {
+            this.controller = new AbortController();
+        }
+        if (this.controller && resolveLocations) {
+            const { signal } = this.controller;
+            // Let the reader finish setting up text and audio before starting the index lookup.
+            this.locations = Promise.resolve()
+                .then(() => signal.aborted ? null : resolveLocations({ signal }))
+                .catch((error) => {
+                    if (!signal.aborted) {
+                        console.warn("Couldn't locate embedded images", error);
+                    }
+                    return null;
+                });
+        }
     }
 
     reset() {
         this.generation += 1;
+        this.controller?.abort();
+        this.controller = null;
+        this.locations = null;
         if (this.observer) {
             this.observer.disconnect();
             this.observer = null;
@@ -47,19 +68,20 @@ class ImageLoader {
      * @param {Element} target - placeholder element (already in the document)
      * @param {Object} image - normalized image entry
      * @param {Function} apply - (objectUrl|null) => void; null on failure
+     * @param {Function|null} onRemoteLoad - called when a URL image starts waiting
      */
-    observe(target, image, apply) {
+    observe(target, image, apply, onRemoteLoad = null) {
         if (!this.source) {
             return;
         }
         if (typeof IntersectionObserver === "undefined") {
-            this._load(image, apply);
+            this._load(image, apply, onRemoteLoad);
             return;
         }
         if (!this.observer) {
             this.observer = new IntersectionObserver(this._onIntersect, { rootMargin: ImageLoader.ROOT_MARGIN });
         }
-        this.pending.set(target, { image, apply });
+        this.pending.set(target, { image, apply, onRemoteLoad });
         this.observer.observe(target);
     }
 
@@ -72,15 +94,28 @@ class ImageLoader {
             const job = this.pending.get(entry.target);
             this.pending.delete(entry.target);
             if (job) {
-                this._load(job.image, job.apply);
+                this._load(job.image, job.apply, job.onRemoteLoad);
             }
         }
     }
 
-    async _load(image, apply) {
-        const generation = this.generation;
+    async _load(image, apply, onRemoteLoad) {
+        const { generation, source, locations } = this;
+        const { signal } = this.controller;
         try {
-            const blob = await ImageLoader.makeBlob(this.source, image);
+            if (typeof source.readRange === "function") {
+                onRemoteLoad?.();
+            }
+            if (image.offset === undefined) {
+                const location = (await locations)?.get(image.id);
+                if (generation !== this.generation) return;
+                if (!location) {
+                    apply(null);
+                    return;
+                }
+                image = { ...image, ...location };
+            }
+            const blob = await ImageLoader.makeBlob(source, image, signal);
             if (generation !== this.generation) {
                 return; // File changed while loading
             }
@@ -99,11 +134,11 @@ class ImageLoader {
     /**
      * Returns a Blob of the image bytes, typed with the overlay's mime.
      */
-    static async makeBlob(source, image) {
+    static async makeBlob(source, image, signal) {
         const end = image.offset + image.length;
         if (typeof source.readRange === "function") {
-            // URL mode: fetch only this byte range
-            const buffer = await source.readRange(image.offset, end);
+            // Let the browser deprioritize illustrations relative to playback and metadata.
+            const buffer = await source.readRange(image.offset, end, { signal, priority: "low" });
             if (buffer.byteLength !== image.length) {
                 throw new Error(`Unexpected image byte count ${buffer.byteLength} (expected ${image.length})`);
             }
