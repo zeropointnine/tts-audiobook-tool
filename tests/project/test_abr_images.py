@@ -202,6 +202,37 @@ def test_small_preset_keeps_animation_and_smaller_originals(tmp_path: Path) -> N
     assert [entry.mime for entry in sizes.overlay] == ["image/gif", "image/webp"]
 
 
+def test_shared_cache_prepares_each_image_once_across_output_files(tmp_path: Path, monkeypatch) -> None:
+    # Every output file of a split export embeds the full book's images. With
+    # one cache for the export, each file is read and re-encoded once, while
+    # each output file still gets its full overlay, blobs and missing report.
+    from tts_audiobook_tool.project_support import abr_images_util
+
+    prepared: list[str] = []
+    real_prepare_file = abr_images_util._prepare_file
+
+    def counting_prepare_file(path: str, image_size: EpubImageSize):
+        prepared.append(Path(path).name)
+        return real_prepare_file(path, image_size)
+
+    monkeypatch.setattr(abr_images_util, "_prepare_file", counting_prepare_file)
+    (tmp_path / "img-0001.png").write_bytes(image_bytes("PNG", (1600, 2400)))
+    groups = [group(["img-0001.png", "missing.jpg"]), group(images_after=["img-0001.png"])]
+    cache = abr_images_util.AbrImageCache()
+
+    parts = [
+        make_abr_images(groups, str(tmp_path), [0, 1], 2, EpubImageSize.SMALL, cache=cache)
+        for _ in range(3)
+    ]
+
+    assert sorted(prepared) == ["img-0001.png", "missing.jpg"]
+    for part in parts:
+        assert part == parts[0]
+        assert [blob.id for blob in part.blobs] == ["img-0001"]
+        assert len(part.overlay) == 2
+        assert part.missing_file_names == ["missing.jpg"]
+
+
 @pytest.mark.parametrize("preset", [EpubImageSize.ORIGINAL, EpubImageSize.SMALL])
 def test_overlay_dimensions_follow_exif_rotation(tmp_path: Path, preset: EpubImageSize) -> None:
     # Browsers display an EXIF-rotated JPEG rotated, so the overlay's reserved

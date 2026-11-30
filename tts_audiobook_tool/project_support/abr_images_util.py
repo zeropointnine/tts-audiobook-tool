@@ -93,12 +93,62 @@ class AbrImages:
     no_webp_file_names: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _PreparedImage:
+    image_id: str
+    info: ImageInfo
+    data: bytes
+
+
+# Why a referenced file yields no embedded image
+_MISSING = "missing"
+_NO_WEBP = "no_webp"
+
+
+class AbrImageCache:
+    """
+    Prepared (read, measured and possibly re-encoded) images, shared by the
+    output files of one export so a split export prepares each image once.
+    Holds every prepared image's bytes until discarded, which each output file
+    embeds anyway.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[tuple[str, EpubImageSize], _PreparedImage | str] = {}
+
+    def get(self, path: str, image_size: EpubImageSize) -> _PreparedImage | str:
+        key = (path, image_size)
+        if key not in self._entries:
+            self._entries[key] = _prepare_file(path, image_size)
+        return self._entries[key]
+
+
+def _prepare_file(path: str, image_size: EpubImageSize) -> _PreparedImage | str:
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return _MISSING
+    info = read_image_info(data)
+    if info is None:
+        return _MISSING
+    prepared = _prepare_image(data, info, image_size)
+    if prepared is None:
+        return _NO_WEBP
+    data, info = prepared
+    image_id = os.path.splitext(os.path.basename(path))[0]
+    if not image_id.startswith(ABR_IMAGE_ID_PREFIX):
+        image_id = ABR_IMAGE_ID_PREFIX + image_id
+    return _PreparedImage(image_id, info, data)
+
+
 def make_abr_images(
         phrase_groups: list[PhraseGroup],
         images_dir: str,
         phrase_to_text_segment_start_indices: list[int],
         text_segment_count: int,
         image_size: EpubImageSize = EpubImageSize.ORIGINAL,
+        cache: AbrImageCache | None = None,
 ) -> AbrImages:
     """
     Images cover the full book text, including groups without playable audio
@@ -106,37 +156,32 @@ def make_abr_images(
 
     "before" anchors to the group's first text-segment leaf, "after" to its
     last leaf, so an image never falls inside a subdivided group.
+
+    Pass the same `cache` for every output file of one export to prepare each
+    image only once.
     """
+    if cache is None:
+        cache = AbrImageCache()
     result = AbrImages()
     overlay: list[AppMetadataImage] = []
     blob_ids: set[str] = set()
-    infos: dict[str, tuple[str, str, int, int] | None] = {}
+    seen_file_names: set[str] = set()
 
-    def load(file_name: str) -> tuple[str, str, int, int] | None:
-        if file_name not in infos:
-            infos[file_name] = None
-            path = os.path.join(images_dir, file_name)
-            try:
-                with open(path, "rb") as file:
-                    data = file.read()
-            except OSError:
-                data = None
-            info = read_image_info(data) if data is not None else None
-            prepared = _prepare_image(data, info, image_size) if data is not None and info is not None else None
-            if data is None or info is None:
-                result.missing_file_names.append(file_name)
-            elif prepared is None:
-                result.no_webp_file_names.append(file_name)
-            else:
-                data, info = prepared
-                image_id = os.path.splitext(file_name)[0]
-                if not image_id.startswith(ABR_IMAGE_ID_PREFIX):
-                    image_id = ABR_IMAGE_ID_PREFIX + image_id
-                infos[file_name] = (image_id, info.media_type, info.width, info.height)
-                if image_id not in blob_ids:
-                    blob_ids.add(image_id)
-                    result.blobs.append(AbrImageBlob(image_id, info.media_type, data))
-        return infos[file_name]
+    def load(file_name: str) -> _PreparedImage | None:
+        prepared = cache.get(os.path.join(images_dir, file_name), image_size)
+        is_first_reference = file_name not in seen_file_names
+        seen_file_names.add(file_name)
+        if isinstance(prepared, str):
+            if is_first_reference:
+                if prepared == _NO_WEBP:
+                    result.no_webp_file_names.append(file_name)
+                else:
+                    result.missing_file_names.append(file_name)
+            return None
+        if prepared.image_id not in blob_ids:
+            blob_ids.add(prepared.image_id)
+            result.blobs.append(AbrImageBlob(prepared.image_id, prepared.info.media_type, prepared.data))
+        return prepared
 
     for group_index, group in enumerate(phrase_groups):
         if not group.images_before and not group.images_after:
@@ -151,17 +196,16 @@ def make_abr_images(
             ("after", group.images_after, last_leaf),
         ):
             for file_name in file_names:
-                loaded = load(file_name)
-                if loaded is None:
+                prepared = load(file_name)
+                if prepared is None:
                     continue
-                image_id, mime, width, height = loaded
                 overlay.append(AppMetadataImage(
-                    id=image_id,
+                    id=prepared.image_id,
                     leaf_index=leaf_index,
                     position=position,  # type: ignore[arg-type]
-                    mime=mime,
-                    width=width,
-                    height=height,
+                    mime=prepared.info.media_type,
+                    width=prepared.info.width,
+                    height=prepared.info.height,
                 ))
     result.overlay = tuple(overlay)
     return result

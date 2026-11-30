@@ -63,11 +63,16 @@ and the nearest preceding matched word is used.
   (a reused scene-break ornament)
 - drops images Pillow can't read or that aren't JPEG/PNG/GIF/WebP (eg SVG files)
 - places the cover first in `images_before` of the book's first group, once, removing
-  other references to it. The cover is found by `EpubImageLibrary.find_cover_path`:
-  EbookLib's `EpubCover`, `properties="cover-image"`, or EPUB 2 `<meta name="cover">`.
+  other references to it. The cover is the manifest item with `properties="cover-image"`,
+  else the one named by EPUB 2 `<meta name="cover">`.
 
-Image bytes come from a separate `EpubImageLibrary.load(epub_path)` read (it is empty
-when the EPUB can't be opened, eg in tests that stub `load_source_chapters`).
+`EpubImageLibrary.load(epub_path)` reads only the EPUB's `container.xml` and package
+manifest, with `zipfile` rather than EbookLib (which reads every resource into memory).
+Images are keyed like EbookLib's `file_name` (unquoted href, relative to the package
+document) and their bytes are read from the zip on demand: once to measure each
+referenced image, and again for those that are kept. Unreferenced and decorative
+images are never held. The library is empty when the EPUB can't be opened (eg in
+tests that stub `load_source_chapters`).
 `EpubImportResult.images` carries the bytes; the text menu writes them with
 `replace_project_images` after the project is saved (plain-text imports clear the
 directory).
@@ -105,6 +110,8 @@ stays legible in the dark theme.
 `project_support/abr_images_util.make_abr_images` builds the ABR `images` overlay and
 blobs for the full book, even in a split export or when some groups have no generated
 audio. Each part carries its own copy of the images, like it does for the text.
+`ConcatUtil.make_files` shares one `AbrImageCache` across its output files, so each
+image is read, measured and re-encoded once per export rather than once per part.
 `"before"` anchors to the group's first text-segment leaf, `"after"` to its last leaf.
 Missing or unreadable files are
 reported and skipped. `AppMetadata.save_to_mp4` / `save_to_flac` write the blobs (MP4

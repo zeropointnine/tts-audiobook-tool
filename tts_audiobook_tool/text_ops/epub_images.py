@@ -12,12 +12,13 @@ See plans/epub-images-in-browser-player.md
 
 from __future__ import annotations
 
-import importlib
 import io
 import os
 import posixpath
+import zipfile
 from dataclasses import dataclass, field
-from typing import Any
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
 from tts_audiobook_tool.constants import PROJECT_IMAGES_SUBDIR
@@ -95,14 +96,40 @@ def read_image_file_info(path: str) -> ImageInfo | None:
 
 @dataclass
 class EpubImageLibrary:
-    """The image resources of an EPUB, keyed by package path, plus its cover image path."""
+    """
+    The image resources of an EPUB, keyed by package path, plus its cover
+    image path.
+
+    `load` reads only the package manifest. Image bytes are read from the EPUB
+    on demand, so the book's other images (ornaments, unused resources) are
+    never held in memory. `resources` holds in-memory images instead (eg in
+    tests); they take precedence over the EPUB.
+    """
     resources: dict[str, bytes] = field(default_factory=dict)
     cover_path: str = ""
+    epub_path: str = ""
+    # Zip member name of each image resource of `epub_path`
+    zip_members: dict[str, str] = field(default_factory=dict)
     _info_memo: dict[str, ImageInfo | None] = field(default_factory=dict, repr=False)
 
+    def read(self, path: str) -> bytes | None:
+        """The image's bytes, or None when it isn't in the library or can't be read."""
+        if path in self.resources:
+            return self.resources[path]
+        member = self.zip_members.get(path)
+        if member is None or not self.epub_path:
+            return None
+        try:
+            with zipfile.ZipFile(self.epub_path) as archive:
+                return archive.read(member)
+        except Exception as e:
+            L.w(f"Couldn't read EPUB image {member}: {e}")
+            return None
+
     def info(self, path: str) -> ImageInfo | None:
+        # Only the measurement is kept; the bytes are read again if the image is used
         if path not in self._info_memo:
-            data = self.resources.get(path)
+            data = self.read(path)
             self._info_memo[path] = read_image_info(data) if data is not None else None
         return self._info_memo[path]
 
@@ -112,52 +139,61 @@ class EpubImageLibrary:
         if not epub_path or not os.path.exists(epub_path):
             return EpubImageLibrary()
         try:
-            epub = importlib.import_module("ebooklib.epub")
-            book = epub.read_epub(epub_path, options={"ignore_ncx": True})
+            with zipfile.ZipFile(epub_path) as archive:
+                opf_path = _find_opf_path(archive)
+                opf_root = ElementTree.fromstring(archive.read(opf_path))
         except Exception as e:
             L.w(f"Couldn't read EPUB images: {e}")
             return EpubImageLibrary()
-        return EpubImageLibrary.from_book(book)
-
-    @staticmethod
-    def from_book(book: Any) -> EpubImageLibrary:
-        library = EpubImageLibrary()
-        for item in book.get_items():
-            media_type = getattr(item, "media_type", "") or ""
-            if not media_type.startswith("image/"):
-                continue
-            path = posixpath.normpath(getattr(item, "file_name", "") or "")
-            try:
-                library.resources[path] = item.get_content()
-            except Exception:
-                continue
-        library.cover_path = EpubImageLibrary.find_cover_path(book)
+        library = EpubImageLibrary(epub_path=epub_path)
+        library._add_manifest_images(opf_root, posixpath.dirname(opf_path))
         return library
 
-    @staticmethod
-    def find_cover_path(book: Any) -> str:
+    def _add_manifest_images(self, opf_root: ElementTree.Element, opf_dir: str) -> None:
         """
-        The cover image, which is often absent from the reading order: EPUB 3
-        `properties="cover-image"` (EbookLib reads it as `EpubCover`), or the
-        EPUB 2 `<meta name="cover" content="item-id">`.
+        Records the manifest's image items, keyed like EbookLib's `file_name`
+        (the unquoted href, relative to the package document), and finds the
+        cover image, which is often absent from the reading order: EPUB 3
+        `properties="cover-image"`, else the EPUB 2 `<meta name="cover"
+        content="item-id">`.
         """
-        try:
-            epub = importlib.import_module("ebooklib.epub")
-            for item in book.get_items():
-                if isinstance(item, epub.EpubCover):
-                    return posixpath.normpath(item.file_name)
-            for item in book.get_items():
-                properties = getattr(item, "properties", None) or []
-                if "cover-image" in properties:
-                    return posixpath.normpath(item.file_name)
-            for _, attributes in book.get_metadata("OPF", "cover"):
-                item_id = (attributes or {}).get("content")
-                item = book.get_item_with_id(item_id) if item_id else None
-                if item is not None and (getattr(item, "media_type", "") or "").startswith("image/"):
-                    return posixpath.normpath(item.file_name)
-        except Exception:
-            pass
-        return ""
+        ids_to_paths: dict[str, str] = {}
+        manifest = next((element for element in opf_root if _local_name(element.tag) == "manifest"), None)
+        for item in manifest if manifest is not None else []:
+            if _local_name(item.tag) != "item":
+                continue
+            href = item.get("href") or ""
+            if not href or not (item.get("media-type") or "").strip().lower().startswith("image/"):
+                continue
+            file_name = unquote(href)
+            path = posixpath.normpath(file_name)
+            self.zip_members[path] = posixpath.normpath(posixpath.join(opf_dir, file_name))
+            item_id = item.get("id")
+            if item_id:
+                ids_to_paths[item_id] = path
+            if not self.cover_path and "cover-image" in (item.get("properties") or "").split():
+                self.cover_path = path
+        if self.cover_path:
+            return
+        for element in opf_root.iter():
+            if _local_name(element.tag) == "meta" and element.get("name") == "cover":
+                self.cover_path = ids_to_paths.get(element.get("content") or "", "")
+                if self.cover_path:
+                    return
+
+
+def _local_name(tag: object) -> str:
+    """An XML tag without its namespace."""
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _find_opf_path(archive: zipfile.ZipFile) -> str:
+    """The package document's zip member name, from META-INF/container.xml."""
+    container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+    for element in container.iter():
+        if _local_name(element.tag) == "rootfile" and element.get("full-path"):
+            return posixpath.normpath(element.get("full-path") or "")
+    raise ValueError("container.xml names no package document")
 
 
 @dataclass
@@ -292,20 +328,26 @@ def assign_epub_images(
             return False
         return True
 
-    file_names: dict[str, str] = {}
+    file_names: dict[str, str | None] = {}
 
-    def file_name_for(path: str) -> str:
+    def file_name_for(path: str) -> str | None:
+        """The project file name of a displayable image; None if its bytes can no longer be read."""
         if path not in file_names:
             info = library.info(path)
-            assert info is not None
-            file_name = make_image_file_name(len(file_names) + 1, info.media_type)
-            file_names[path] = file_name
-            assignment.files[file_name] = library.resources[path]
+            data = library.read(path)
+            if info is None or data is None:
+                file_names[path] = None
+            else:
+                file_name = make_image_file_name(len(assignment.files) + 1, info.media_type)
+                file_names[path] = file_name
+                assignment.files[file_name] = data
         return file_names[path]
 
     if cover_path:
-        all_groups[0].images_before.append(file_name_for(cover_path))
-        assignment.num_placed += 1
+        cover_file_name = file_name_for(cover_path)
+        if cover_file_name is not None:
+            all_groups[0].images_before.append(cover_file_name)
+            assignment.num_placed += 1
 
     for groups, chapter in sections:
         if chapter is None or not groups:
@@ -313,6 +355,9 @@ def assign_epub_images(
         anchors = [anchor for anchor in chapter.images if is_displayable(anchor.path)]
         for group_index, position, anchor in place_anchors(groups, chapter.text, anchors):
             file_name = file_name_for(anchor.path)
+            if file_name is None:
+                assignment.num_unavailable += 1
+                continue
             group = groups[group_index]
             (group.images_before if position == "before" else group.images_after).append(file_name)
             assignment.num_placed += 1

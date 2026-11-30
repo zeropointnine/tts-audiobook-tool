@@ -15,7 +15,7 @@ from tts_audiobook_tool.system_support.browser import get_chromium_info, launch_
 from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShelfEq, NormalizationSpecs, RoomReverb, RoomReverbStereo, Sound
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.model_worker import ModelWorker
-from tts_audiobook_tool.project_support.abr_images_util import AbrImages, make_abr_images
+from tts_audiobook_tool.project_support.abr_images_util import AbrImageCache, AbrImages, make_abr_images
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.project_support.project_serialization_util import ProjectSerializationUtil
@@ -189,6 +189,8 @@ class ConcatUtil:
 
         last_dest_path = ""
         dest_paths: list[str] = []
+        # Every output file embeds the full book's images; prepare them once
+        abr_image_cache = AbrImageCache()
         for i, file_cut_index in enumerate(file_cut_indices):
 
             message = "Creating concatenated audiobook file"
@@ -219,6 +221,7 @@ class ConcatUtil:
                 bookmark_indices=bookmark_indices,
                 stem_path=dest_stem_path,
                 use_upsampler=use_upsampler,
+                abr_image_cache=abr_image_cache,
             )
             if err:
                 printt()
@@ -278,6 +281,7 @@ class ConcatUtil:
         bookmark_indices: list[int],
         stem_path: str,
         use_upsampler: bool | None = None,
+        abr_image_cache: AbrImageCache | None = None,
     ) -> tuple[str, str]:
         """
         Creates final output file, full feature flow.
@@ -288,6 +292,8 @@ class ConcatUtil:
             use_upsampler: Whether to upsample concatenated segments. None uses
                 the project's setting; an explicit bool overrides it (for
                 example, after make_files resolves upsampler availability).
+            abr_image_cache: Prepared ABR images to reuse across the output
+                files of one export; None prepares them for this file only.
 
         Prints to console along the way
         Returns successful file path, error message if any
@@ -450,6 +456,7 @@ class ConcatUtil:
                 phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
                 text_segment_count=text_segment_count,
                 image_size=state.project.epub_image_size,
+                cache=abr_image_cache,
             )
         if abr_images.missing_file_names:
             printt(

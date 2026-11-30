@@ -248,6 +248,51 @@ def test_reapply_replaces_image_references_without_touching_text(tmp_path: Path)
     assert result.num_images == 4 and result.num_image_files == 4
 
 
+def test_library_load_reads_only_the_manifest(tmp_path: Path) -> None:
+    # Loading records where each image is; bytes are read only when asked for,
+    # so unused and decorative images never sit in memory
+    path = str(tmp_path / "book.epub")
+    write_image_epub(path)
+
+    library = EpubImageLibrary.load(path)
+
+    assert library.resources == {}
+    assert sorted(library.zip_members) == ["Images/cover.jpg", "Images/end.jpg", "Images/mid.jpg", "Images/title.jpg"]
+    assert library.cover_path == "Images/cover.jpg"
+    assert library.read("Images/mid.jpg") == jpeg()
+    assert library.read("Images/absent.jpg") is None
+
+
+def test_library_load_resolves_package_dir_quoted_hrefs_and_epub2_cover(tmp_path: Path) -> None:
+    # Keys match the extractor's resolved paths (the unquoted href relative to
+    # the package document); the EPUB 2 cover is found through <meta name="cover">
+    import zipfile
+
+    path = tmp_path / "book.epub"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", (
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+            "</rootfiles></container>"
+        ))
+        archive.writestr("OEBPS/content.opf", (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+            '<metadata><meta name="cover" content="cover-id"/></metadata>'
+            '<manifest>'
+            '<item id="cover-id" href="Images/my%20cover.jpg" media-type="image/jpeg"/>'
+            '<item id="text" href="Text/c.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest></package>"
+        ))
+        archive.writestr("OEBPS/Images/my cover.jpg", jpeg())
+
+    library = EpubImageLibrary.load(str(path))
+
+    assert library.zip_members == {"Images/my cover.jpg": "OEBPS/Images/my cover.jpg"}
+    assert library.cover_path == "Images/my cover.jpg"
+    assert library.read(library.cover_path) == jpeg()
+
+
 def test_replace_project_images_removes_stale_files(tmp_path: Path) -> None:
     images_dir = tmp_path / "images"
     images_dir.mkdir()
