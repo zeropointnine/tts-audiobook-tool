@@ -4,8 +4,10 @@ from typing import Any, cast
 
 import pytest
 
+from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice
 from tts_audiobook_tool.constants import (
+    PROJECT_IMAGES_SUBDIR,
     PROJECT_TEXT_EPUB_FILE_NAME,
     PROJECT_TEXT_FILE_NAME,
     PROJECT_TEXT_RAW_FILE_NAME,
@@ -147,6 +149,59 @@ def test_transfer_reports_copied_and_missing_files_in_destination_terms(tmp_path
     ]
     assert result.missing_paths == result.missing_voice_paths
     assert len(result.missing_voice_paths) == 3
+
+
+def _project_with_images(dir_path: Path, groups: list[tuple[list[str], list[str]]]) -> Project:
+    project = Project(dir_path=str(dir_path))
+    project.phrase_groups = [
+        PhraseGroup([Phrase(f"Line {index}.", Reason.SENTENCE)], images_before=before, images_after=after)
+        for index, (before, after) in enumerate(groups)
+    ]
+    return project
+
+
+def test_transfer_project_images_copies_referenced_images_and_reports_missing(tmp_path: Path) -> None:
+    """
+    Display images are referenced from the (already transferred) text and live
+    in the images subdir. Only referenced files are copied, each once; missing
+    ones are reported; names that could escape the subdir are never followed.
+    """
+    source_dir = tmp_path / 'source'
+    dest_dir = tmp_path / 'destination'
+    (source_dir / PROJECT_IMAGES_SUBDIR).mkdir(parents=True)
+    dest_dir.mkdir()
+    (source_dir / PROJECT_IMAGES_SUBDIR / 'img-0001.jpg').write_bytes(b'cover')
+    (source_dir / PROJECT_IMAGES_SUBDIR / 'img-0002.png').write_bytes(b'insert')
+    (source_dir / PROJECT_IMAGES_SUBDIR / 'unreferenced.jpg').write_bytes(b'stale')
+    (source_dir / 'secret.jpg').write_bytes(b'outside')
+    dest_project = _project_with_images(dest_dir, [
+        (['img-0001.jpg'], ['img-0002.png']),
+        ([], ['img-0002.png', 'img-0003.jpg']),
+        (['../secret.jpg'], []),
+    ])
+
+    result = ProjectTransferUtil.transfer_project_images(dest_project, str(source_dir))
+
+    assert result.copied == ['images/img-0001.jpg', 'images/img-0002.png']
+    assert result.missing_paths == [str(source_dir / PROJECT_IMAGES_SUBDIR / 'img-0003.jpg')]
+    assert sorted(path.name for path in (dest_dir / PROJECT_IMAGES_SUBDIR).iterdir()) == [
+        'img-0001.jpg', 'img-0002.png',
+    ]
+    assert (dest_dir / PROJECT_IMAGES_SUBDIR / 'img-0002.png').read_bytes() == b'insert'
+    assert not (dest_dir / 'secret.jpg').exists()
+
+
+def test_transfer_project_images_does_nothing_without_references(tmp_path: Path) -> None:
+    source_dir = tmp_path / 'source'
+    (source_dir / PROJECT_IMAGES_SUBDIR).mkdir(parents=True)
+    (source_dir / PROJECT_IMAGES_SUBDIR / 'img-0001.jpg').write_bytes(b'cover')
+    dest_dir = tmp_path / 'destination'
+    dest_dir.mkdir()
+
+    result = ProjectTransferUtil.transfer_project_images(_project_with_images(dest_dir, [([], [])]), str(source_dir))
+
+    assert result.copied == [] and result.missing_paths == []
+    assert not (dest_dir / PROJECT_IMAGES_SUBDIR).exists()
 
 
 def test_copy_supporting_project_files_upgrades_legacy_root_voice_files(tmp_path: Path) -> None:

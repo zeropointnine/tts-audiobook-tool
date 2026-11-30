@@ -19,6 +19,11 @@ position identity.
 - Manual edit operations (split, merge, delete, the text editor) get no special
   handling: whatever they do to group objects decides whether references survive.
 - Native dimensions are not stored; export reads them from the files with Pillow.
+- New projects made from the current project or from an ABR file copy the referenced
+  image files along with the text (`ProjectTransferUtil.transfer_project_images`). The
+  references come from the copied `project_text.json`, so files are copied after the
+  new project has loaded it. Missing files are reported, not fatal; re-applying from
+  the EPUB restores them. The image bytes embedded in the ABR file are not used.
 
 ## Extraction and anchoring
 

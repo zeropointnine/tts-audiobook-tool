@@ -16,12 +16,19 @@ from unittest.mock import patch
 import pytest
 
 from tts_audiobook_tool import ask
-from tts_audiobook_tool.app_types import SttVariant
+from tts_audiobook_tool.app_types import SegmentationStrategy, SttVariant
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata
+from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice, VoiceCrop
-from tts_audiobook_tool.constants import PROJECT_SOUND_SEGMENTS_SUBDIR, PROJECT_SPEC_VERSION, PROJECT_VOICE_SUBDIR
+from tts_audiobook_tool.constants import (
+    PROJECT_IMAGES_SUBDIR,
+    PROJECT_SOUND_SEGMENTS_SUBDIR,
+    PROJECT_SPEC_VERSION,
+    PROJECT_VOICE_SUBDIR,
+)
 from tts_audiobook_tool.menus.project_new_menu import ProjectNewMenu
 from tts_audiobook_tool.menus import project_new_menu as project_new_menu_module
+from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
 from tts_audiobook_tool.project_support.project_transfer_util import ProjectTransferUtil
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
@@ -265,6 +272,74 @@ def test_abr_import_names_the_directory_files_were_copied_from(monkeypatch, tmp_
     assert str(source_dir) in output
     assert "- voice/narrator.flac" in output
     assert "Copy these voice files" not in output
+
+
+# --- Display images, referenced from the copied text ---
+
+def _make_source_project_with_images(source_dir) -> Project:
+    """A saved project whose text refers to two images, one of which is missing."""
+    project = Project(dir_path=str(source_dir))
+    groups = [
+        PhraseGroup([Phrase("One.", Reason.SENTENCE)], images_before=["img-0001.jpg"]),
+        PhraseGroup([Phrase("Two.", Reason.SENTENCE)], images_after=["img-0002.png", "img-0003.jpg"]),
+    ]
+    assert ProjectTextIOUtil.set_phrase_groups_and_save(
+        project, groups, SegmentationStrategy.SENTENCE_PLUS, 50, "en", "One. Two.",
+    ) == ""
+    images_dir = source_dir / PROJECT_IMAGES_SUBDIR
+    images_dir.mkdir()
+    (images_dir / "img-0001.jpg").write_bytes(b"cover")
+    (images_dir / "img-0002.png").write_bytes(b"insert")
+    return project
+
+
+def _assert_images_transferred(source_dir, dest_dir, output: str) -> None:
+    assert (dest_dir / PROJECT_IMAGES_SUBDIR / "img-0001.jpg").read_bytes() == b"cover"
+    assert (dest_dir / PROJECT_IMAGES_SUBDIR / "img-0002.png").read_bytes() == b"insert"
+    assert str(source_dir / PROJECT_IMAGES_SUBDIR / "img-0003.jpg") in output
+    assert "Re-apply formatting and images from EPUB" in output
+
+
+def test_new_project_from_current_project_copies_its_images(monkeypatch, tmp_path, capsys):
+    # The copied text keeps its image references, so the image files must
+    # come along too, or every export of the new project reports them missing
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    _make_source_project_with_images(source_dir)
+    state = _make_state()
+    with _quiet_project_setter():
+        state.set_existing_project(str(source_dir))
+    dest_dir = tmp_path / "dest"
+    _stub_prompt(monkeypatch, str(dest_dir))
+    errors, _ = _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project(state, migrate_current_settings=True) is True
+
+    assert not errors
+    assert state.project.dir_path == str(dest_dir)
+    assert state.project.phrase_groups[0].images_before == ["img-0001.jpg"]
+    _assert_images_transferred(source_dir, dest_dir, capsys.readouterr().out)
+
+
+def test_abr_import_copies_the_images_its_text_refers_to(monkeypatch, tmp_path, capsys):
+    # The ABR snapshot holds no text; image references arrive with the copied
+    # project_text.json, and their files come from the same source project
+    source_dir = tmp_path / "source_project"
+    source_dir.mkdir()
+    _make_source_project_with_images(source_dir)
+    state = _make_state()
+    _stub_abr_snapshot(monkeypatch, tmp_path, {
+        "version": 5, "source_dir_display": str(source_dir), "language_code": "en",
+    })
+    errors, _ = _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project_using_abr(state) is True, errors
+
+    output = capsys.readouterr().out
+    assert f"- {PROJECT_IMAGES_SUBDIR}/ (2 images)" in output
+    _assert_images_transferred(source_dir, tmp_path / "dest", output)
 
 
 # --- Old and damaged ABR settings snapshots ---

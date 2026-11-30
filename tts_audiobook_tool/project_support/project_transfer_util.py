@@ -11,6 +11,7 @@ from tts_audiobook_tool.constants import (
     APP_META_FLAC_FIELD,
     APP_META_MP4_MEAN,
     APP_META_MP4_TAG,
+    PROJECT_IMAGES_SUBDIR,
     PROJECT_TEXT_EPUB_FILE_NAME,
     PROJECT_TEXT_FILE_NAME,
     PROJECT_TEXT_RAW_FILE_NAME,
@@ -52,6 +53,16 @@ class SupportingFilesCopyResult(NamedTuple):
     @property
     def missing_paths(self) -> list[str]:
         return self.missing_text_paths + self.missing_voice_paths
+
+
+class ImageFilesCopyResult(NamedTuple):
+    """
+    Outcome of copying a project's display images (see docs-dev/epub-images.md).
+    `copied` holds project-relative destination paths (eg "images/img-0001.jpg");
+    `missing_paths` names where each missing file was looked for, for display.
+    """
+    copied: list[str]
+    missing_paths: list[str]
 
 
 class ProjectTransferUtil:
@@ -436,6 +447,70 @@ class ProjectTransferUtil:
                 copied.append(relative_path)
 
         return SupportingFilesCopyResult(copied, missing_text_paths, missing_voice_paths, missing_voice_dest_paths)
+
+    @staticmethod
+    def collect_image_file_names(project: Project) -> list[str]:
+        """
+        The display image files referenced by the project's phrase groups, in
+        book order, deduplicated. Names that are not plain file names (and so
+        could point outside the images subdir) are left out.
+        """
+        result: list[str] = []
+        seen: set[str] = set()
+        for group in project.phrase_groups:
+            for name in (*group.images_before, *group.images_after):
+                if name in seen or not ProjectTransferUtil.is_plain_file_name(name):
+                    continue
+                seen.add(name)
+                result.append(name)
+        return result
+
+    @staticmethod
+    def is_plain_file_name(name: str) -> bool:
+        return (
+            bool(name)
+            and name not in (".", "..")
+            and not any(char in name for char in "/\\:\0")
+        )
+
+    @staticmethod
+    def transfer_project_images(
+        project: Project,
+        source_dir: str,
+        *,
+        strict_copy_errors: bool = False,
+    ) -> ImageFilesCopyResult:
+        """
+        Copies the display images referenced by `project` (whose text has
+        already been transferred) from the source project's images subdir
+        into its own. Images are display-only, so missing ones are only
+        reported; re-applying from the EPUB can restore them.
+        """
+        copied: list[str] = []
+        missing_paths: list[str] = []
+        file_names = ProjectTransferUtil.collect_image_file_names(project)
+        if not file_names or not project.dir_path:
+            return ImageFilesCopyResult(copied, missing_paths)
+
+        source_images_dir = os.path.join(source_dir, PROJECT_IMAGES_SUBDIR) if source_dir else ""
+        dest_images_dir = os.path.join(project.dir_path, PROJECT_IMAGES_SUBDIR)
+        for file_name in file_names:
+            relative_path = f"{PROJECT_IMAGES_SUBDIR}/{file_name}"
+            source_path = os.path.join(source_images_dir, file_name) if source_images_dir else ""
+            if not source_path or not os.path.isfile(source_path):
+                missing_paths.append(source_path or relative_path)
+                continue
+            dest_path = os.path.join(dest_images_dir, file_name)
+            try:
+                os.makedirs(dest_images_dir, exist_ok=True)
+                shutil.copy(source_path, dest_path)
+            except Exception as exc:
+                if strict_copy_errors:
+                    raise OSError(f"Could not copy image file {source_path} to {dest_path}: {exc}") from exc
+                missing_paths.append(source_path)
+                continue
+            copied.append(relative_path)
+        return ImageFilesCopyResult(copied, missing_paths)
 
     @staticmethod
     def get_voice_file_dest_relative_path(file_name: str) -> str:
