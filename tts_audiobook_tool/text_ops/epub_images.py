@@ -12,10 +12,12 @@ See docs-dev/epub-images.md
 
 from __future__ import annotations
 
+import importlib
 import io
 import os
 import posixpath
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
@@ -26,6 +28,7 @@ from tts_audiobook_tool.l import L
 from tts_audiobook_tool.text_ops.epub_extractor import (
     BeautifulSoupEpubChapterTextExtractor,
     EpubImageAnchor,
+    EpubSourceChapter,
     EpubTextChapter,
 )
 
@@ -129,6 +132,10 @@ class EpubImageLibrary:
         except Exception as e:
             L.w(f"Couldn't read EPUB image {member}: {e}")
             return None
+
+    def usable_cover_path(self) -> str:
+        """The cover image path when the cover can be displayed, else ""."""
+        return self.cover_path if self.info(self.cover_path) is not None else ""
 
     def info(self, path: str) -> ImageInfo | None:
         # Only the measurement is kept; the bytes are read again if the image is used
@@ -368,6 +375,66 @@ def place_anchors(
     return result
 
 
+def is_decorative_image(info: ImageInfo, reference_count: int) -> bool:
+    """
+    Whether an image is decorative (an ornament, divider or flourish) rather
+    than an illustration: it is small, or one resource is reused throughout the
+    book (eg a scene-break ornament). Decorative images are not displayed.
+    """
+    return (
+        min(info.width, info.height) < DECORATIVE_MAX_MIN_DIMENSION
+        or reference_count >= DECORATIVE_MIN_REFERENCE_COUNT
+    )
+
+
+def count_image_references(chapters: list[EpubSourceChapter]) -> dict[str, int]:
+    """
+    Number of `<img>` / SVG `<image>` references to each image (package path)
+    in the documents of `chapters`.
+
+    Every reference counts, including inline images and those in sections
+    import drops, so a count is never below the one `assign_epub_images` uses:
+    an image decorative by reuse there is decorative by these counts too.
+    """
+    bs4 = importlib.import_module("bs4")
+    strainer = bs4.SoupStrainer(["img", "image"])
+    counts: dict[str, int] = {}
+    for chapter in chapters:
+        # Cheap pre-check: most documents have no images
+        if "<im" not in chapter.html.lower():
+            continue
+        soup = bs4.BeautifulSoup(chapter.html, "html.parser", parse_only=strainer)
+        sources: list[tuple[int, str]] = []
+        for element in soup.find_all(["img", "image"]):
+            src = element.get("src") if element.name == "img" else element.get("xlink:href") or element.get("href")
+            if isinstance(src, str) and src.strip():
+                sources.append((0, src.strip()))
+        for _, path in BeautifulSoupEpubChapterTextExtractor.resolve_image_sources(chapter.href, sources):
+            counts[path] = counts.get(path, 0) + 1
+    return counts
+
+
+def make_display_image_predicate(
+        library: EpubImageLibrary,
+        reference_counts: dict[str, int],
+) -> Callable[[str], bool]:
+    """
+    Whether an image (package path) is displayed at its position in the text:
+    readable, not decorative, and not the cover (which is placed at the start
+    of the book instead). Decides like `assign_epub_images`, given reference
+    counts from `count_image_references`.
+    """
+    cover_path = library.usable_cover_path()
+
+    def is_display_image(path: str) -> bool:
+        if path == cover_path:
+            return False
+        info = library.info(path)
+        return info is not None and not is_decorative_image(info, reference_counts.get(path, 0))
+
+    return is_display_image
+
+
 def make_image_file_name(index: int, media_type: str) -> str:
     return f"img-{index:04d}{SUPPORTED_MEDIA_TYPES.get(media_type, '')}"
 
@@ -396,7 +463,7 @@ def assign_epub_images(
             for anchor in chapter.images:
                 reference_counts[anchor.path] = reference_counts.get(anchor.path, 0) + 1
 
-    cover_path = library.cover_path if library.info(library.cover_path) is not None else ""
+    cover_path = library.usable_cover_path()
 
     def is_displayable(path: str) -> bool:
         if path == cover_path:
@@ -406,10 +473,7 @@ def assign_epub_images(
         if info is None:
             assignment.num_unavailable += 1
             return False
-        if (
-            min(info.width, info.height) < DECORATIVE_MAX_MIN_DIMENSION
-            or reference_counts.get(path, 0) >= DECORATIVE_MIN_REFERENCE_COUNT
-        ):
+        if is_decorative_image(info, reference_counts.get(path, 0)):
             assignment.num_decorative += 1
             return False
         return True

@@ -213,13 +213,15 @@ class StyledText:
         return StyledText(text, [0] * len(text))
 
     @staticmethod
-    def join(parts: list[StyledText], separator: str) -> StyledText:
+    def join(parts: list[StyledText], separator: str | list[str]) -> StyledText:
+        """Joins `parts` with one separator, or with one per boundary (len(parts) - 1)."""
         texts: list[str] = []
         masks: list[int] = []
         for index, part in enumerate(parts):
             if index > 0:
-                texts.append(separator)
-                masks.extend([0] * len(separator))
+                current = separator if isinstance(separator, str) else separator[index - 1]
+                texts.append(current)
+                masks.extend([0] * len(current))
             texts.append(part.text)
             masks.extend(part.masks)
         return StyledText("".join(texts), masks)

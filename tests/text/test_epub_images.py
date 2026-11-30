@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from tts_audiobook_tool.app_types import Book, BookSection, SegmentationStrategy
@@ -222,6 +223,331 @@ def test_import_epub_places_title_mid_chapter_end_and_cover_images(tmp_path: Pat
         ([], ["img-0004.jpg"]),
     ]
     assert sorted(result.images) == ["img-0001.jpg", "img-0002.jpg", "img-0003.jpg", "img-0004.jpg"]
+
+
+def write_chapter_epub(path: str, body: str | list[str], images: dict[str, bytes]) -> None:
+    """
+    A one-chapter EPUB (with a navigation document) whose images are in Images/.
+    A list of bodies splits the chapter into that many spine documents, all in
+    the one navigation section.
+    """
+    from ebooklib import epub
+
+    book = epub.EpubBook()
+    book.set_identifier("chapter-test")
+    book.set_title("Chapter Test")
+    book.set_language("en")
+    for name, data in images.items():
+        book.add_item(epub.EpubImage(uid=name, file_name=f"Images/{name}", media_type="image/jpeg", content=data))
+    bodies = [body] if isinstance(body, str) else body
+    chapters = []
+    for index, document_body in enumerate(bodies, start=1):
+        chapter = epub.EpubHtml(uid=f"c{index}", file_name=f"Text/c{index}.xhtml", title="Chapter")
+        heading = "<h1>Chapter</h1>" if index == 1 else ""
+        chapter.content = f"<html><body>{heading}{document_body}</body></html>"
+        book.add_item(chapter)
+        chapters.append(chapter)
+    nav = epub.EpubItem(uid="nav", file_name="Navigation/nav.xhtml", media_type="application/xhtml+xml")
+    nav.properties = ["nav"]
+    nav.content = (
+        '<html><body><nav epub:type="toc"><ol>'
+        '<li><a href="../Text/c1.xhtml">Chapter</a></li>'
+        "</ol></nav></body></html>"
+    )
+    book.add_item(nav)
+    book.spine = chapters
+    epub.write_epub(path, book)
+
+
+def figure(name: str) -> str:
+    return f'<figure><img src="../Images/{name}"/></figure>'
+
+
+def test_illustration_block_is_a_paragraph_break_but_other_space_breaks_remain(tmp_path: Path) -> None:
+    # An image-only block whose image is displayed (an illustration) separates
+    # paragraphs with an ordinary paragraph break. Image-only blocks holding a
+    # small or reused ornament keep their space break, as does an empty spacer
+    # paragraph next to an illustration.
+    path = str(tmp_path / "book.epub")
+    write_chapter_epub(
+        path,
+        "".join([
+            f"<p>Illustration before.</p>{figure('illus1.jpg')}<p>Illustration after.</p>",
+            f"<p>Ornament before.</p>{figure('orn.jpg')}<p>Ornament after.</p>",
+            f"<p>Reused one.</p>{figure('reused.jpg')}<p>Reused two.</p>{figure('reused.jpg')}",
+            f"<p>Reused three.</p>{figure('reused.jpg')}<p>Reused four.</p>",
+            f"<p>Spacer before.</p>{figure('illus2.jpg')}<p>&#160;</p><p>Spacer after.</p>",
+        ]),
+        {"illus1.jpg": jpeg(), "illus2.jpg": jpeg(), "orn.jpg": jpeg(300, 40), "reused.jpg": jpeg()},
+    )
+
+    text = EpubExtractor.extract_import_chapters(path).chapters[0].text
+
+    assert "Illustration before.\n\nIllustration after." in text
+    assert "Ornament before.\n\n\nOrnament after." in text
+    assert "Reused one.\n\n\nReused two.\n\n\nReused three.\n\n\nReused four." in text
+    assert "Spacer before.\n\n\nSpacer after." in text
+
+
+def test_illustration_block_followed_by_hr_keeps_the_scene_break(tmp_path: Path) -> None:
+    # An explicit <hr> scene break after an illustration is independent of the
+    # image block, so the break survives
+    path = str(tmp_path / "book.epub")
+    write_chapter_epub(
+        path,
+        f"<p>Before the break.</p>{figure('illus.jpg')}<hr/><p>After the break.</p>",
+        {"illus.jpg": jpeg()},
+    )
+
+    result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+
+    before = next(group for group in result.phrase_groups if "Before the break." in group.text)
+    assert before.last_reason == Reason.SPACE_BREAK
+    assert before.images_after == ["img-0001.jpg"]
+
+
+def test_illustration_page_between_documents_is_a_paragraph_break(tmp_path: Path) -> None:
+    # A chapter split into several files joins them with a space break, except
+    # where the split only exists for a full-page illustration: there it is an
+    # ordinary paragraph break, and the image still follows the text before it.
+    path = str(tmp_path / "book.epub")
+    write_chapter_epub(
+        path,
+        [
+            "<p>Before the page.</p>",
+            figure("illus.jpg"),
+            "<p>After the page.</p>",
+            "<p>After a plain split.</p>",
+            figure("orn.jpg"),
+            "<p>After an ornament page.</p>",
+        ],
+        {"illus.jpg": jpeg(), "orn.jpg": jpeg(300, 40)},
+    )
+
+    result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+
+    text = "".join(group.text for group in result.phrase_groups)
+    assert "Before the page.\n\nAfter the page." in text
+    assert "After the page.\n\n\nAfter a plain split." in text
+    assert "After a plain split.\n\n\nAfter an ornament page." in text
+    before = next(group for group in result.phrase_groups if "Before the page." in group.text)
+    assert (before.last_reason, before.images_after) == (Reason.PARAGRAPH, ["img-0001.jpg"])
+
+
+@pytest.mark.parametrize(("is_illustration_gap", "opens_with_scene_break", "expected"), [
+    (True, False, "\n\n"),
+    # A CSS-only scene break opening the next document keeps the space break
+    (True, True, "\n\n\n"),
+    (False, False, "\n\n\n"),
+    (False, True, "\n\n\n"),
+])
+def test_document_boundary_separator(is_illustration_gap, opens_with_scene_break, expected) -> None:
+    assert EpubExtractor.document_boundary_separator(is_illustration_gap, opens_with_scene_break) == expected
+
+
+def write_toc_epub(path: str, documents: list[tuple[str, str, str | None]], images: dict[str, bytes]) -> None:
+    """
+    An EPUB whose spine is `documents`: (file stem in Text/, body, TOC title or
+    None for no TOC entry). Images are in Images/.
+    """
+    from ebooklib import epub
+
+    book = epub.EpubBook()
+    book.set_identifier("toc-test")
+    book.set_title("Toc Test")
+    book.set_language("en")
+    for name, data in images.items():
+        book.add_item(epub.EpubImage(uid=name, file_name=f"Images/{name}", media_type="image/jpeg", content=data))
+    chapters = []
+    toc_items = []
+    for stem, body, toc_title in documents:
+        chapter = epub.EpubHtml(uid=stem, file_name=f"Text/{stem}.xhtml", title=toc_title or stem)
+        chapter.content = f"<html><body>{body}</body></html>"
+        book.add_item(chapter)
+        chapters.append(chapter)
+        if toc_title:
+            toc_items.append(f'<li><a href="../Text/{stem}.xhtml">{toc_title}</a></li>')
+    nav = epub.EpubItem(uid="nav", file_name="Navigation/nav.xhtml", media_type="application/xhtml+xml")
+    nav.properties = ["nav"]
+    nav.content = '<html><body><nav epub:type="toc"><ol>' + "".join(toc_items) + "</ol></nav></body></html>"
+    book.add_item(nav)
+    book.spine = chapters
+    epub.write_epub(path, book)
+
+
+def placements(path: str) -> list[str]:
+    """Each group's text, with its images: `[before] text [after]`."""
+    result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+    out = []
+    for group in result.phrase_groups:
+        text = group.text.strip()
+        if group.images_before:
+            text = f"[{','.join(group.images_before)}] {text}"
+        if group.images_after:
+            text = f"{text} [{','.join(group.images_after)}]"
+        out.append(text)
+    return out
+
+
+OPENING_IMAGES = {"art.jpg": jpeg(), "title.jpg": jpeg()}
+
+
+def test_opening_spread_page_before_a_title_page_opens_the_next_chapter(tmp_path: Path) -> None:
+    # Yen Press chapter openings: an untargeted art page, then the TOC-targeted
+    # title page, then the text. The art page belongs before the next chapter,
+    # with its title page, not after the previous chapter's text.
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("chapter007", "<p>End of one.</p>", "One"),
+        ("chapter008", figure("art.jpg"), None),
+        ("chapter008a", figure("title.jpg"), "Two"),
+        ("chapter009", "<p>Start of two.</p>", None),
+    ], OPENING_IMAGES)
+
+    assert placements(path) == ["End of one.", "[img-0001.jpg,img-0002.jpg] Start of two."]
+
+
+def test_opening_spread_without_file_name_hints_follows_the_title_page(tmp_path: Path) -> None:
+    # File names that say nothing (no leading letters+number) fall back to the
+    # structure: a page leading into a text-less title page opens that chapter
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("text_a", "<p>End of one.</p>", "One"),
+        ("art_page", figure("art.jpg"), None),
+        ("title_page", figure("title.jpg"), "Two"),
+        ("text_b", "<p>Start of two.</p>", None),
+    ], OPENING_IMAGES)
+
+    assert placements(path) == ["End of one.", "[img-0001.jpg,img-0002.jpg] Start of two."]
+
+
+def test_page_named_with_the_previous_chapter_stays_at_its_end(tmp_path: Path) -> None:
+    # Torture Princess: an end-of-chapter illustration filed with the previous
+    # chapter (chapter001_d after chapter001_c) stays there, though a title page
+    # follows it
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("chapter001_c", "<p>End of one.</p>", "One"),
+        ("chapter001_d", figure("art.jpg"), None),
+        ("chapter002", figure("title.jpg"), "Two"),
+        ("chapter002_a", "<p>Start of two.</p>", None),
+    ], OPENING_IMAGES)
+
+    assert placements(path) == ["End of one. [img-0001.jpg]", "[img-0002.jpg] Start of two."]
+
+
+def test_page_before_a_chapter_starting_with_text_stays_at_the_previous_end(tmp_path: Path) -> None:
+    # Without a title page or a file-name hint, reading order decides: an
+    # illustration page before a chapter whose TOC entry is its text (eg a
+    # J-Novel insert) closes the previous chapter
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("chapter20", "<p>End of one.</p>", "One"),
+        ("insert8", figure("art.jpg"), None),
+        ("chapter21", "<p>Start of two.</p>", "Two"),
+    ], {"art.jpg": jpeg()})
+
+    assert placements(path) == ["End of one. [img-0001.jpg]", "Start of two."]
+
+
+def test_page_before_a_back_matter_title_page_stays_at_the_previous_end(tmp_path: Path) -> None:
+    # Silent Witch: closing pages ("to be continued", a character card) before a
+    # back-matter title page (a character gallery, an afterword) close the story,
+    # so the opening-spread rule doesn't apply to back matter
+    path = str(tmp_path / "book.epub")
+    back_matter = '<section epub:type="backmatter appendix">{}</section>'
+    write_toc_epub(path, [
+        ("story_end", "<p>End of the story.</p>", "Last Chapter"),
+        ("closing_page", back_matter.format(figure("art.jpg")), None),
+        ("gallery_title", back_matter.format(figure("title.jpg")), "Characters So Far"),
+        ("gallery_text", back_matter.format("<p>Monica Everett.</p>"), None),
+    ], OPENING_IMAGES)
+
+    assert placements(path) == ["End of the story. [img-0001.jpg]", "[img-0002.jpg] Monica Everett."]
+
+
+def test_front_matter_page_between_chapters_opens_the_next(tmp_path: Path) -> None:
+    # Silent Witch: a volume title card (typed front matter) after a cold-open
+    # prologue, before Chapter 1 whose TOC entry is its text. Front matter
+    # precedes what it introduces, so it opens Chapter 1.
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("chapter001", '<section epub:type="bodymatter chapter"><p>End of the prologue.</p></section>', "Prologue"),
+        ("preface001", '<section epub:type="frontmatter preface">' + figure("art.jpg") + "</section>", None),
+        ("chapter002", '<section epub:type="bodymatter chapter"><p>Start of one.</p></section>', "Chapter 1"),
+    ], {"art.jpg": jpeg()})
+
+    assert placements(path) == ["End of the prologue.", "[img-0001.jpg] Start of one."]
+
+
+def test_front_matter_page_before_back_matter_stays_at_the_previous_end(tmp_path: Path) -> None:
+    # Tanya the Evil vol. 14: bonus inserts after the afterword carry a copied
+    # "frontmatter titlepage" type; before back matter, reading order decides
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("appendix001", '<section epub:type="backmatter appendix"><p>Until next time!</p></section>', "Afterword"),
+        ("insert003", '<section epub:type="frontmatter titlepage">' + figure("art.jpg") + "</section>", None),
+        ("newsletter", '<section epub:type="backmatter appendix"><p>Sign up.</p></section>', "Newsletter"),
+    ], {"art.jpg": jpeg()})
+
+    assert placements(path) == ["Until next time! [img-0001.jpg]", "Sign up."]
+
+
+def test_title_page_mislabelled_as_back_matter_still_opens_a_chapter(tmp_path: Path) -> None:
+    # Eminence in Shadow vol. 2 marks its chapter title pages as back matter (a
+    # copied template); the chapter text after them is body matter, and that is
+    # what decides
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("chapter005", '<section epub:type="bodymatter chapter"><p>End of one.</p></section>', "One"),
+        ("art_page", '<section epub:type="bodymatter chapter">' + figure("art.jpg") + "</section>", None),
+        ("ch1", '<section epub:type="backmatter appendix">' + figure("title.jpg") + "</section>", "Two"),
+        ("chapter007", '<section epub:type="bodymatter chapter"><p>Start of two.</p></section>', None),
+    ], OPENING_IMAGES)
+
+    assert placements(path) == ["End of one.", "[img-0001.jpg,img-0002.jpg] Start of two."]
+
+
+@pytest.mark.parametrize(("html", "expected"), [
+    ('<body><section epub:type="backmatter appendix" id="a">x</section></body>', True),
+    ('<body epub:type="backmatter">x</body>', True),
+    ('<body><section epub:type="bodymatter chapter">x</section></body>', False),
+    ('<body><p>No types at all.</p></body>', False),
+])
+def test_is_back_matter_document(html, expected) -> None:
+    assert EpubExtractor.is_back_matter_document(html) is expected
+
+
+@pytest.mark.parametrize(("href", "expected"), [
+    ("Text/chapter008a.xhtml", "chapter008"),
+    ("chapter001_c1.xhtml", "chapter001"),
+    ("OEBPS/Text/Section0001_0005.xhtml", "section0001"),
+    ("text/part0018_split_001.html", "part0018"),
+    ("index_split_003.html", None),
+    ("xhtml/006_map.xhtml", None),
+    ("Text/insert.xhtml", None),
+])
+def test_file_name_stem(href, expected) -> None:
+    assert EpubExtractor.file_name_stem(href) == expected
+
+
+@pytest.mark.parametrize(("page", "previous", "target", "title_page", "back_matter", "front_matter", "expected"), [
+    # File names decide when they match exactly one side
+    ("chapter008.xhtml", "chapter007.xhtml", "chapter008a.xhtml", False, False, False, "next"),
+    ("chapter001_d.xhtml", "chapter001_c.xhtml", "chapter002.xhtml", True, False, False, "previous"),
+    # Otherwise the structure: a title page next means an opening spread...
+    ("art.xhtml", "a.xhtml", "b.xhtml", True, False, False, "next"),
+    ("art.xhtml", "a.xhtml", "b.xhtml", False, False, False, "previous"),
+    # ...as does a front-matter page...
+    ("preface001.xhtml", "chapter001.xhtml", "chapter002.xhtml", False, False, True, "next"),
+    # ...unless the next section is back matter
+    ("appendix001.xhtml", "chapter030.xhtml", "appendix003.xhtml", True, True, False, "previous"),
+    ("insert003.xhtml", "appendix001.xhtml", "newsletter.xhtml", False, True, True, "previous"),
+    # A name matching both sides says nothing either
+    ("part0018_split_001.html", "part0018_split_000.html", "part0018_split_002.html", False, False, False, "previous"),
+])
+def test_opening_page_side(page, previous, target, title_page, back_matter, front_matter, expected) -> None:
+    assert EpubExtractor.opening_page_side(page, previous, target, title_page, back_matter, front_matter) == expected
 
 
 def test_reapply_replaces_image_references_without_touching_text(tmp_path: Path) -> None:

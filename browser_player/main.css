@@ -782,12 +782,26 @@ html, body {
 
 /* Embedded book images (book-text.js). Inline width, max-width and aspect-ratio
    come from the native dimensions, reserving space before the lazy load
-   completes. max-height matches BookText.IMAGE_MAX_HEIGHT. */
+   completes. max-height matches BookText.IMAGE_MAX_HEIGHT.
+   book-text.js drops the line breaks around images, so the margin alone sets
+   their spacing: one line, like the blank line between paragraphs (the em
+   value is the fallback for browsers without the lh unit; see .textHolder
+   line-height). Margins of adjacent images collapse. */
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
     max-height: 90vh;
-    margin: 0.5em auto;
+    margin: 1.6em auto;
+    margin: 1lh auto;
+}
+/* At the edges of a section the container's padding already provides the
+   spacing; don't stack the image margin on top of it. (Element-only
+   pseudo-classes: book-text.js leaves no line breaks next to images.) */
+.textHolder > .bookImage:first-child {
+    margin-top: 0;
+}
+.textHolder > .bookImage:last-child {
+    margin-bottom: 0;
 }
 .textHolder .bookImage img {
     display: block;

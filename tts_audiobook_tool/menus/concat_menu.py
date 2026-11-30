@@ -30,6 +30,10 @@ from tts_audiobook_tool.util import *
 EMBED_EPUB_IMAGES_TITLE = "Embed images from the source EPUB"
 EPUB_IMAGE_SIZE_TITLE = "Image size"
 
+# TEMP: allows "Start" to create the audiobook file even when no sound segments
+# have been generated (missing lines are skipped as usual). Revert when done.
+TEMP_ALLOW_CONCAT_WITHOUT_AUDIO = False
+
 
 class ConcatMenu:
 
@@ -39,7 +43,7 @@ class ConcatMenu:
         def make_start_label(state: State) -> str:
             s = "Start"
             num_generated = state.project.sound_segments.num_generated()
-            if num_generated == 0:
+            if num_generated == 0 and not TEMP_ALLOW_CONCAT_WITHOUT_AUDIO:
                 s += f" {COL_DIM}({COL_ERROR}requires generated audio{COL_DIM})"
             return s
 
@@ -659,7 +663,7 @@ def print_enabled_option_confirmation_lines(state: State) -> None:
 def ask_output_indices_and_make(state: State) -> None:
 
     num_generated = state.project.sound_segments.num_generated()
-    if not state.prefs.project_dir or num_generated == 0:
+    if not state.prefs.project_dir or (num_generated == 0 and not TEMP_ALLOW_CONCAT_WITHOUT_AUDIO):
         ask.ask_error("Requires generated audio")
         return
 
@@ -744,7 +748,10 @@ def ask_output_indices(infos: list[OutputRangeInfo], prefill: str = "") -> tuple
         return None
 
     # Files without generated audio are skipped rather than rejected
-    indices = sorted(index for index in selected_indices if infos[index].num_files_exist > 0)
+    indices = sorted(
+        index for index in selected_indices
+        if infos[index].num_files_exist > 0 or TEMP_ALLOW_CONCAT_WITHOUT_AUDIO
+    )
     if not indices:
         ask.ask_error("No generated audio for the selected files")
         return None

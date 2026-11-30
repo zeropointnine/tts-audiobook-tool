@@ -78,7 +78,7 @@ The importer walks retained spine content in reading order and applies usable ca
 - one or more fragment-aware text slices, and
 - the concatenated readable text from those slices.
 
-Assembly is independent of spine file boundaries. When a section reaches the end of one document without encountering another target, it continues through later retained spine documents. When another usable target occurs in the same document, the current section ends at that anchor and the next section starts there. Text merged into one section this way is joined with two blank lines so each merged boundary remains a visible, section-like spacing inside the assembled text.
+Assembly is independent of spine file boundaries. When a section reaches the end of one document without encountering another target, it continues through later retained spine documents. When another usable target occurs in the same document, the current section ends at that anchor and the next section starts there. Text merged into one section this way is joined with two blank lines so each merged boundary remains a visible, section-like spacing inside the assembled text. The exception is a boundary with only illustration pages (text-less documents whose images are all displayed) between the texts: a print-derived EPUB splits the chapter there only to give the illustration its own page, so it is joined as an ordinary paragraph break; see [Illustrations and space breaks](epub-images.md#illustrations-and-space-breaks).
 
 Only non-empty logical sections reach segmentation. Navigation labels provide metadata; they are not injected into the text unless the corresponding heading is already present in the XHTML reading content.
 

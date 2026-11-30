@@ -893,6 +893,13 @@ class ConcatUtil:
 
             Interrupts().clear()
 
+            # TEMP: (see TEMP_ALLOW_CONCAT_WITHOUT_AUDIO in concat_menu) the
+            # writer refuses an empty file, so pad with one second of silence
+            # when no sound segments exist. Revert when done.
+            if writer.num_samples == 0:
+                import numpy as np
+                writer.write(np.zeros((writer.sample_rate, channels), dtype=np.float32))
+
             # Chapters need the final rendered durations, so they're set last,
             # just before the container is finalized
             if make_chapters is not None:

@@ -319,6 +319,18 @@ def test_scene_break_class_requires_name_space_and_preceding_text(html) -> None:
     assert "\n\n\n" not in extract(html, SCENE_BREAK_CSS)
 
 
+def test_scene_break_class_opening_a_document_is_reported() -> None:
+    # A scene-break paragraph with no text before it in its document breaks from
+    # the previous document; the result reports it for document assembly.
+    def opens(html: str) -> bool:
+        chapter = EpubSourceChapter("T", "t.xhtml", "application/xhtml+xml", html, css=resolver(SCENE_BREAK_CSS))
+        return BeautifulSoupEpubChapterTextExtractor().extract_text(chapter).opens_with_scene_break
+
+    assert opens('<body><p class="space-break1">After.</p></body>') is True
+    assert opens('<body><p>Before.</p><p class="space-break1">After.</p></body>') is False
+    assert opens('<body><p class="space-break4">After.</p></body>') is False
+
+
 def test_scene_break_class_needs_a_stylesheet_to_confirm_it() -> None:
     # Without CSS the space-above check cannot pass, so the name alone does nothing.
     html = '<body><p>Before.</p><p class="space-break1">After.</p></body>'

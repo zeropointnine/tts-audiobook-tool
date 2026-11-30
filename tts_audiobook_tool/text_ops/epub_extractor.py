@@ -8,7 +8,8 @@ import importlib
 from dataclasses import dataclass, field
 from html import unescape
 from urllib.parse import unquote, urlsplit
-from typing import Any, Protocol
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Protocol
 
 from tts_audiobook_tool.app_types import BookSection, SegmentationStrategy
 from tts_audiobook_tool.app_support import app_text
@@ -23,6 +24,9 @@ from tts_audiobook_tool.text_ops import epub_css
 from tts_audiobook_tool.text_ops.epub_css import EpubCssResolver, EpubStylesheets
 from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups
 from tts_audiobook_tool.text_ops.text_format import StyledText
+
+if TYPE_CHECKING:
+    from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary
 
 
 # Name fragments of classes that mark a CSS-only scene break, matched against
@@ -64,6 +68,10 @@ class EpubSourceChapter:
     navigation_targets: list[EpubNavigationTarget] = field(default_factory=list)
     # The document's stylesheets, for display formatting; None when it has none
     css: EpubCssResolver | None = None
+    # Whether an image (package path) is displayed at its position in the text
+    # (epub_images.make_display_image_predicate); None when unknown, in which
+    # case every image-only block is a spacer. See `append_node_text`.
+    is_display_image: Callable[[str], bool] | None = None
 
 
 # `EpubImageAnchor.word_offset` value meaning "after all of the text"
@@ -81,6 +89,15 @@ class EpubImageAnchor:
     """
     path: str
     word_offset: int
+
+
+@dataclass(frozen=True)
+class EpubImagePage:
+    """A text-less image page after a chapter's last text (see `EpubExtractor.take_opening_pages`)."""
+    href: str
+    # The page's anchors, as added to the chapter being assembled
+    anchors: list[EpubImageAnchor]
+    is_front_matter: bool
 
 
 @dataclass
@@ -112,11 +129,15 @@ class EpubTextExtractionResult:
     has_unresolved_navigation_target: bool = False
     styled: StyledText | None = None
     images: list[EpubImageAnchor] = field(default_factory=list)
+    # The document's first text is a CSS-only scene-break paragraph, ie the
+    # scene break is with the previous document (`is_scene_break_paragraph`)
+    opens_with_scene_break: bool = False
 
 
 @dataclass
 class EpubTextExtractionStats:
     inline_whitespace_repairs: int = 0
+    opens_with_scene_break: bool = False
 
 
 @dataclass
@@ -140,6 +161,8 @@ class EpubChapterExtraction:
     book_title: str = ""
     warnings: list[str] = field(default_factory=list)
     significant_warnings: list[str] = field(default_factory=list)
+    # The EPUB's images; None when not loaded
+    image_library: EpubImageLibrary | None = None
 
 
 class EpubChapterTextExtractor(Protocol):
@@ -266,6 +289,7 @@ class BeautifulSoupEpubChapterTextExtractor:
             piece_styles=piece_styles,
             css=chapter.css,
             image_sources=image_sources,
+            is_display_source=self.make_display_source_predicate(chapter),
         )
         text = self.normalize_output_text("".join(pieces))
         image_piece_anchors = self.resolve_image_sources(chapter.href, image_sources)
@@ -302,6 +326,7 @@ class BeautifulSoupEpubChapterTextExtractor:
             has_unresolved_navigation_target=has_unresolved_navigation_target,
             styled=self.make_styled_text(pieces, piece_styles) if piece_styles else None,
             images=self.make_image_anchors(pieces, image_piece_anchors, 0),
+            opens_with_scene_break=stats.opens_with_scene_break,
         )
 
     @classmethod
@@ -364,6 +389,7 @@ class BeautifulSoupEpubChapterTextExtractor:
             style: int = 0,
             css: EpubCssResolver | None = None,
             image_sources: list[tuple[int, str]] | None = None,
+            is_display_source: Callable[[str], bool] | None = None,
     ) -> None:
         """
         `piece_styles`, when given, receives the display-style mask of each
@@ -372,6 +398,8 @@ class BeautifulSoupEpubChapterTextExtractor:
         stylesheet rules (see docs-dev/text-formatting-layer.md).
         `image_sources`, when given, receives (piece index, raw src) of each
         block-level display image (`<img>` or SVG `<image>`), in document order.
+        `is_display_source`, when given, tells whether a raw image src is
+        displayed in the text (see `has_only_display_images`).
         """
         name = getattr(node, "name", None)
 
@@ -397,11 +425,17 @@ class BeautifulSoupEpubChapterTextExtractor:
         is_block = name in self.BLOCK_TAGS
         if is_block:
             self.ensure_block_boundary(pieces)
-            if self.starts_after_scene_break(node, pieces, css):
-                self.ensure_block_boundary(pieces, line_breaks=3)
+            if self.is_scene_break_paragraph(node, css):
+                if any(piece.strip() for piece in pieces):
+                    self.ensure_block_boundary(pieces, line_breaks=3)
+                else:
+                    # The break is with the previous document; see
+                    # EpubExtractor.document_boundary_separator
+                    stats.opens_with_scene_break = True
         if name == "li":
             pieces.append("- ")
         content_start = len(pieces)
+        image_start = len(image_sources) if image_sources is not None else 0
         if piece_styles is not None:
             style = self.get_node_style(node, style, css)
 
@@ -429,13 +463,21 @@ class BeautifulSoupEpubChapterTextExtractor:
                         style=style,
                         css=css,
                         image_sources=image_sources,
+                        is_display_source=is_display_source,
                     )
 
         if is_block:
             # Empty blocks can be intentional spacers or image-only ornaments.
             # Keep that signal explicit, rather than inferring it from the sum
             # of paragraph boundaries contributed by nested layout wrappers.
-            is_spacer = not any(piece.strip() for piece in pieces[content_start:])
+            # A block holding only illustrations that are displayed in the text
+            # is not a spacer: the image itself separates the paragraphs, which
+            # are not otherwise a scene break (see docs-dev/epub-images.md).
+            # Append only, so a spacer nested inside keeps its space break.
+            is_spacer = (
+                not any(piece.strip() for piece in pieces[content_start:])
+                and not self.has_only_display_images(image_sources, image_start, is_display_source)
+            )
             self.ensure_block_boundary(pieces, line_breaks=3 if is_spacer else 2)
 
     @classmethod
@@ -482,6 +524,35 @@ class BeautifulSoupEpubChapterTextExtractor:
             elif child_name in cls.INLINE_TAGS and cls.normalize_inline_text(child.get_text(" ")):
                 return True
         return False
+
+    @classmethod
+    def make_display_source_predicate(cls, chapter: EpubSourceChapter) -> Callable[[str], bool] | None:
+        """Whether a raw image src in `chapter` names a displayed image; None when unknown."""
+        is_display_image = chapter.is_display_image
+        if is_display_image is None:
+            return None
+
+        def is_display_source(src: str) -> bool:
+            resolved = cls.resolve_image_sources(chapter.href, [(0, src)])
+            return bool(resolved) and is_display_image(resolved[0][1])
+
+        return is_display_source
+
+    @staticmethod
+    def has_only_display_images(
+            image_sources: list[tuple[int, str]] | None,
+            start: int,
+            is_display_source: Callable[[str], bool] | None,
+    ) -> bool:
+        """
+        Whether the images recorded since `start` (a block's images) are all
+        displayed in the text, and there is at least one. A block mixing an
+        illustration with an ornament or an unreadable image does not qualify.
+        """
+        if image_sources is None or is_display_source is None:
+            return False
+        sources = image_sources[start:]
+        return bool(sources) and all(is_display_source(src) for _, src in sources)
 
     @staticmethod
     def resolve_image_sources(document_href: str, image_sources: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -565,10 +636,19 @@ class BeautifulSoupEpubChapterTextExtractor:
     def starts_after_scene_break(cls, node: Any, pieces: list[str], css: EpubCssResolver | None) -> bool:
         """
         Whether a paragraph-like element is the first prose after a CSS-only scene
+        break: it is a scene-break paragraph (`is_scene_break_paragraph`) and
+        readable text precedes it in the document.
+        """
+        return cls.is_scene_break_paragraph(node, css) and any(piece.strip() for piece in pieces)
+
+    @classmethod
+    def is_scene_break_paragraph(cls, node: Any, css: EpubCssResolver | None) -> bool:
+        """
+        Whether a paragraph-like element opens a scene after a CSS-only scene
         break: it has a scene-break class name (`is_scene_break_class`) whose
-        styling gives it space above, it has vocalizable text, and readable text
-        precedes it in the document. Ornament elements (eg `* * *`) are excluded;
-        segmentation already treats them as breaks.
+        styling gives it space above, and it has vocalizable text. Ornament
+        elements (eg `* * *`) are excluded; segmentation already treats them as
+        breaks.
         """
         if getattr(node, "name", None) not in ("p", "div") or css is None:
             return False
@@ -576,9 +656,7 @@ class BeautifulSoupEpubChapterTextExtractor:
             return False
         if not epub_css.has_space_above(cls.get_node_declarations(node, css)):
             return False
-        if not app_text.is_vocalizable(node.get_text(" ")):
-            return False
-        return any(piece.strip() for piece in pieces)
+        return app_text.is_vocalizable(node.get_text(" "))
 
     @staticmethod
     def record_piece_style(
@@ -888,7 +966,7 @@ class EpubExtractor:
         from tts_audiobook_tool.text_ops.epub_images import EpubImageLibrary, assign_epub_images
         image_assignment = assign_epub_images(
             [(section.phrase_groups, chapter) for section, chapter in zip(sections, extraction.chapters, strict=True)],
-            EpubImageLibrary.load(epub_path),
+            extraction.image_library or EpubImageLibrary.load(epub_path),
         )
 
         if not phrase_groups:
@@ -922,6 +1000,19 @@ class EpubExtractor:
         EpubExtractor.log_warnings(warnings)
         EpubExtractor.log_warnings([warning for warning in significant_warnings if warning not in warnings])
         extractor = extractor or EpubExtractor.DEFAULT_EXTRACTOR
+
+        # Tells the extractor which images are displayed, so that a block holding
+        # only illustrations is not a spacer (see docs-dev/epub-images.md)
+        from tts_audiobook_tool.text_ops.epub_images import (
+            EpubImageLibrary,
+            count_image_references,
+            make_display_image_predicate,
+        )
+        image_library = EpubImageLibrary.load(epub_path)
+        if image_library.zip_members:
+            is_display_image = make_display_image_predicate(image_library, count_image_references(source_chapters))
+            for source_chapter in source_chapters:
+                source_chapter.is_display_image = is_display_image
 
         extracted_chapters: list[tuple[EpubSourceChapter, EpubTextExtractionResult]] = []
         did_report_inline_whitespace_repair_warning = False
@@ -972,6 +1063,7 @@ class EpubExtractor:
             book_title=book_title,
             warnings=warnings,
             significant_warnings=significant_warnings,
+            image_library=image_library,
         )
 
     @staticmethod
@@ -1057,9 +1149,22 @@ class EpubExtractor:
         text_parts: list[str] = []
         # Parallel to text_parts; None where a part has no styles
         styled_parts: list[StyledText | None] = []
+        # Separator before each text part after the first (document_boundary_separator)
+        separators: list[str] = []
+        # What lies between the last text part and the next: images of text-less
+        # slices, whether all of them are displayed, and whether a text-less
+        # document without images was passed
+        gap_images: list[str] = []
+        gap_all_displayed = True
+        gap_has_blank_document = False
         # Images of the chapter being assembled, with offsets into its joined
         # text; kept across flushes while that chapter has no text yet
         chapter_images: list[EpubImageAnchor] = []
+        # Text-less image pages after the chapter's last text part, and that
+        # part's document: when the next navigation target arrives, some may
+        # open the next chapter instead (opening_page_side)
+        trailing_pages: list[EpubImagePage] = []
+        last_text_href = ""
         chapter_word_count = 0
         current_target: EpubNavigationTarget | None = None
         fallback_title = ""
@@ -1068,13 +1173,11 @@ class EpubExtractor:
 
         def flush_text_chapter() -> None:
             nonlocal text_parts, styled_parts, current_target, fallback_title, fallback_href, used_navigation
-            nonlocal chapter_images, chapter_word_count
+            nonlocal chapter_images, chapter_word_count, separators
             if not text_parts:
                 return
-            # Merged pseudo-sections keep a section-like boundary: two blank lines between parts.
             title = current_target.title if current_target is not None else fallback_title
             href = current_target.href if current_target is not None else fallback_href
-            separator = "\n\n\n"
             styled = None
             if any(part is not None for part in styled_parts):
                 styled = StyledText.join(
@@ -1082,22 +1185,26 @@ class EpubExtractor:
                         part if part is not None else StyledText.plain(text)
                         for text, part in zip(text_parts, styled_parts)
                     ],
-                    separator,
+                    separators,
                 )
+            text = text_parts[0] + "".join(
+                separator + part for separator, part in zip(separators, text_parts[1:], strict=True)
+            )
             text_chapters.append(EpubTextChapter(
-                title=title, href=href, text=separator.join(text_parts), styled=styled,
+                title=title, href=href, text=text, styled=styled,
                 images=chapter_images,
             ))
             used_navigation = used_navigation or current_target is not None
             text_parts = []
             styled_parts = []
+            separators = []
             chapter_images = []
             chapter_word_count = 0
             current_target = None
             fallback_title = ""
             fallback_href = ""
 
-        for source_chapter, result in extracted_chapters:
+        for document_index, (source_chapter, result) in enumerate(extracted_chapters):
             if result.slices:
                 slices = result.slices
             else:
@@ -1108,10 +1215,24 @@ class EpubExtractor:
                 ]
                 document_target = max(document_targets, key=lambda target: target.order, default=None)
                 slices = [EpubTextSlice(result.text, document_target, result.styled, list(result.images))]
+            is_first_text_of_document = True
             for text_slice in slices:
                 if text_slice.navigation_target is not None:
                     if text_parts:
+                        opening_pages = EpubExtractor.take_opening_pages(
+                            trailing_pages,
+                            last_text_href,
+                            source_chapter.href,
+                            target_is_title_page=not text_slice.text.strip(),
+                            target_is_back_matter=EpubExtractor.is_back_matter_from(extracted_chapters, document_index),
+                        )
+                        opening_anchors = [anchor for page in opening_pages for anchor in page.anchors]
+                        if opening_anchors:
+                            moved = {id(anchor) for anchor in opening_anchors}
+                            chapter_images = [anchor for anchor in chapter_images if id(anchor) not in moved]
                         flush_text_chapter()
+                        trailing_pages = []
+                        chapter_images.extend(EpubImageAnchor(anchor.path, 0) for anchor in opening_anchors)
                     elif current_target is not None:
                         warning = EpubExtractor.format_warning(
                             "Omitted empty EPUB navigation section before",
@@ -1121,18 +1242,46 @@ class EpubExtractor:
                         significant_warnings.append(warning)
                     current_target = text_slice.navigation_target
 
-                chapter_images.extend(
+                slice_anchors = [
                     EpubImageAnchor(image.path, chapter_word_count + min(image.word_offset, count_words(text_slice.text)))
                     for image in text_slice.images
-                )
-                if text_slice.text.strip():
+                ]
+                chapter_images.extend(slice_anchors)
+                if not text_slice.text.strip():
+                    if text_parts and slice_anchors and text_slice.navigation_target is None:
+                        trailing_pages.append(EpubImagePage(
+                            source_chapter.href,
+                            slice_anchors,
+                            EpubExtractor.is_front_matter_document(source_chapter.html),
+                        ))
+                    for image in text_slice.images:
+                        gap_images.append(image.path)
+                        is_display_image = source_chapter.is_display_image
+                        gap_all_displayed = (
+                            gap_all_displayed and is_display_image is not None and is_display_image(image.path)
+                        )
+                else:
                     if current_target is None and not text_parts:
                         fallback_title = source_chapter.title
                         fallback_href = source_chapter.href
+                    if text_parts:
+                        separators.append(EpubExtractor.document_boundary_separator(
+                            is_illustration_gap=bool(gap_images) and gap_all_displayed and not gap_has_blank_document,
+                            opens_with_scene_break=is_first_text_of_document and result.opens_with_scene_break,
+                        ))
+                    gap_images = []
+                    gap_all_displayed = True
+                    gap_has_blank_document = False
+                    trailing_pages = []
+                    last_text_href = source_chapter.href
+                    is_first_text_of_document = False
                     text_parts.append(text_slice.text)
                     chapter_word_count += count_words(text_slice.text)
                     styled = text_slice.styled
                     styled_parts.append(styled if styled is not None and styled.has_styles else None)
+
+            if not result.text.strip() and not result.images:
+                gap_has_blank_document = True
 
             if (
                 not result.text.strip()
@@ -1158,6 +1307,132 @@ class EpubExtractor:
             )
 
         return text_chapters, used_navigation
+
+    @staticmethod
+    def take_opening_pages(
+            trailing_pages: list[EpubImagePage],
+            previous_text_href: str,
+            target_href: str,
+            target_is_title_page: bool,
+            target_is_back_matter: bool = False,
+    ) -> list[EpubImagePage]:
+        """
+        The trailing image pages of a chapter that open the next chapter instead:
+        the longest run of them, ending at the next chapter's navigation target,
+        for which `opening_page_side` is "next". A run keeps reading order, so
+        a page can't open the next chapter while a later one closes this one.
+        """
+        start = len(trailing_pages)
+        while start > 0 and EpubExtractor.opening_page_side(
+                trailing_pages[start - 1].href,
+                previous_text_href,
+                target_href,
+                target_is_title_page,
+                target_is_back_matter,
+                trailing_pages[start - 1].is_front_matter,
+        ) == "next":
+            start -= 1
+        return trailing_pages[start:]
+
+    @staticmethod
+    def opening_page_side(
+            page_href: str,
+            previous_text_href: str,
+            target_href: str,
+            target_is_title_page: bool,
+            target_is_back_matter: bool = False,
+            page_is_front_matter: bool = False,
+    ) -> str:
+        """
+        Whether a text-less image page between a chapter's last text and the
+        next chapter's navigation target belongs to the end of that chapter
+        ("previous") or the opening of the next ("next"). Best effort:
+
+        1. The publisher's file names, when they group the page with exactly one
+           side (`file_name_stem`: `chapter008` with `chapter008a`, but
+           `chapter001_d` with `chapter001_c`).
+        2. Otherwise, unless the next section is back matter
+           (`is_back_matter_from`), the page opens it when:
+           - the page is typed as front matter (`is_front_matter_document`),
+             which precedes what it introduces (eg a volume title card after a
+             cold-open prologue), or
+           - it leads into a text-less title page (the target document has no
+             text): the left half of the chapter's opening spread.
+           Pages before back matter (an afterword, a character gallery) as often
+           close the story ("to be continued", a closing character card), and
+           are sometimes typed as front matter by a copied template.
+        3. Otherwise, the end of the previous chapter, where reading order puts it.
+
+        See docs-dev/epub-images.md
+        """
+        stem = EpubExtractor.file_name_stem(page_href)
+        if stem is not None:
+            matches_previous = stem == EpubExtractor.file_name_stem(previous_text_href)
+            matches_next = stem == EpubExtractor.file_name_stem(target_href)
+            if matches_next and not matches_previous:
+                return "next"
+            if matches_previous and not matches_next:
+                return "previous"
+        if not target_is_back_matter and (page_is_front_matter or target_is_title_page):
+            return "next"
+        return "previous"
+
+    @staticmethod
+    def is_back_matter_from(
+            extracted_chapters: list[tuple[EpubSourceChapter, EpubTextExtractionResult]],
+            start: int,
+    ) -> bool:
+        """
+        Whether the first document with text, from `start` on, is back matter.
+        The text decides rather than a title page: publishers' title pages can
+        carry a copied wrong `epub:type` (Eminence in Shadow vol. 2 marks its
+        chapter title pages as back matter), while the text they introduce is
+        typed correctly.
+        """
+        for source_chapter, result in extracted_chapters[start:]:
+            if result.text.strip():
+                return EpubExtractor.is_back_matter_document(source_chapter.html)
+        return False
+
+    @staticmethod
+    def is_back_matter_document(html: str) -> bool:
+        """Whether a document's body or a section in it is EPUB 3 `epub:type` back matter."""
+        return re.search(r"<(?:body|section)\b[^>]*\bepub:type=\"[^\"]*\bbackmatter\b", html) is not None
+
+    @staticmethod
+    def is_front_matter_document(html: str) -> bool:
+        """Whether a document's body or a section in it is EPUB 3 `epub:type` front matter."""
+        return re.search(r"<(?:body|section)\b[^>]*\bepub:type=\"[^\"]*\bfrontmatter\b", html) is not None
+
+    @staticmethod
+    def file_name_stem(href: str) -> str | None:
+        """
+        The leading letters-and-number of a document's file name, lowercased
+        (`Text/chapter008a.xhtml` → `chapter008`, `chapter001_c1.xhtml` →
+        `chapter001`), or None when the name doesn't start that way (eg
+        `index_split_003.html`).
+        """
+        name = posixpath.splitext(posixpath.basename(href))[0].lower()
+        match = re.match(r"[a-z]+\d+", name)
+        return match.group(0) if match else None
+
+    @staticmethod
+    def document_boundary_separator(is_illustration_gap: bool, opens_with_scene_break: bool) -> str:
+        """
+        The separator between two text parts of one assembled section (usually
+        consecutive spine documents).
+
+        A boundary is section-like (three line breaks, a space break) by default:
+        a file split inside a section often marks a scene change. When only
+        illustration pages (text-less documents whose images are all displayed)
+        lie between the parts, the split is an artifact of the illustration's
+        own page, and the boundary is an ordinary paragraph break, unless the
+        next document opens with a CSS-only scene-break paragraph.
+        See docs-dev/epub-images.md
+        """
+        if is_illustration_gap and not opens_with_scene_break:
+            return "\n\n"
+        return "\n\n\n"
 
     @staticmethod
     def filter_repeated_inline_whitespace_repair_warnings(

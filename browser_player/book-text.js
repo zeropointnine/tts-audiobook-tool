@@ -527,6 +527,8 @@ class BookText {
             const textBlock = document.createElement("pre");
             textBlock.className = "textHolder";
             textBlock.dataset.sectionIndex = sectionIndex;
+            // Set right after "after" images (see _appendTrailingText)
+            this._followsImages = false;
 
             let i = section.startIndex;
             while (i < section.endIndex) {
@@ -558,7 +560,7 @@ class BookText {
         this._appendLeadingText(textBlock, split.before, anchor ? anchor.before : null);
         const contentMasks = this._getContentMasks(index, split);
         textBlock.appendChild(this._makeSegmentSpan(index, split.content, contentMasks));
-        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null);
+        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null, index + 1);
     }
 
     /**
@@ -641,7 +643,7 @@ class BookText {
         }
 
         textBlock.appendChild(groupSpan);
-        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
+        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null, group.endIndex);
     }
 
     /**
@@ -669,54 +671,74 @@ class BookText {
     }
 
     /**
-     * Leading whitespace of a top-level entry, plus its "before" images. Line
-     * breaks go ahead of the images, so they sit between paragraphs; inline
-     * whitespace (eg indentation) stays with the entry's text after them.
+     * Leading whitespace of a top-level entry, plus its "before" images.
+     *
+     * Images replace the line breaks around them: the image's own margin
+     * (.bookImage in main.css) sets the spacing, so it is the same above and
+     * below regardless of how many blank lines the text has there. Inline
+     * whitespace after the last line break (eg indentation) stays with the
+     * entry's text.
      */
     _appendLeadingText(parent, text, images = null) {
+        const leading = this._followsImages ? BookText._trimLeadingBreaks(text) : (text || "");
+        this._followsImages = false;
         if (!images || images.length === 0) {
-            this._appendText(parent, text);
+            this._appendText(parent, leading);
             return;
         }
-        // Split after the last line break (-1 when there is none: all inline)
-        const leading = text || "";
-        const splitIndex = leading.lastIndexOf("\n") + 1;
-        this._appendText(parent, leading.slice(0, splitIndex));
         this._appendImages(parent, images);
-        this._appendText(parent, leading.slice(splitIndex));
+        this._appendText(parent, BookText._trimLeadingBreaks(leading));
     }
 
     /**
      * Trailing whitespace of a top-level entry, plus its "after" images. Images
      * go before a section-break divider, since they belong to the section the
      * divider closes.
+     *
+     * Line breaks next to images are dropped (see _appendLeadingText): before
+     * this entry's "after" images, before the next entry's "before" images
+     * (the entry starting at `nextIndex`), and after "after" images, at the
+     * start of the next entry's leading whitespace.
      */
-    _appendTrailingText(parent, text, addSectionDividers, images = null) {
+    _appendTrailingText(parent, text, addSectionDividers, images = null, nextIndex = -1) {
         const hasImages = Array.isArray(images) && images.length > 0;
-        if (!text) {
-            if (hasImages) {
-                this._appendImages(parent, images);
-            }
-            return;
-        }
-
-        const numLfs = text.split('\n').length - 1;
+        const nextAnchor = this._getImageAnchor(nextIndex);
+        const nextHasImages = Boolean(nextAnchor && nextAnchor.before.length > 0);
+        const numLfs = (text || "").split('\n').length - 1;
         if (!addSectionDividers || numLfs < 3) {
-            this._appendText(parent, text);
+            this._appendText(parent, hasImages || nextHasImages ? BookText._trimTrailingBreaks(text) : text);
             if (hasImages) {
                 this._appendImages(parent, images);
+                this._followsImages = true;
             }
             return;
         }
 
+        // Section divider. Its spacing assumes text on both sides: the <br>
+        // ends the text's line, the &nbsp; line is the blank line above the
+        // rule, and the trailing <br> makes the blank line below it. Next to an
+        // image, the image's margin is that spacing, so those parts are left
+        // out; otherwise they would add empty lines to the margin.
         if (hasImages) {
-            this._appendText(parent, "\n\n");
             this._appendImages(parent, images);
+        } else {
+            parent.appendChild(document.createElement("br"));
+            parent.appendChild(document.createTextNode("\u00a0"));
         }
-        parent.appendChild(document.createElement("br"));
-        parent.appendChild(document.createTextNode("\u00a0"));
         parent.appendChild(document.createElement("hr"));
-        parent.appendChild(document.createElement("br"));
+        if (!nextHasImages) {
+            parent.appendChild(document.createElement("br"));
+        }
+    }
+
+    /** Text without the whitespace from its first trailing line break on. */
+    static _trimTrailingBreaks(text) {
+        return (text || "").replace(/\n\s*$/, "");
+    }
+
+    /** Text without its leading whitespace up to and including the last line break in it. */
+    static _trimLeadingBreaks(text) {
+        return (text || "").replace(/^\s*\n/, "");
     }
 
     _getImageAnchor(entryStartIndex) {

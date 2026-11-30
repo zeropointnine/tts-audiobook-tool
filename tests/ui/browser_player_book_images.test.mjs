@@ -163,10 +163,11 @@ test("image anchors resolve to top-level entries", () => {
     assert.deepEqual(ids(anchors.get(4).after), ["e"]);
 });
 
-// End-to-end placement: "before" images precede their entry (after its line
-// breaks), "after" images follow the trailing text but precede the section
-// divider, and each image renders in the text block of its own section.
-// Span indexing is unaffected by the inserted images.
+// End-to-end placement: "before" images precede their entry, "after" images
+// follow the trailing text but precede the section divider, and each image
+// renders in the text block of its own section. Line breaks next to an image
+// are dropped (its CSS margin spaces it). Span indexing is unaffected by the
+// inserted images.
 test("populateText places images between entries and before section dividers", () => {
     const bookText = makeBook();
     bookText.init(
@@ -192,8 +193,8 @@ test("populateText places images between entries and before section dividers", (
 
     const blocks = bookText.textHolder.children.map(render);
     assert.deepEqual(blocks, [
-        "[img:A]<Intro.>\n\n[img:B]{<Para one,> <para two.>}\n\n[img:C]<br>\u00a0<hr><br>",
-        "\n\n[img:D]<Next.>[img:E]  <Indented.> [img:F]",
+        "[img:A]<Intro.>[img:B]{<Para one,> <para two.>}[img:C]<hr>",
+        "[img:D]<Next.>[img:E]  <Indented.> [img:F]",
     ]);
     assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
     assert.equal(bookText.imageHolders.length, 6);
@@ -219,7 +220,42 @@ test("before images keep the entry's indentation on its text", () => {
         [image("A", 1, "before")],
     );
 
-    assert.deepEqual(bookText.textHolder.children.map(render), ["<One.>\n\n\n\n[img:A]\u3000<Two.>"]);
+    assert.deepEqual(bookText.textHolder.children.map(render), ["<One.>[img:A]\u3000<Two.>"]);
+});
+
+// Spacing around an image is symmetric: the blank lines a paragraph ends with
+// (eg three line breaks from an EPUB <figure>) are dropped on both sides of
+// "after" images, so only the image's margin separates it from the text.
+// Text without adjacent images keeps its line breaks.
+test("line breaks next to images are dropped on both sides", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("Tangles.\n\n\n"), leaf("\n\nOh, cried Alice."), leaf("Then.\n\n"), leaf("End.")],
+        false,
+        [],
+        [],
+        [image("A", 0, "after"), image("B", 1, "after"), image("C", 1, "after")],
+    );
+
+    assert.deepEqual(bookText.textHolder.children.map(render), [
+        "<Tangles.>[img:A]<Oh, cried Alice.>[img:B][img:C]<Then.>\n\n<End.>",
+    ]);
+});
+
+// A section divider spaces itself with a blank line on each side of the rule
+// (<br>&nbsp; above, <br> below), assuming text there. Next to an image, the
+// image's margin is that spacing, so the divider leaves out its own on that
+// side instead of adding empty lines to the margin.
+test("section dividers next to images leave the spacing to the image", () => {
+    const render1 = (leaves, images) => {
+        const bookText = makeBook();
+        bookText.init(leaves, true, [], [], images);
+        return bookText.textHolder.children.map(render);
+    };
+
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], []), ["<One.><br>\u00a0<hr><br><Two.>"]);
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("A", 0, "after")]), ["<One.>[img:A]<hr><br><Two.>"]);
+    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("B", 1, "before")]), ["<One.><br>\u00a0<hr>[img:B]<Two.>"]);
 });
 
 // Section navigation scrolls to the section's first image when it precedes

@@ -18,6 +18,12 @@ template:
 - the Python app carries image references along but never uses them to make decisions;
 - the browser player is their only consumer, via ABR metadata.
 
+One exception at import: whether an image is an illustration decides whether the
+paragraphs around it are separated by a scene break or an ordinary paragraph break
+([Illustrations and space breaks](#illustrations-and-space-breaks)). This is a
+segmentation decision made once from the EPUB, not a dependency on the stored image
+references; changing or removing references later never changes text or audio.
+
 ## Data model
 
 Two optional properties on `PhraseGroup`
@@ -123,6 +129,115 @@ spine fallback).
   never extracted. This drops publisher logos and ad thumbnails. The cover is handled
   separately (see below).
 
+### Illustrations and space breaks
+
+Two EPUB structures normally produce `Reason.SPACE_BREAK` (three line breaks in the
+text): a scene break, with its longer pause, optional break sound effect and player
+section divider ([epub-import-flow.md](epub-import-flow.md)). Both also occur around
+illustrations, which are not scene breaks. The rule for both: **an illustration
+separates paragraphs with an ordinary paragraph break**. The image itself separates
+them on screen. Anything that is not a displayed illustration keeps the space break.
+
+"Displayed" means the image will be shown at that spot: readable, not decorative (an
+ornament: smaller dimension under 200 px, or one resource reused 3+ times), and not the
+cover (which is placed at the start of the book instead). See
+[Placement and filtering](#placement-and-filtering).
+
+#### Image-only blocks (within a document)
+
+A block element with no text (`<p>&nbsp;</p>`, an empty `<div>`, a `<figure>` holding
+only an image) ends with three line breaks: a spacer. That rule exists for spacers and
+ornament images, which do mark scene breaks. An image-only block whose images are all
+displayed gets two line breaks instead
+(`BeautifulSoupEpubChapterTextExtractor.has_only_display_images`).
+
+| Image-only block | Break |
+|---|---|
+| Every image is displayed (an illustration) | paragraph |
+| A decorative image (ornament) | space break |
+| An image that won't be shown (unreadable, SVG file, external, the cover) | space break |
+| A mix of an illustration and any of the above | space break |
+| No image (empty spacer) | space break |
+
+#### Illustration pages (between documents)
+
+When one navigation section spans several spine documents, their texts are joined with
+three line breaks (`EpubExtractor.document_boundary_separator`): a file split inside a
+chapter often marks a scene change. Print-derived EPUBs, light novels especially, also
+give each full-page illustration its own document, splitting the chapter's text around
+it, often mid-conversation:
+
+```
+chapter1.xhtml    …“Sorry, I got some in my eye,” I said weakly.
+chapter1-1.xhtml  <figure><img src="pg49.jpg"/></figure>        ← illustration page
+chapter1-2.xhtml  “It’s fine. Do my back next.” …
+```
+
+That split is an artifact of the illustration's page, so the boundary is a paragraph
+break when only illustration pages lie between the two texts.
+
+| Between two text documents of one section | Break |
+|---|---|
+| Only text-less documents (or text-less slices) whose images are all displayed | paragraph |
+| Nothing (a plain file split) | space break |
+| A page with an ornament or an image that won't be shown | space break |
+| A text-less document without images | space break |
+| Illustration pages, but the next document opens with a CSS scene-break paragraph | space break |
+
+Only text-less documents count. An illustration inside a text document, at its end or
+start, leaves the file boundary next to it a space break.
+
+#### What stays a space break
+
+Other scene-break signals don't depend on the image and are unaffected:
+
+- `<hr>` (`* * *`) and ornament text, anywhere, including at the start of the document
+  after an illustration page;
+- an empty spacer paragraph next to a figure (block boundaries are append-only, so a
+  nested or adjacent spacer keeps its three line breaks);
+- CSS scene-break classes (`starts_after_scene_break`). One of these on the first
+  paragraph of a document has no earlier text in its document to break from, so the
+  extractor reports it (`EpubTextExtractionResult.opens_with_scene_break`), and the
+  boundary before that document stays a space break even after an illustration page.
+  Before this rule the file boundary's own space break covered that case.
+
+What changes meaning is a scene change marked by nothing but an illustration, or by
+nothing but the file split around an illustration page. The markup can't tell these
+apart from mid-scene illustrations, which are far more common, so they become paragraph
+breaks. In two sample books, every affected break was mid-scene: 47 inline figures in
+*Through the Looking-Glass* (Standard Ebooks) and 7 illustration pages in *The Kept
+Man of the Princess Knight* vol. 1.
+
+#### Implementation
+
+The extractor learns which images are displayed through
+`EpubSourceChapter.is_display_image`, set by `EpubExtractor.extract_import_chapters`
+from `make_display_image_predicate`. It decides the same way as `assign_epub_images`
+(shared `is_decorative_image`, same cover rule). The reuse count comes from
+`count_image_references`, a quick first pass over every `<img>` / `<image>` in every
+spine document. It counts at least as many references as `assign_epub_images` does
+(which counts kept sections only), so any disagreement keeps the space break: an
+image can be shown while its break stays a scene break (the earlier behavior), never
+lose both. When the EPUB's images can't be read (eg tests that stub
+`load_source_chapters`), `is_display_image` is unset and both rules fall back to the
+space break. The same library instance is then reused for placement
+(`EpubChapterExtraction.image_library`).
+
+`assemble_navigation_text_chapters` tracks what lies between consecutive text parts
+(images of text-less slices, and text-less documents without images) and picks each
+boundary's separator; the display-formatting text is joined with the same separators.
+The spine fallback (no usable navigation) makes one section per document, so it has
+no such boundaries.
+
+#### Effect on projects
+
+These rules change text (whitespace and the group's last reason), so they apply only to
+new imports. Re-apply aligns words and never changes text. Projects imported earlier
+keep their space breaks until re-imported, and generated audio of the affected groups
+needs regenerating after a re-import. The browser player spaces a divider next to an
+image the same as one between paragraphs ([Rendering](#rendering)), so the remaining
+space breaks look right either way.
+
 ### Images of dropped sections
 
 Image-only spine documents (cover pages, color inserts, illustration pages), empty
@@ -132,6 +247,84 @@ section (`EPUB_IMAGE_OFFSET_END`) when none follows
 (`EpubExtractor.keep_chapters_carrying_images`). Dropping text-less sections means
 "Color Illustrations"-style TOC entries don't appear in section navigation, while their
 images still display.
+
+### Image pages at section edges
+
+A text-less image page (a spine document with images and no text) next to a section
+boundary must go to one side: the end of the previous section (`images_after` of its
+last group) or the start of the next (`images_before` of its first). The table of
+contents decides most cases. `assemble_navigation_text_chapters` resolves the rest:
+
+| Image page | Placed |
+|---|---|
+| Is the TOC target of the next section | start of that section |
+| Belongs to a TOC section with no text ("Insert", "Color Illustrations") | start of the next kept section ([above](#images-of-dropped-sections)) |
+| Has no TOC entry, after the previous section's text and before the next section's TOC target | `EpubExtractor.opening_page_side`, below |
+| Has no TOC entry, inside one section | after the text before it ([paragraph break](#illustration-pages-between-documents)) |
+
+For a page with no TOC entry at a boundary, `opening_page_side` decides, best effort:
+
+1. **File names**, when they group the page with exactly one side
+   (`file_name_stem`, a name's leading letters and number). `chapter008.xhtml` before
+   the target `chapter008a.xhtml` opens the next chapter; `chapter001_d.xhtml` after
+   `chapter001_c.xhtml` closes the previous one, even though a title page follows.
+   Names that don't start that way (`index_split_003.html`) or match both sides
+   (`part0018_split_001.html`) say nothing.
+2. **Opens the next section** when, and only when, that section is not EPUB 3 back
+   matter (`is_back_matter_from`: the first document with text from the target on
+   has `epub:type="backmatter"` on its body or a section), and either:
+   - **Front matter:** the page itself is typed as front matter
+     (`is_front_matter_document`), which precedes what it introduces, eg a volume
+     title card after a cold-open prologue; or
+   - **Opening spread:** the page leads into a text-less title page (the TOC target
+     has no text, like a "Chapter 2" title image).
+
+   For the back-matter check, the text decides, not the title page: Eminence in Shadow
+   vol. 2 marks its chapter title pages as back matter (a copied template), while its
+   chapter text is body matter.
+3. **Otherwise** the end of the previous section, where reading order puts it.
+
+Several consecutive pages are decided as a run that keeps reading order
+(`take_opening_pages`): the pages moved to the next section are the longest run ending
+at its target, so a page can't open the next chapter while a later one closes the
+previous one. Moved images keep their order, ahead of the title page's own images.
+
+Why these rules, from a survey of 97 EPUBs (388 images from image pages at section
+edges):
+
+- **Opening spreads** are the case they fix. Yen Press light novels open each chapter
+  with two pages, a series-title art page and then the TOC-targeted "Chapter N" title
+  page, before the text. With the TOC pointing at the second page, the first one used
+  to land at the end of the previous chapter, splitting the spread across the
+  section boundary. 51 placements moved (Eminence in Shadow, Secrets of the Silent
+  Witch, Tanya the Evil, The Narrator's title pages); nothing else changed.
+- **File names come first** because the same publisher also has the opposite case:
+  Torture Princess files an end-of-chapter illustration and a character profile card
+  (`chapter001_c1`, `chapter001_d`) with chapter 1, before chapter 2's title page.
+  On structure alone they look like an opening spread.
+- **Back matter is excluded** because pages before a back-matter title page are as
+  often story closers: Silent Witch vol. 6 ends with a closing character card and a
+  "To be continued" page, then the "Characters So Far" gallery's title page. The
+  exclusion also keeps one real opening spread (Eminence vol. 4's Epilogue, marked as
+  back matter) at the end of the previous chapter; at back matter the evidence is
+  mixed, so reading order decides.
+- **Front-matter pages** open what follows. Secrets of the Silent Witch vols. 5 and 6
+  put a volume title card (series logo, volume number and an epigraph quoting a later
+  chapter) after a cold-open Prologue, typed `frontmatter preface`. Both now open
+  Chapter 1 rather than trailing the Prologue; an A/B import of 97 books changed only
+  these 2 placements. The back-matter guard matters here too: Tanya the Evil vol. 14's
+  bonus inserts after the afterword carry a copied `frontmatter titlepage` type, and
+  would otherwise have opened the publisher's newsletter page. (The Blacktongue
+  Thief's front-matter figure page, after a text-less "Map" TOC section, was already
+  carried to the start of Chapter 1 by the dropped-section rule.)
+- **No other rule for a page before a chapter that starts with its text.** J-Novel
+  inserts and similar pages there were end-of-chapter scenes, and checked character
+  pages showed characters from the previous chapter, so reading order is right.
+
+A wrong guess costs little: the image is in the same spot on screen, only in the
+other section's text block (and section navigation reveals images only at a section's
+start). Placement is display data, so re-apply recomputes it for existing projects
+without changing text or audio.
 
 ## Placement and filtering
 
@@ -303,6 +496,24 @@ pursued.
   never inside a `segmentGroup` span.
 - "after" images come after the leaf's trailing text and before the section-break
   divider, since they belong to the section the divider closes.
+- **Spacing:** the line breaks on both sides of an image are dropped, and the image's
+  CSS margin alone spaces it: one line above and below (`1lh`, falling back to the
+  `1.6em` line height), the same as the blank line between paragraphs. Without this, the
+  paragraph breaks before an image rendered as blank lines above it while the next
+  paragraph sat flush against it. `_appendTrailingText` trims trailing breaks before
+  the entry's "after" images and before the next entry's "before" images (looked up by
+  the next entry's index); `_appendLeadingText` trims leading breaks after images. Only
+  line breaks go: the indentation after the last one stays with the text. Margins of
+  adjacent images collapse. Text without an adjacent image keeps its line breaks.
+- **Section dividers next to images:** a divider (three or more line breaks, in files
+  with break audio) still renders after "after" images, since a space break there may
+  be real. Its markup, `<br>&nbsp;<hr><br>`, spaces it for text on both sides: the
+  first `<br>` ends the text's line, the `&nbsp;` line is the blank line above the
+  rule, and the last `<br>` is the blank line below it. Next to an image there is no
+  text line to end, so those parts would add empty lines to the image's margin (about
+  three lines between image and rule). The divider leaves out `<br>&nbsp;` after
+  "after" images and the last `<br>` before the next entry's "before" images, so the
+  image's margin is the one line of spacing on that side.
 - Space is reserved with `aspect-ratio` from `width` / `height`, so lazy loads don't
   shift the layout or break auto-scroll to the playing segment. Tall images are
   letterboxed at `max-height: 90vh`.
@@ -334,6 +545,19 @@ pursued.
 - **Thresholds** for decorative images (200 px / 3 references) and the gaiji check were
   tuned on a few Yen Press / J-Novel books. Text rendered as an image (eg a wide
   chapter-heading banner under 200 px tall) is dropped.
+- **Illustration vs scene break** follows the decorative thresholds: a large ornament
+  used once or twice counts as an illustration, so its block or page becomes a
+  paragraph break, as does a scene change marked only by an illustration or by the
+  file split around an illustration page. Projects imported before these rules keep a
+  space break at every illustration until re-imported.
+- **Illustration pages and section boundaries:** the illustration-page rule only joins
+  documents inside one navigation (TOC) section; it never creates or removes a section.
+  EPUBs without usable navigation fall back to one section per document, so an
+  illustration page that splits a chapter would leave a section boundary there. This
+  is left as is: in a survey of 108 EPUBs, 9 used the fallback, and every illustration
+  page between their text documents (10 cases) sat at a real boundary (part and
+  chapter openings, back matter). Split file names are no evidence either way: *The
+  Tainted Cup* has Calibre `index_split_NNN` files that split exactly at chapter starts.
 - **SVG image resources** are dropped because Pillow can't measure them. Browsers could
   display them if dimensions came from the SVG's `viewBox`.
 - **Publisher promo images** in sections the skip detector keeps (eg the logo on
@@ -347,3 +571,125 @@ pursued.
 - **Older players** reading a file with images: image atoms may come before the text
   atom, and older parsers read every `----` atom in full. In URL mode that downloads all
   images before the text. Local files are unaffected.
+
+## Future considerations: images that belong to neither section
+
+### An unaccounted class of images
+
+Placement currently recognizes two classes of image page at a section boundary: pages
+that **close the previous section** (an end-of-chapter scene, a closing character
+card) and pages that **open the next** (a TOC-targeted title page, an opening spread);
+see [Image pages at section edges](#image-pages-at-section-edges). There is a third
+class it doesn't account for: pages that **belong to neither adjacent section** and
+shouldn't be visually connected to either, such as a volume title card, a character
+gallery, or a map. Today such a page is forced into one of the two classes, mostly by
+the reading-order fallback, and so is drawn as part of a section it has nothing to do
+with.
+
+Accounting for this class needs two things the code doesn't have:
+
+1. **Detection:** a best-effort heuristic that identifies a boundary image page as
+   belonging to neither section, alongside the existing "previous" and "next"
+   outcomes of `opening_page_side`.
+2. **Representation:** a way to store and render an image that belongs to no section.
+   Every image now attaches to a phrase group (`images_before` / `images_after`), so it
+   always lives inside some section's text.
+
+Neither is useful without the other. A detected "neither" page has nowhere to go
+without a representation, and a representation has nothing to hold without detection.
+
+### Motivating example
+
+*Secrets of the Silent Witch* vol. 6 opens with the cover, inserts and the real title
+page, then a cold-open Prologue. Only then comes `preface001.xhtml` (print page 10):
+the series logo with "VI" and an epigraph, *"While her unchanted magecraft is
+impressive, even more formidable is her precision… She could thread the eye of a
+needle with her spells. Her skills are positively superhuman."* That epigraph
+paraphrases a passage in Chapter 8, so the page is a volume-level title card for the
+main story. It is neither Prologue nor Chapter 1 content. Chapter 1 follows.
+
+`opening_page_side` places it at the end of the Prologue: its file name matches neither
+neighbor, and Chapter 1's TOC target starts with text rather than a title page, so the
+rule falls through to reading order. Vol. 5 has the same pattern (`preface004.xhtml`,
+between its Prologue and Chapter 1).
+
+Other likely members of the class: character galleries between the story and the
+afterword, and maps between the dedication and Part 1. The back-matter guard already
+treats galleries as ambiguous, which is evidence of the same gap.
+
+A misplacement costs little: the image renders in the same spot on screen, only in the
+other section's text block, on the other side of a section divider (in files with
+break audio), and section navigation reveals it only when it opens a section. So this
+is only worth pursuing if a survey shows a real population of such pages, the way the
+opening-spread rule was first checked against 97 books.
+
+### Detection: a "neither" heuristic
+
+Signals available at a boundary, none conclusive alone:
+
+- **Publisher typing:** the page's EPUB 3 `epub:type` differs in kind from both
+  neighbors, eg `frontmatter preface` (`titlepage`, `halftitlepage`, `epigraph`)
+  between two `bodymatter chapter` documents. The Silent Witch title cards fit this.
+  Typing is EPUB 3 only and sometimes wrong (Eminence in Shadow vol. 2 marks chapter
+  title pages as back matter), so it should only be trusted where it differs from
+  *both* neighbors.
+- **No TOC entry**, and no file-name grouping with either neighbor
+  (`file_name_stem`), so nothing ties the page to a side.
+- **Position:** after a cold-open prologue and before the first chapter (a title
+  card), between the last chapter and back matter (a gallery), or between front matter
+  and the first part or chapter (a map).
+
+The heuristic should be surveyed like the opening-spread rule: classify every boundary
+image page in a collection, inspect samples, and confirm that "neither" pages are
+consistently title cards, galleries and maps rather than misread openers or closers.
+
+### Representation options
+
+#### A between-sections position (display-only)
+
+A third placement: before a section, outside its text block, rendered between the two
+sections' blocks in the player.
+
+- **Project data:** eg `BookSection.images_before`, written only when non-empty.
+- **ABR:** a `"before"` anchor on the next section's first leaf plus a flag such as
+  `"between_sections": true`. Older players ignore the flag and show the image at the
+  start of that section's block, as now, so the overlay stays backward compatible
+  under the v5 forward-compatibility rule.
+- **Player:** `book-text.js` renders flagged images between the `<pre>` blocks, and
+  section navigation can still reveal them when jumping to the following section.
+- **Other touch points:** re-apply, the text editor (deleting a section's groups, or
+  the section, needs a rule for its between-section images), project transfer and the
+  ABR spec.
+- **Effort:** moderate and contained: one field, one overlay flag, one rendering
+  branch, plus the third outcome of `opening_page_side`.
+
+This is the preferred representation: it states the "neither" class directly without
+touching sections, audio or navigation.
+
+#### A free-standing image-only section
+
+Give such pages their own section, with a title and a navigation entry.
+
+- **Why it is heavy:** sections are leaf ranges everywhere: project sections hold
+  phrase groups, ABR `sections` index the flat leaf sequence, the player's navigation
+  and text blocks are built from those ranges, and the text editor prunes sections left
+  without groups. A zero-leaf section would need special handling in each.
+- **Titles:** the TOC usually gives these pages none, so a title would have to be
+  invented or left blank.
+- **Rejected relative:** image-only pseudo phrase groups (see
+  [Rejected alternative](#rejected-alternative-image-only-pseudo-groups)) would shift
+  group indices, which are tied to generated audio.
+
+Only worth it if image-only pages ever need to be navigable on their own, which no
+case so far calls for.
+
+### Interim: the better side
+
+Without a representation, the forced choice is made as well as current signals allow.
+The front-matter step of `opening_page_side` (see
+[Image pages at section edges](#image-pages-at-section-edges)) is that interim: it
+sends the Silent Witch title cards to the start of Chapter 1, closer to their role as
+openers of the main story than the end of the Prologue. It still forces a side, so it
+treats these "neither" pages as "next" rather than accounting for them. With a
+between-sections representation, front-matter typing would become one of the
+"neither" detection signals instead.
