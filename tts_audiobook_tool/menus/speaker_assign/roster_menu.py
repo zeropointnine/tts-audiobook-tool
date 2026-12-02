@@ -30,6 +30,7 @@ from tts_audiobook_tool.util import (
     duration_string,
     make_error_string,
     make_hotkey_string,
+    make_label_value_string,
     print_accent_separator,
     print_feedback,
     printt,
@@ -191,10 +192,11 @@ def create_roster(state: State) -> bool:
     input_chars = len(ROSTER_SYSTEM_PROMPT) + len(message)
 
     print_accent_separator("Making request")
-    printt(f"{COL_DEFAULT}Book text: {COL_DIM}{len(book.sections)} sections, {utterance_count:,} dialog passages")
+    printt(make_label_value_string("Book text", f"{len(book.sections)} sections, {utterance_count:,} dialog passages"))
     print_llm_info(prefs)
-    printt(f"{COL_DEFAULT}Input size: {COL_DIM}{input_chars:,} chars "
-           f"(~{format_token_count(input_chars // CHARS_PER_TOKEN)} tokens)")
+    printt(make_label_value_string(
+        "Input size", f"{input_chars:,} chars (~{format_token_count(input_chars // CHARS_PER_TOKEN)} tokens)",
+    ))
     printt()
     printt(f"Press {make_hotkey_string('CTRL-C')} to cancel")
     printt()

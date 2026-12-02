@@ -6,6 +6,7 @@ from tts_audiobook_tool import text_util
 from tts_audiobook_tool.app_types import Strictness
 from tts_audiobook_tool.app_types.segment_transcript_data import SegmentTranscriptData
 from tts_audiobook_tool.app_types.validation_findings import ValidationFindings
+from tts_audiobook_tool.constants import COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.segment_transcript_util import (
     SegmentTranscriptUtil,
@@ -82,9 +83,16 @@ def test_make_info_text_formats_modern_sidecar_and_word_diff(capsys) -> None:
     assert all("\n" not in line for line in lines)
     assert "Line: 1, Word error fail" in plain_text
     assert "Filename: line-1.flac" in plain_text
-    assert "Source text              : the cat" in plain_text
-    assert "TTS prompt               : Read the cat" in plain_text
-    assert "STT transcript           : a dog" in plain_text
+    # Padded transcript labels keep aligned colons while values use the default color.
+    assert [line for line in lines if line.startswith(COL_DIM) and f":{COL_DEFAULT} " in line] == [
+        f"{COL_DIM}Filename:{COL_DEFAULT} "
+        + text_util.make_terminal_hyperlink("/project/segments/line-1.flac", "line-1.flac", is_file=True),
+        f"{COL_DIM}Source text              :{COL_DEFAULT} the cat",
+        f"{COL_DIM}TTS prompt               :{COL_DEFAULT} Read the cat",
+        f"{COL_DIM}STT transcript           :{COL_DEFAULT} a dog",
+        f"{COL_DIM}Normalized source text   :{COL_DEFAULT} the cat",
+        f"{COL_DIM}Normalized STT transcript:{COL_DEFAULT} a dog",
+    ]
     assert "Word error visualization:" in plain_text
     assert "[=/=: the/a]" in plain_text
     assert "[=/=: cat/dog]" in plain_text

@@ -8,7 +8,7 @@ from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.speaker_assign.llm_request_util import LlmRequestProgress, LlmRequestResult
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_util import strip_ansi_codes
-from tts_audiobook_tool.util import duration_string, print_feedback, printt
+from tts_audiobook_tool.util import duration_string, make_label_value_string, print_feedback, printt
 
 
 def check_llm_configured(state: State) -> bool:
@@ -22,7 +22,7 @@ def check_llm_configured(state: State) -> bool:
 
 
 def print_llm_info(prefs: Prefs) -> None:
-    printt(f"{COL_DEFAULT}LLM: {COL_DIM}{prefs.llm_url}, {prefs.llm_model or '(no model name)'}")
+    printt(make_label_value_string("LLM", f"{prefs.llm_url}, {prefs.llm_model or '(no model name)'}"))
     if prefs.llm_speaker_assign_extra_params:
         printt(f"{COL_DEFAULT}Extra params: {COL_DIM}{prefs.llm_speaker_assign_extra_params}")
 

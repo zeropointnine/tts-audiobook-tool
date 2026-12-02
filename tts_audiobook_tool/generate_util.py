@@ -527,7 +527,7 @@ class GenerateUtil:
                         )
                     else:
                         # Just print source text, in a similar style
-                        printt(f"{COL_DEFAULT}Source text: {COL_DIM_ITALICS}{phrase_group.presentable_text.strip()}")
+                        printt(make_label_value_string("Source text", phrase_group.presentable_text.strip()))
 
                 if i < len(results) - 1:
                     printt()

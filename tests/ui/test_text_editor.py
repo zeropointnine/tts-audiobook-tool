@@ -11,6 +11,7 @@ from tts_audiobook_tool.app_types import (
     SegmentationStrategy,
 )
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
+from tts_audiobook_tool.constants import COL_ACCENT
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.speaker_assign.attribution import (
     AttributionsFile,
@@ -1036,18 +1037,13 @@ def test_i_opens_segmentation_info_dialog() -> None:
                 "Dialog segmentation: True\n"
                 "Language code: en"
             )
-            dim_prefixes = {
-                content.plain[span.start:span.end]
-                for span in content.spans
-                if span.style.color is not None
-                and span.style.color.name == "#888888"
-            }
-            assert dim_prefixes == {
-                "Max words per segment:",
-                "Segmentation strategy:",
-                "Dialog segmentation:",
-                "Language code:",
-            }
+            # The separator space and values are accented, but the labels are not.
+            accent_style = Text.from_ansi(f"{COL_ACCENT}value").spans[0].style
+            colored_spans = [span for span in content.spans if span.style.color is not None]
+            assert [content.plain[span.start:span.end] for span in colored_spans] == [
+                " 80", " Multiple sentences", " True", " en",
+            ]
+            assert all(span.style == accent_style for span in colored_spans)
 
     run(exercise())
 

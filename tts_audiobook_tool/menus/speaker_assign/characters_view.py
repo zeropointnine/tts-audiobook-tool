@@ -21,7 +21,7 @@ from tts_audiobook_tool.speaker_assign.speaker_assign_types import (
     UNKNOWN,
 )
 from tts_audiobook_tool.state import State
-from tts_audiobook_tool.util import printt
+from tts_audiobook_tool.util import make_label_value_string, printt
 
 
 RESULTS_HEADING = "Character/dialog results"
@@ -213,21 +213,22 @@ def print_characters_expanded(
         index = f"[{i}]".ljust(index_width)
         indent = " " * (index_width + 1)
         tier = character.prominence.value or "?"
-        count = f"  {COL_DIM}count: {COL_DEFAULT}{counts[character.id]:,}" if counts is not None else ""
+        count = "  " + make_label_value_string("count", f"{counts[character.id]:,}") if counts is not None else ""
         narrator = f"  {COL_DIM}[narrator]" if character.is_narrator else ""
         gender = f"{character.gender:<{GENDER_WIDTH}}" if count else character.gender
         printt(
-            f"{COL_DIM}{index} id: {COL_ACCENT}{character.id:<{id_width}}  "
-            f"{COL_DIM}tier: {COL_DEFAULT}{tier:<{TIER_WIDTH}} "
-            f"{COL_DIM}gender: {COL_DEFAULT}{gender}{count}{narrator}"
+            make_label_value_string(f"{index} id", f"{character.id:<{id_width}}", is_accent=True)
+            + "  " + make_label_value_string("tier", f"{tier:<{TIER_WIDTH}}")
+            + " " + make_label_value_string("gender", gender)
+            + count + narrator
         )
         # An alias that just repeats the name adds nothing here
         alias_list = [alias for alias in character.aliases if alias.strip() != character.name.strip()]
         aliases = ", ".join(alias_list) if alias_list else f"{COL_DIM}(none)"
-        printt(f"{indent}{COL_DIM}name: {COL_DEFAULT}{character.name}")
-        printt(f"{indent}{COL_DIM}aliases: {COL_DEFAULT}{aliases}")
-        if character.voice_hint.strip():
-            printt(f"{indent}{COL_DIM}voice hint: {COL_DEFAULT}{character.voice_hint.strip()}")
+        printt(indent + make_label_value_string("name", character.name))
+        printt(indent + make_label_value_string("aliases", aliases))
+        if voice_hint := character.voice_hint.strip():
+            printt(indent + make_label_value_string("voice hint", voice_hint))
         if character.description.strip():
             printt()
             printt(f"{COL_DIM_ITALICS}{character.description.strip()}")

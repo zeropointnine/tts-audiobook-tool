@@ -28,6 +28,8 @@ from tts_audiobook_tool.sound.sound_util import SoundUtil
 from tts_audiobook_tool.sound.waveform_util import WAVEFORM_BLOCK_CHARS, WAVEFORM_LEVELS_PER_ROW
 from tts_audiobook_tool.textual.save_changes_dialog import ExitDecision, SaveChangesDialog
 from tts_audiobook_tool.textual.textual_shared import can_textual
+from tts_audiobook_tool.text_util import strip_ansi_codes
+from tts_audiobook_tool.util import make_label_value_string
 
 __all__ = [
     "PREVIEW_TICK_SECONDS",
@@ -163,13 +165,10 @@ def render_crop_bar(
         markers += " " * (end_col - start_col - 1) + "^"
     markers = markers.ljust(width)
 
-    start_label = f"Start: {start_s:.2f}s"
-    end_label = f"End: {end_s:.2f}s"
-    labels = (
-        f"{COL_DIM}Start:{COL_DEFAULT} {start_s:.2f}s"
-        + " " * max(1, width - len(start_label) - len(end_label))
-        + f"{COL_DIM}End:{COL_DEFAULT} {end_s:.2f}s"
-    )
+    start_label = make_label_value_string("Start", f"{start_s:.2f}s")
+    end_label = make_label_value_string("End", f"{end_s:.2f}s")
+    label_width = len(strip_ansi_codes(start_label + end_label))
+    labels = start_label + " " * max(1, width - label_width) + end_label
     return "\n".join((bar, markers, labels))
 
 
@@ -370,8 +369,9 @@ class VoiceCropApp(App[VoiceCropResult]):
         display = "\n".join([waveform] + [gap] * WAVEFORM_GAP_ROWS + [bar_text])
         self.query_one("#crop-bar", Static).update(Text.from_ansi(display))
         durations = (
-            f"{COL_DIM}Original duration: {COL_DEFAULT}{self.duration:.2f}s\n"
-            f"{COL_DIM} Trimmed duration: {COL_DEFAULT}{self._new_duration():.2f}s"
+            make_label_value_string("Original duration", f"{self.duration:.2f}s")
+            + "\n "
+            + make_label_value_string("Trimmed duration", f"{self._new_duration():.2f}s")
         )
         self.query_one("#crop-durations", Static).update(Text.from_ansi(durations))
 

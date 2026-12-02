@@ -68,6 +68,7 @@ from tts_audiobook_tool.textual.textual_shared import (
     has_dialog_detection,
 )
 from tts_audiobook_tool.system_support.ansi import Ansi
+from tts_audiobook_tool.util import make_label_value_string
 
 
 class FilterType(tuple[str, str], Enum):
@@ -1040,7 +1041,7 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         except Exception:
             duration = None
         if duration is not None:
-            lines.insert(1, f"Duration: {duration:.1f}s")
+            lines.insert(1, make_label_value_string("Duration", f"{duration:.1f}s"))
             lines.insert(2, "")
 
         self.push_screen(

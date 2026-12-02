@@ -409,14 +409,16 @@ def test_import_summary_reports_dialog_lines_and_prompts_only_when_found(
     # Dialog is no longer assigned a voice on import: the summary reports the
     # detected lines, and the voice-2 assignment is an opt-in prompt (declined
     # here, which leaves voices as they were).
-    from tts_audiobook_tool.constants import COL_ACCENT
+    from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT
 
     state, project = make_dialog_import_state(dialog_segmentation, dialog_line_count)
     record = run_dialog_import(monkeypatch, state, [False] if dialog_line_count else [])
 
-    assert f"- Dialog segmentation: {COL_ACCENT}{dialog_segmentation}" in record["printed"]
-    detected = [line for line in record["printed"] if line.startswith("  Dialog lines detected:")]
-    assert detected == ([f"  Dialog lines detected: {COL_ACCENT}{dialog_line_count}"] if dialog_segmentation else [])
+    assert f"{COL_DEFAULT}- Dialog segmentation:{COL_ACCENT} {dialog_segmentation}" in record["printed"]
+    detected = [line for line in record["printed"] if strip_ansi_codes(line).startswith("  Dialog lines detected:")]
+    assert detected == (
+        [f"{COL_DEFAULT}  Dialog lines detected:{COL_ACCENT} {dialog_line_count}"] if dialog_segmentation else []
+    )
     if dialog_line_count:
         assert record["prompts"][0].startswith(f"Assign the {dialog_line_count} dialog lines to voice sample 2?")
     assert [group.voice_index for group in project.phrase_groups] == [0] * (1 + dialog_line_count)

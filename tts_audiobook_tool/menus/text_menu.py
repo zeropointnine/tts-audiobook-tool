@@ -525,15 +525,15 @@ def on_select_import(state: State, item: MenuItem) -> bool:
 
     printt(f"{COL_ACCENT}Segmented {num_text_lines} text lines{COL_DEFAULT} using the following settings:")
     segmentation_settings = state.project.book.segmentation_settings
-    printt(f"- Text segmenter language code: {COL_ACCENT}{segmentation_settings.language_code or 'none'}")
+    printt(make_label_value_string("- Text segmenter language code", segmentation_settings.language_code or "none", is_accent=True))
     if segmentation_settings.max_words_per_segment:
-        printt(f"- Text segmenter max_words_per_segment: {COL_ACCENT}{segmentation_settings.max_words_per_segment}")
-    printt(f"- Text segmenter strategy: {COL_ACCENT}{segmentation_settings.strategy.label}")
-    printt(f"- Dialog segmentation: {COL_ACCENT}{segmentation_settings.dialog_segmentation}")
+        printt(make_label_value_string("- Text segmenter max_words_per_segment", segmentation_settings.max_words_per_segment, is_accent=True))
+    printt(make_label_value_string("- Text segmenter strategy", segmentation_settings.strategy.label, is_accent=True))
+    printt(make_label_value_string("- Dialog segmentation", segmentation_settings.dialog_segmentation, is_accent=True))
     dialog_line_count = 0
     if segmentation_settings.dialog_segmentation:
         dialog_line_count = sum(group.is_dialog for group in phrase_groups)
-        printt(f"  Dialog lines detected: {COL_ACCENT}{dialog_line_count}")
+        printt(make_label_value_string("  Dialog lines detected", dialog_line_count, is_accent=True))
     printt()
 
     if dialog_line_count:

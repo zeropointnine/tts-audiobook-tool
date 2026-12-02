@@ -178,6 +178,12 @@ def make_hotkey_string(hotkey: str, color: str="", outer_color: str=Ansi.RESET) 
         color = COL_ACCENT
     return f"{outer_color}[{color}{hotkey}{outer_color}]"
 
+def make_label_value_string(label: str, value: object, is_accent: bool = False) -> str:
+    """Style a label and value; pass the label without a trailing colon."""
+    label_color, value_color = (COL_DIM, COL_ACCENT) if is_accent else (COL_DIM, COL_DEFAULT)
+    return f"{label_color}{label}:{value_color} {value}"
+
+
 def make_menu_label(
         label: str,
         value: Any,

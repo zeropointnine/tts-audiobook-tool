@@ -3,10 +3,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from tts_audiobook_tool.app_types import SegmentationStrategy
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
+from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.menus.epub_menu_util import EpubMenuUtil
 from tts_audiobook_tool.prefs import PREFS_FILE_NAME, Prefs
 from tts_audiobook_tool.text_ops.epub_extractor import EpubImportResult, EpubTextChapter
@@ -68,6 +69,32 @@ class TestEpubMenuUtil(unittest.TestCase):
             )
 
         self.assertIs(result, expected)
+
+    def test_print_import_info_styles_section_warnings_and_shortens_count(self):
+        # The report replaces the extractor's dim details with dim labels instead.
+        result = EpubImportResult(
+            phrase_groups=[],
+            raw_text="",
+            section_start_indices=[],
+            chapters=[EpubTextChapter("Chapter", "chapter.xhtml", "Text.")] * 8,
+            significant_warnings=[
+                f"Skipped EPUB section: {COL_DIM}Text/copyright.xhtml (metadata): Copyright…{COL_DEFAULT}",
+                f"Omitted empty EPUB navigation section before {COL_DIM}Text/title.xhtml: Insert{COL_DEFAULT}",
+                "Unrelated warning: kept as-is",
+            ],
+        )
+
+        with patch("tts_audiobook_tool.menus.epub_menu_util.printt") as printt:
+            EpubMenuUtil.print_import_info(result)
+
+        self.assertEqual(printt.call_args_list, [
+            call(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}"),
+            call(f"{COL_DIM}- Skipped EPUB section:{COL_DEFAULT} Text/copyright.xhtml (metadata): Copyright…"),
+            call(f"{COL_DIM}- Omitted empty EPUB navigation section before Text/title.xhtml:{COL_DEFAULT} Insert"),
+            call("- Unrelated warning: kept as-is"),
+            call(f"{COL_DIM}- Imported:{COL_DEFAULT} 8 EPUB sections"),
+            call(),
+        ])
 
     def test_import_epub_reports_import_error(self):
         with patch("tts_audiobook_tool.text_ops.epub_extractor.EpubExtractor.import_epub", side_effect=ImportError("missing dep")), \

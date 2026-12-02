@@ -615,7 +615,7 @@ def make_enabled_option_confirmation_lines(state: State) -> list[str]:
     lines = []
 
     def add(prefix: str, value: object) -> None:
-        lines.append(f"  {COL_DIM}- {prefix}: {COL_DEFAULT}{value}")
+        lines.append("  " + make_label_value_string(f"- {prefix}", value))
 
     # Same order as the menu
     reason_pauses = state.project.reason_pauses

@@ -85,10 +85,16 @@ class EpubMenuUtil:
     def print_import_info(epub_import_result: EpubImportResult) -> None:
         printt(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}")
         for warning in epub_import_result.significant_warnings:
+            if warning.startswith(("Skipped EPUB section:", "Omitted empty EPUB navigation section")):
+                # Replace the extractor's styling only in the import report.
+                label, separator, detail = text_util.strip_ansi_codes(warning).partition(": ")
+                if separator:
+                    printt(make_label_value_string(f"- {label}", detail, is_accent=False))
+                    continue
             printt(f"- {warning}")
         num_sections = len(epub_import_result.chapters)
         noun = make_noun("EPUB section", "EPUB sections", num_sections)
-        printt(f"- Imported {COL_ACCENT}{num_sections}{COL_DEFAULT} {noun} using the EPUB's built-in structure.")
+        printt(make_label_value_string("- Imported", f"{num_sections} {noun}", is_accent=False))
         printt()
 
     @staticmethod

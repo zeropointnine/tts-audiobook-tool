@@ -8,8 +8,8 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
-from tts_audiobook_tool.constants import COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.project import Project
+from tts_audiobook_tool.util import make_label_value_string
 
 
 class SegmentationInfoDialog(ModalScreen[None]):
@@ -50,19 +50,10 @@ class SegmentationInfoDialog(ModalScreen[None]):
         info_lines = [
             "The text was originally imported using the following segmentation settings:",
             "",
-            f"{COL_DIM}Max words per segment:{COL_DEFAULT} {settings.max_words_per_segment}",
-            (
-                f"{COL_DIM}Segmentation strategy:{COL_DEFAULT} "
-                f"{settings.strategy.label}"
-            ),
-            (
-                f"{COL_DIM}Dialog segmentation:{COL_DEFAULT} "
-                f"{settings.dialog_segmentation}"
-            ),
-            (
-                f"{COL_DIM}Language code:{COL_DEFAULT} "
-                f"{settings.language_code or '(none)'}"
-            ),
+            make_label_value_string("Max words per segment", settings.max_words_per_segment, is_accent=True),
+            make_label_value_string("Segmentation strategy", settings.strategy.label, is_accent=True),
+            make_label_value_string("Dialog segmentation", settings.dialog_segmentation, is_accent=True),
+            make_label_value_string("Language code", settings.language_code or "(none)", is_accent=True),
         ]
         yield Vertical(
             Static(

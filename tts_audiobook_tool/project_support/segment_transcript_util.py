@@ -265,7 +265,7 @@ class SegmentTranscriptUtil:
         sound_path = Path(os.path.join(project.sound_segments_path, best_item.file_name))
 
         sound_filename_text = text_util.make_terminal_hyperlink(str(sound_path), best_item.file_name, is_file=True)
-        sound_filename_line = f"{COL_DEFAULT}Filename: {COL_DEFAULT}{sound_filename_text}"
+        sound_filename_line = make_label_value_string("Filename", sound_filename_text)
 
         stt_info_path = get_segment_stt_info_path(sound_path)
         stt_info = SegmentTranscriptUtil.load(stt_info_path)
@@ -334,12 +334,12 @@ class SegmentTranscriptUtil:
     ) -> list[str]:
         """Build ANSI-formatted source and transcript detail lines."""
         lines = [
-            f"{COL_DEFAULT}Source text              : {COL_DIM_ITALICS}{info.source.strip()}",
-            f"{COL_DEFAULT}TTS prompt               : {COL_DIM_ITALICS}{info.prompt.strip()}",
-            f"{COL_DEFAULT}STT transcript           : {COL_DIM_ITALICS}{info.transcript}",
+            make_label_value_string("Source text              ", info.source.strip()),
+            make_label_value_string("TTS prompt               ", info.prompt.strip()),
+            make_label_value_string("STT transcript           ", info.transcript),
             "",
-            f"{COL_DEFAULT}Normalized source text   : {COL_DIM_ITALICS}{info.normalized_source}",
-            f"{COL_DEFAULT}Normalized STT transcript: {COL_DIM_ITALICS}{info.normalized_transcript}",
+            make_label_value_string("Normalized source text   ", info.normalized_source),
+            make_label_value_string("Normalized STT transcript", info.normalized_transcript),
         ]
 
         if should_show_diff:
@@ -374,7 +374,7 @@ class SegmentTranscriptUtil:
         filename = text_util.make_terminal_hyperlink(str(sound_path), sound_segment.file_name, is_file=True)
         num_errors = "?" if sound_segment.num_errors < 0 else str(sound_segment.num_errors)
 
-        filename_line = f"{COL_DEFAULT}Filename: {COL_DEFAULT}{filename}"
+        filename_line = make_label_value_string("Filename", filename)
         stroke = f"{COL_DIM}{len(text_util.strip_ansi_codes(filename_line)) * '-'}"
         return [
             stroke,

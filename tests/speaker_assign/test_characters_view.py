@@ -66,7 +66,8 @@ def test_expanded_view_prints_character_blocks(monkeypatch):
     roster = Roster((
         RosterCharacter(
             id="HARU_KOYAMA", name="Haru Koyama", aliases=("Haru", "Miss Haru", "Koyama"),
-            gender="female", description="A teenage girl from Tokyo.", prominence=Prominence.MAJOR,
+            gender="female", voice_hint="Soft-spoken", description="A teenage girl from Tokyo.",
+            prominence=Prominence.MAJOR,
         ),
     ))
     roster_file = RosterFile(roster, section_text_hashes=UtteranceUtil.section_text_hashes(book))
@@ -74,12 +75,13 @@ def test_expanded_view_prints_character_blocks(monkeypatch):
     lines = print_characters(monkeypatch, book, roster_file, expanded=True, strip=False)
 
     i = lines.index(
-        f"{COL_DIM}[1] id: {COL_ACCENT}HARU_KOYAMA  {COL_DIM}tier: {COL_DEFAULT}major      "
-        f"{COL_DIM}gender: {COL_DEFAULT}female"
+        f"{COL_DIM}[1] id:{COL_ACCENT} HARU_KOYAMA  {COL_DIM}tier:{COL_DEFAULT} major      "
+        f"{COL_DIM}gender:{COL_DEFAULT} female"
     )
-    assert lines[i + 1:i + 6] == [
-        f"    {COL_DIM}name: {COL_DEFAULT}Haru Koyama",
-        f"    {COL_DIM}aliases: {COL_DEFAULT}Haru, Miss Haru, Koyama",
+    assert lines[i + 1:i + 7] == [
+        f"    {COL_DIM}name:{COL_DEFAULT} Haru Koyama",
+        f"    {COL_DIM}aliases:{COL_DEFAULT} Haru, Miss Haru, Koyama",
+        f"    {COL_DIM}voice hint:{COL_DEFAULT} Soft-spoken",
         "",
         f"{COL_DIM_ITALICS}A teenage girl from Tokyo.",
         "",
