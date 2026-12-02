@@ -10,4 +10,8 @@ files unmodified. Diff against that commit to see local changes.
 
 ## Local changes
 
-- (none yet)
+- `__init__.py`: hard-code `__version__` instead of reading it from installed
+  package metadata (`importlib.metadata.version`), which doesn't exist for a
+  vendored copy.
+- Removed `__main__.py` (upstream demo app; imports the package by its
+  upstream name `textual_fspicker`).

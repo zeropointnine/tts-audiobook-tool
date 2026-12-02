@@ -1,9 +1,5 @@
 """A library that provides widgets for selecting things from the filesystem."""
 
-##############################################################################
-# Python imports.
-from importlib.metadata import version
-
 ######################################################################
 # Main app information.
 __author__ = "Dave Pearson"
@@ -11,7 +7,7 @@ __copyright__ = "Copyright 2023-2025, Dave Pearson"
 __credits__ = ["Dave Pearson"]
 __maintainer__ = "Dave Pearson"
 __email__ = "davep@davep.org"
-__version__ = version("textual_fspicker")
+__version__ = "1.0.1"  # vendored: no installed package metadata to query
 __licence__ = "MIT"
 
 ##############################################################################
