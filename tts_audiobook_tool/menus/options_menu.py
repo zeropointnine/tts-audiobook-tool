@@ -1,6 +1,6 @@
 from tts_audiobook_tool.app_support.audio_cpp_util import AudioCppUtil
 from tts_audiobook_tool.app_support.remote_tts_discovery import RemoteTtsDiscovery
-from tts_audiobook_tool.app_types import SttConfig, SttVariant
+from tts_audiobook_tool.app_types import FileDialogType, SttConfig, SttVariant
 from tts_audiobook_tool.ask_advanced import AskAdvanced
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool import ask, text_util
@@ -120,7 +120,7 @@ class OptionsMenu:
                 superlabel="Speech-to-text model" if remote_mode and use_mlx_whisper else "",
             ))
 
-            # Various:
+            # Various options
             items.append(
                 MenuItem(
                     lambda _: make_menu_label(
@@ -131,7 +131,7 @@ class OptionsMenu:
                         ) if state.prefs.llm_url else "none"
                     ),
                     lambda _, __: LlmSettingsMenu.menu(state),
-                    superlabel="Various"
+                    superlabel="Various options"
                 )
             )
 
@@ -149,7 +149,15 @@ class OptionsMenu:
                 )
             )
 
-            items.append( MenuItem("Reset contextual hints", on_hints) )
+            items.append(
+                MenuItem(
+                    lambda _: make_menu_label(
+                        "File dialogs", state.prefs.file_dialog_type.label, FileDialogType.get_default().label
+                    ),
+                    lambda _, __: OptionsMenu.file_dialog_menu(state),
+                    superlabel="Program preferences",
+                )
+            )
 
             items.append(
                 MenuItem(
@@ -164,6 +172,8 @@ class OptionsMenu:
                     lambda _, __: OptionsMenu.save_debug_files_menu(state)
                 )
             )
+
+            items.append(MenuItem("Reset contextual hints", on_hints))
             return items
 
         # Entering Options is an explicit server-inspection action: refresh
@@ -245,6 +255,28 @@ class OptionsMenu:
             current_value=state.prefs.tts_force_cpu,
             default_value=False,
             on_select=on_select
+        )
+
+    @staticmethod
+    def file_dialog_menu(state: State) -> None:
+        def on_select(value: FileDialogType) -> None:
+            state.prefs.file_dialog_type = value
+            state.prefs.save()
+            print_feedback("Set to:", value.label)
+
+        MenuUtil.options_menu(
+            state=state,
+            heading_text="File dialogs",
+            subheading=(
+                "Choose the interface type for file/folder dialogs\n"
+                "(eg, for selecting sound clips or other files or folders)"
+            ),
+            labels=[item.label for item in FileDialogType],
+            values=list(FileDialogType),
+            current_value=state.prefs.file_dialog_type,
+            default_value=FileDialogType.get_default(),
+            on_select=on_select,
+            breadcrumb="File dialogs",
         )
 
     @staticmethod

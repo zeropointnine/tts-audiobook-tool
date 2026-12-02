@@ -29,8 +29,15 @@ def get_from_text_file(
     else:
         initial_dir = ""
 
-    path = ask.ask_file_path(
-        "Enter text file path: ", "Select text file", initialdir=initial_dir
+    # Import locally because TextMenu uses this helper.
+    from tts_audiobook_tool.menus.text_menu import ImportFileType, TextMenu
+
+    path = TextMenu.ask_import_file_path(
+        ImportFileType.TEXT,
+        "Enter text file path: ",
+        "Select text file",
+        initialdir=initial_dir,
+        dialog_type=prefs.file_dialog_type,
     )
     if not path:
         return [], "", ""

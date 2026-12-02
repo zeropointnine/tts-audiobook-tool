@@ -18,9 +18,8 @@ from textual.widgets import Label
 class CurrentDirectory(Label):
     """A widget to show the current directory.
 
-    This widget is used inside a
-    [`SelectDirectory`][textual_fspicker.SelectDirectory] dialog to display
-    the currently-selected directory.
+    This widget is used in the header of the picker dialogs to display the
+    directory currently shown.
     """
 
     DEFAULT_CSS = """

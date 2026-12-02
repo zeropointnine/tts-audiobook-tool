@@ -1,0 +1,143 @@
+"""The picker's mode table: `PickSpec` and `decide()`, without any UI."""
+from pathlib import Path
+
+import pytest
+
+from tts_audiobook_tool.textual.fspicker import Existence, Filters, Kind, PickSpec
+from tts_audiobook_tool.textual.fspicker.pick_spec import (
+    Choose,
+    ConfirmOverwrite,
+    Errors,
+    Navigate,
+    Reject,
+    decide,
+)
+from tts_audiobook_tool.textual.fspicker.picker_screen import nearest_existing_directory
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    """tmp_path/{sub/, notes.txt}"""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "notes.txt").write_text("x")
+    return tmp_path
+
+
+def _enter(spec: PickSpec, typed: str, current: Path) -> object:
+    return decide(spec, typed, current, from_button=False)
+
+
+def _button(spec: PickSpec, typed: str, current: Path) -> object:
+    return decide(spec, typed, current, from_button=True)
+
+
+def test_factories_map_to_kind_and_existence() -> None:
+    assert (PickSpec.choose_file().kind, PickSpec.choose_file().existence) == (Kind.FILE, Existence.MUST_EXIST)
+    assert PickSpec.new_file().existence is Existence.MAY_EXIST
+    assert PickSpec.new_file(allow_existing=False).existence is Existence.MUST_NOT_EXIST
+    assert PickSpec.choose_directory().existence is Existence.MUST_EXIST
+    assert PickSpec.new_directory().existence is Existence.MAY_EXIST
+    assert PickSpec.new_directory(allow_existing=False).existence is Existence.MUST_NOT_EXIST
+    # Overwrite confirmation only makes sense when existing files are allowed
+    assert PickSpec.new_file().confirm_overwrite
+    assert not PickSpec.new_file(allow_existing=False).confirm_overwrite
+
+
+def test_spec_rejects_options_that_do_not_apply() -> None:
+    with pytest.raises(ValueError):
+        PickSpec(Kind.DIRECTORY, filters=Filters(("All", lambda _p: True)))
+    with pytest.raises(ValueError):
+        PickSpec(Kind.DIRECTORY, default_suffix=".m4b")
+    with pytest.raises(ValueError):
+        PickSpec(Kind.FILE, default_suffix="m4b")
+    with pytest.raises(ValueError):
+        PickSpec(Kind.FILE, Existence.MUST_EXIST, confirm_overwrite=True)
+
+
+# --- Every mode: a typed directory other than the one shown is navigated to on Enter
+
+@pytest.mark.parametrize("spec", [
+    PickSpec.choose_file(), PickSpec.new_file(), PickSpec.choose_directory(), PickSpec.new_directory(),
+])
+def test_enter_on_other_directory_navigates(tree: Path, spec: PickSpec) -> None:
+    assert _enter(spec, "sub", tree) == Navigate(tree / "sub")
+
+
+# --- Choose file
+
+def test_choose_file(tree: Path) -> None:
+    spec = PickSpec.choose_file()
+    assert _enter(spec, "notes.txt", tree) == Choose(tree / "notes.txt")
+    assert _enter(spec, "", tree) == Reject(Errors.FILE_REQUIRED)
+    assert _enter(spec, "missing.txt", tree) == Reject(Errors.FILE_MUST_EXIST)
+    # The button doesn't pick directories in file pickers; it navigates like Enter
+    assert _button(spec, "sub", tree) == Navigate(tree / "sub")
+
+
+# --- New file
+
+def test_new_file(tree: Path) -> None:
+    spec = PickSpec.new_file()
+    assert _enter(spec, "out.txt", tree) == Choose(tree / "out.txt")
+    assert _enter(spec, "notes.txt", tree) == ConfirmOverwrite(tree / "notes.txt")
+    assert _enter(spec, "nodir/out.txt", tree) == Reject(Errors.PARENT_MUST_EXIST)
+    assert _enter(spec, "", tree) == Reject(Errors.FILE_REQUIRED)
+
+
+def test_new_file_without_confirmation_or_replacement(tree: Path) -> None:
+    assert _enter(PickSpec.new_file(confirm_overwrite=False), "notes.txt", tree) == Choose(tree / "notes.txt")
+    assert _enter(PickSpec.new_file(allow_existing=False), "notes.txt", tree) == Reject(Errors.FILE_EXISTS)
+
+
+def test_default_suffix_applies_only_to_missing_suffixless_names(tree: Path) -> None:
+    spec = PickSpec.new_file(default_suffix=".m4b")
+    assert _enter(spec, "book", tree) == Choose(tree / "book.m4b")
+    assert _enter(spec, "book.flac", tree) == Choose(tree / "book.flac")
+    (tree / "README").write_text("x")
+    # An existing suffixless file is taken as typed
+    assert _enter(spec, "README", tree) == ConfirmOverwrite(tree / "README")
+
+
+# --- Choose directory
+
+def test_choose_directory(tree: Path) -> None:
+    spec = PickSpec.choose_directory()
+    assert _enter(spec, "", tree) == Choose(tree)
+    assert _button(spec, "sub", tree) == Choose(tree / "sub")
+    assert _enter(spec, "notes.txt", tree) == Reject(Errors.NOT_A_DIRECTORY)
+    assert _enter(spec, "missing", tree) == Reject(Errors.DIRECTORY_MUST_EXIST)
+
+
+# --- New directory
+
+def test_new_directory(tree: Path) -> None:
+    spec = PickSpec.new_directory()
+    assert _enter(spec, "fresh", tree) == Choose(tree / "fresh")
+    assert _enter(spec, "", tree) == Choose(tree)  # an existing one is fine
+    assert _enter(spec, "a/b", tree) == Reject(Errors.PARENT_MUST_EXIST)
+    assert _enter(spec, "notes.txt", tree) == Reject(Errors.NOT_A_DIRECTORY)
+    assert not (tree / "fresh").exists()  # deciding never creates anything
+
+
+def test_new_directory_that_must_not_exist(tree: Path) -> None:
+    spec = PickSpec.new_directory(allow_existing=False)
+    assert _enter(spec, "", tree) == Reject(Errors.DIRECTORY_EXISTS)
+    assert _button(spec, "sub", tree) == Reject(Errors.DIRECTORY_EXISTS)
+    assert _enter(spec, "fresh", tree) == Choose(tree / "fresh")
+
+
+def test_typed_forms_resolve(tree: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tree))
+    spec = PickSpec.choose_file()
+    assert _enter(spec, "  notes.txt  ", tree) == Choose(tree / "notes.txt")
+    assert _enter(spec, "~/notes.txt", tree / "sub") == Choose(tree / "notes.txt")
+    assert _enter(spec, str(tree / "notes.txt"), tree / "sub") == Choose(tree / "notes.txt")
+    assert _enter(spec, "../notes.txt", tree / "sub") == Choose(tree / "notes.txt")
+
+
+def test_nearest_existing_directory(tmp_path: Path, monkeypatch) -> None:
+    # A stale or not-yet-created start location falls back to its nearest existing ancestor
+    monkeypatch.chdir(tmp_path)
+    assert nearest_existing_directory(tmp_path / "gone" / "deeper") == tmp_path
+    assert nearest_existing_directory("") == tmp_path
+    assert nearest_existing_directory(tmp_path / "notes.txt") == tmp_path

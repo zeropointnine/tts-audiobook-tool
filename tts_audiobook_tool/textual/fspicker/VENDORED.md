@@ -6,12 +6,31 @@
 - License: MIT (see `LICENSE`)
 
 The initial commit ("vendor textual-fspicker 1.0.1") contains the upstream
-files unmodified. Diff against that commit to see local changes.
+files unmodified. This copy is owned and edited freely; it isn't kept in sync
+with upstream.
 
-## Local changes
+## Notable local changes
 
 - `__init__.py`: hard-code `__version__` instead of reading it from installed
   package metadata (`importlib.metadata.version`), which doesn't exist for a
   vendored copy.
 - Removed `__main__.py` (upstream demo app; imports the package by its
   upstream name `textual_fspicker`).
+- Removed `file_save.py` (`FileSave`); not needed.
+- `FileSystemPickerScreen` (`base_dialog.py`), `BaseFileDialog`
+  (`file_dialog.py`), `FileOpen` (`file_open.py`) and `SelectDirectory`
+  (`select_directory.py`) replaced by one `PickerScreen`
+  (`picker_screen.py`) configured by a `PickSpec` (`pick_spec.py`): file or
+  directory, and must exist / may exist / must not exist. Confirm rules for
+  all modes are in the pure `decide()`. The screen composes in overridable
+  sections and queries/handles its own widgets by id only. Button labels are
+  plain strings (no format callables). See
+  [docs-dev/path-pickers.md](<../../../docs-dev/path-pickers.md>).
+- Enter on a typed directory goes there; Enter again (empty input) chooses
+  it in directory modes. The select button chooses a typed directory
+  directly in directory modes.
+- `SuggestPath`: escapes glob characters (`[ ]` in app file names), suggests
+  directories first then by name, takes an `include` filter (directory mode:
+  directories only; file mode: the active file filter), expands `~`, skips
+  hidden entries unless a dot is typed, and completes by appending to the
+  typed text (no `/`-based prefix stripping).

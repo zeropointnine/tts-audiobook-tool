@@ -17,6 +17,7 @@ import pytest
     ("textual.generation_app", "GenerationApp"),
     ("textual.real_time_playback_app", "RealTimePlaybackApp"),
     ("enhance.unmatched_lines_app", "UnmatchedLinesApp"),
+    ("textual.picker_app", "PickerApp"),
 ])
 def test_all_textual_apps_shadow_ctrl_q_with_a_noop(module_name, class_name):
     app_class = getattr(import_module(f"tts_audiobook_tool.{module_name}"), class_name)

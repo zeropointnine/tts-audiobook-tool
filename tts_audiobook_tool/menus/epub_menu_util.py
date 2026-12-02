@@ -32,11 +32,15 @@ class EpubMenuUtil:
             initial_dir = prefs.last_text_dir
         else:
             initial_dir = ""
-        path = ask.ask_file_path(
+        # Import locally because TextMenu uses EpubMenuUtil.
+        from tts_audiobook_tool.menus.text_menu import ImportFileType, TextMenu
+
+        path = TextMenu.ask_import_file_path(
+            ImportFileType.EPUB,
             prompt_messages.console_message,
             prompt_messages.dialog_title,
-            filetypes=[("EPUB files", "*.epub"), ("All files", "*.*")],
-            initialdir=initial_dir
+            initialdir=initial_dir,
+            dialog_type=prefs.file_dialog_type,
         )
         if not path:
             return ""

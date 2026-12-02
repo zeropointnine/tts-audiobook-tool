@@ -241,6 +241,15 @@ def ask_dir_path(
     printt()
     return path
 
+def ask_console_path(console_message: str) -> str:
+    """Prompt for a typed or pasted path and return it normalized, or empty on cancel."""
+    path = ask_path_input(console_message)
+    if not path:
+        return ""
+    printt()
+    return _normalize_entered_path(path)
+
+
 def ask_path_input(message: str="", prefill: str="") -> str:
     """
     Get file/directory path. Strip outer quotes if necessary.

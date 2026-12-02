@@ -279,13 +279,18 @@ class DirectoryNavigation(OptionList):
         self,
         location: Path | str = ".",
         double_click_directories: bool = True,
+        show_files: bool = True,
     ) -> None:
         """Initialise the directory navigation widget.
 
         Args:
             location: The starting location.
+            double_click_directories: Double click to open directories.
+            show_files: Should files be shown and be selectable?
         """
         super().__init__()
+        # Set without triggering the watcher, so the first load already applies it
+        self.set_reactive(DirectoryNavigation.show_files, show_files)
         self.location = MakePath.of(location).expanduser().absolute()
         self._entries: list[DirectoryEntry] = []
         """The entries in the list of directories."""

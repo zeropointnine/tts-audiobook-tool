@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from tts_audiobook_tool.app_types import Strictness
+from tts_audiobook_tool.app_types import FileDialogType, Strictness
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_support import hints
 from tts_audiobook_tool.constants_config import *
@@ -14,6 +14,8 @@ from tts_audiobook_tool.util import *
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_ops import language_util
 from tts_audiobook_tool.text_ops.whitelist import Whitelist
+from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
 
 class ProjectMenu:
 
@@ -88,6 +90,23 @@ class ProjectMenu:
         )
 
     @staticmethod
+    def ask_project_dir_path(
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """Return a normalized path to an existing project directory, or empty on cancel."""
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            return ask.ask_dir_path(console_message, dialog_title, initialdir=initialdir)
+
+        spec = PickSpec.choose_directory()
+        return run_picker(PickerScreen(spec, initialdir, title=dialog_title))
+
+    @staticmethod
     def ask_and_set_existing_project(state: State) -> bool:
         """
         Asks user for directory and if valid, sets state to existing project
@@ -95,7 +114,9 @@ class ProjectMenu:
         """
         s = "Enter existing project directory path:"
         s2 = "Select existing project directory"
-        dir = ask.ask_dir_path(s, s2, initialdir=state.project.dir_path, mustexist=True)
+        dir = ProjectMenu.ask_project_dir_path(
+            s, s2, initialdir=state.project.dir_path, dialog_type=state.prefs.file_dialog_type,
+        )
         if not dir:
             return False
         err = ProjectLoadUtil.is_valid_project_dir(dir)

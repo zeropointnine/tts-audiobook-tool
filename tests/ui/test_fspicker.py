@@ -1,0 +1,344 @@
+"""Behaviour of the vendored fspicker screen and path completion."""
+import asyncio
+from collections.abc import Iterable
+from pathlib import Path
+
+from textual.app import App
+from textual.widget import Widget
+from textual.widgets import Button, Input, Label, Select
+
+from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
+from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation
+from tts_audiobook_tool.textual.fspicker.suggest_path import SuggestPath
+from textual_editor_stubs import run, wait_until
+
+_UNSET = object()
+
+
+class _Host(App[None]):
+    """Pushes one picker and records its dismiss result."""
+
+    def __init__(self, dialog: PickerScreen) -> None:
+        super().__init__()
+        self.dialog = dialog
+        self.result: object = _UNSET
+
+    def on_mount(self) -> None:
+        self.push_screen(self.dialog, callback=self._done)
+
+    def _done(self, result) -> None:
+        self.result = result
+
+
+async def _loaded(pilot, nav: DirectoryNavigation, location: Path) -> None:
+    # Listings load on a worker thread; wait until the wanted directory is shown
+    await wait_until(
+        pilot,
+        lambda: nav.location.resolve() == location.resolve() and nav.option_count > 0,
+        what=f"listing of {location}",
+    )
+
+
+async def _submit(pilot, dialog: PickerScreen, text: str) -> None:
+    field = dialog.path_input
+    field.focus()
+    field.value = text
+    await pilot.press("enter")
+
+
+def _error(dialog: PickerScreen) -> str:
+    return str(dialog.dialog.border_subtitle or "")
+
+
+async def _press_select(pilot, dialog: PickerScreen) -> None:
+    # Button.press() rather than pilot.click(): two quick clicks chain into a double click
+    dialog.query_one("#select", Button).press()
+    await pilot.pause()
+
+
+def _names(nav: DirectoryNavigation) -> list[str]:
+    return [nav.get_option_at_index(i).location.name for i in range(nav.option_count)]  # type: ignore[attr-defined]
+
+
+# --- Choose directory
+
+def test_typed_path_enter_navigates_then_enter_again_picks(tmp_path: Path) -> None:
+    # Paste a path, Enter shows it, Enter again (empty input) chooses it
+    target = tmp_path / "a" / "b"
+    target.mkdir(parents=True)
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await _submit(pilot, app.dialog, str(target))
+            await _loaded(pilot, nav, target)
+            field = app.dialog.path_input
+            assert app.result is _UNSET
+            assert field.value == "" and field.has_focus
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == target.resolve()
+
+
+def test_select_button_chooses_typed_directory_without_navigating(tmp_path: Path) -> None:
+    (tmp_path / "proj").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            app.dialog.path_input.value = "proj"
+            await pilot.click("#select")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "proj").resolve()
+
+
+def test_typed_file_or_missing_path_shows_error(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            await _submit(pilot, app.dialog, "notes.txt")
+            await wait_until(pilot, lambda: _error(app.dialog) == "Not a directory")
+            await _submit(pilot, app.dialog, "nope")
+            await wait_until(pilot, lambda: _error(app.dialog) == "The directory must exist")
+            assert app.result is _UNSET
+
+    run(exercise())
+
+
+def test_directory_mode_lists_no_files(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "notes.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            assert _names(nav) == ["..", "sub"]
+
+    run(exercise())
+
+
+# --- Choose file shares the same typed-path handling
+
+def test_file_open_typed_directory_navigates_and_typed_file_returns(tmp_path: Path) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "clip.wav").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await _submit(pilot, app.dialog, "")
+            await wait_until(pilot, lambda: _error(app.dialog) == "A file must be chosen")
+            await _submit(pilot, app.dialog, "sub")
+            await _loaded(pilot, nav, sub)
+            await _submit(pilot, app.dialog, "clip.wav")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (sub / "clip.wav").resolve()
+
+
+# --- New file / new directory
+
+def test_new_file_existing_needs_second_confirmation(tmp_path: Path) -> None:
+    # The first Enter on an existing file asks; Enter again replaces. Editing the input re-arms the question.
+    (tmp_path / "book.m4b").write_text("x")
+    app = _Host(PickerScreen(PickSpec.new_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            await _submit(pilot, app.dialog, "book.m4b")
+            await wait_until(pilot, lambda: "Save again" in _error(app.dialog))
+            app.dialog.path_input.value = "book.m4"
+            app.dialog.path_input.value = "book.m4b"
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: "Save again" in _error(app.dialog))
+            assert app.result is _UNSET
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "book.m4b").resolve()
+
+
+def test_new_directory_returns_typed_name_without_creating_it(tmp_path: Path) -> None:
+    app = _Host(PickerScreen(PickSpec.new_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            assert str(app.dialog.query_one("#select", Button).label) == "Select"
+            await _submit(pilot, app.dialog, "fresh")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "fresh").resolve()
+    assert not (tmp_path / "fresh").exists()
+
+
+def test_start_location_falls_back_to_nearest_existing_ancestor(tmp_path: Path) -> None:
+    app = _Host(PickerScreen(PickSpec.new_directory(), tmp_path / "gone" / "deeper"))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+
+    (tmp_path / "x").mkdir()  # something to list
+    run(exercise())
+
+
+def test_validate_failure_shows_inline_and_keeps_picker_open(tmp_path: Path) -> None:
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "f").write_text("x")
+    (tmp_path / "empty").mkdir()
+    spec = PickSpec.new_directory(validate=lambda p: "Must be empty" if any(p.iterdir()) else None)
+    app = _Host(PickerScreen(spec, tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            app.dialog.path_input.value = "full"
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: _error(app.dialog) == "Must be empty")
+            assert app.result is _UNSET
+            app.dialog.path_input.value = "empty"
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "empty").resolve()
+
+
+def test_select_label_and_placeholder_follow_mode(tmp_path: Path) -> None:
+    async def labels(spec: PickSpec) -> tuple[str, str]:
+        app = _Host(PickerScreen(spec, tmp_path))
+        async with app.run_test():
+            return str(app.dialog.query_one("#select", Button).label), app.dialog.path_input.placeholder
+
+    assert run(labels(PickSpec.choose_file()))[0] == "Open"
+    assert run(labels(PickSpec.new_file()))[0] == "Save"
+    assert run(labels(PickSpec.choose_directory()))[0] == "Select"
+    create, placeholder = run(labels(PickSpec.new_directory(allow_existing=False)))
+    assert (create, placeholder) == ("Create", "New directory name or path")
+
+
+# --- Extending the screen
+
+class _PreviewPicker(PickerScreen):
+    """A per-picker UI: a side pane following the highlight, plus its own Input, Select and Button."""
+
+    def compose_side(self) -> Iterable[Widget]:
+        yield Label("", id="preview")
+        yield Input("", id="volume")
+
+    def compose_input_extras(self) -> Iterable[Widget]:
+        yield from super().compose_input_extras()
+        yield Select([("a", 1), ("b", 2)], value=1, allow_blank=False, id="voice")
+
+    def compose_buttons(self) -> Iterable[Widget]:
+        yield Button("Play", id="play")
+        yield from super().compose_buttons()
+
+    def watch_highlighted_path(self, path: Path | None) -> None:
+        if path is not None and self.is_mounted:
+            self.query_one("#preview", Label).update(path.name)
+
+
+def test_subclass_adds_widgets_without_disturbing_the_base(tmp_path: Path) -> None:
+    # The base queries and listens by id only, so a subclass's own Input/Select/Button
+    # neither break lookups nor trigger picker behavior (filtering, confirming)
+    (tmp_path / "a.wav").write_text("x")
+    (tmp_path / "b.txt").write_text("x")
+    filters = Filters(("WAV", lambda p: p.suffix == ".wav"), ("All", lambda _p: True))
+    app = _Host(_PreviewPicker(PickSpec.choose_file(filters=filters), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await wait_until(pilot, lambda: _names(nav) == ["..", "a.wav"], what="filtered listing")
+            # The subclass's Select doesn't change the file filter
+            app.dialog.query_one("#voice", Select).value = 2
+            await pilot.pause()
+            assert _names(nav) == ["..", "a.wav"]
+            # The subclass's Input doesn't confirm
+            volume = app.dialog.query_one("#volume", Input)
+            volume.focus()
+            await pilot.press("5", "enter")
+            assert app.result is _UNSET
+            # The preview follows the highlight
+            nav.focus()
+            await pilot.press("down")
+            await wait_until(
+                pilot, lambda: str(app.dialog.query_one("#preview", Label).content) == "a.wav", what="preview"
+            )
+            await pilot.click("#play")
+            assert app.result is _UNSET
+            await _submit(pilot, app.dialog, "a.wav")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "a.wav").resolve()
+
+
+# --- SuggestPath
+
+def _suggest(suggester: SuggestPath, value: str) -> str | None:
+    return asyncio.run(suggester.get_suggestion(value))
+
+
+def test_suggestion_matches_brackets_literally(tmp_path: Path) -> None:
+    # App file names look like "[00001] [hash] ..."; [ ] must not act as a glob class
+    (tmp_path / "[00001] voice clips").mkdir()
+    assert _suggest(SuggestPath(root=tmp_path), "[00001] v") == "[00001] voice clips"
+
+
+def test_suggestion_prefers_directories_then_name(tmp_path: Path) -> None:
+    (tmp_path / "zeta_file.txt").write_text("x")
+    (tmp_path / "zeta_dir").mkdir()
+    (tmp_path / "zeta_another").mkdir()
+    assert _suggest(SuggestPath(root=tmp_path), "z") == "zeta_another"
+
+
+def test_suggestion_include_filter(tmp_path: Path) -> None:
+    (tmp_path / "alpha.txt").write_text("x")
+    (tmp_path / "alpha_dir").mkdir()
+    (tmp_path / "beta.txt").write_text("x")
+    only_dirs = SuggestPath(root=tmp_path, include=Path.is_dir)
+    assert _suggest(only_dirs, "a") == "alpha_dir"
+    assert _suggest(only_dirs, "b") is None
+
+
+def test_suggestion_keeps_typed_form(tmp_path: Path, monkeypatch) -> None:
+    # Absolute, `~` and trailing-separator input complete without rewriting the prefix
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "projects" / "book1").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    suggester = SuggestPath(root="/")
+    assert _suggest(suggester, f"{tmp_path}/pro") == f"{tmp_path}/projects"
+    assert _suggest(suggester, "~/pro") == "~/projects"
+    assert _suggest(suggester, "~/projects/") == "~/projects/book1"
+
+
+def test_suggestion_skips_hidden_and_complete_paths(tmp_path: Path) -> None:
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "done").mkdir()
+    suggester = SuggestPath(root=tmp_path)
+    assert _suggest(suggester, "./") == "./done"  # ".hidden" isn't offered...
+    assert _suggest(suggester, ".h") == ".hidden"  # ...unless the user types the dot
+    assert _suggest(suggester, "done") is None
