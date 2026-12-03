@@ -14,7 +14,7 @@ from textual.containers import Horizontal, Vertical
 from textual.reactive import var
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Select
+from textual.widgets import Button, Input, Select, Static
 from textual.widgets._select import SelectCurrent, SelectOverlay
 
 from .parts import (
@@ -40,7 +40,15 @@ from .suggest_path import SuggestPath
 
 
 class Dialog(Vertical):
-    """The main dialog area. Errors show as its border subtitle."""
+    """The main dialog area. Fills the screen, without a border."""
+
+
+class DialogHeader(Horizontal):
+    """The area at the top of the dialog: the title on the left, extras flush right. Sizes to its contents."""
+
+
+class HeaderExtras(Horizontal):
+    """Flush right in the header (eg, a key hint). Takes no space when empty."""
 
 
 class InputBar(Horizontal):
@@ -97,10 +105,16 @@ class PickerScreen(ModalScreen[Path | None]):
     - What counts as a valid pick: `PickSpec.validate`, or override `validate()`.
 
     Required widgets (a subclass may move, wrap or restyle them, but must keep
-    them with these ids): `#dialog` (`Dialog`), `#navigation`
+    them with these ids): `#dialog` (`Dialog`), `#header` (`DialogHeader`),
+    `#header-text` (`Static`), `#error` (`Static`), `#navigation`
     (`DirectoryNavigation`), `#path-input` (`Input`), `#select` and `#cancel`
     (`Button`). Optional: `#current-directory`, `#drives` (Windows),
-    `#file-filter` (when the spec has filters). The base only queries and
+    `#file-filter` (when the spec has filters), `#header-main` (holds the
+    `compose_header` section) and `#header-extras` (flush right in the
+    header; the `compose_header_extras` section).
+
+    Textual runs each class's own handlers (eg `on_mount`) along the MRO, so a
+    subclass handler must not call `super()`'s. The base only queries and
     handles events by these ids, so subclasses are free to add their own
     `Input`s, `Select`s and `Button`s.
     """
@@ -111,16 +125,8 @@ class PickerScreen(ModalScreen[Path | None]):
 
         #dialog {
             width: 100%;
-            max-width: 120;
             height: 100%;
-            max-height: 120;
-            margin: 2 2;
-            border: solid #888888;
             background: $panel;
-            border-title-color: $text;
-            border-title-background: $panel;
-            border-subtitle-color: $text;
-            border-subtitle-background: $error;
 
             OptionList, OptionList:focus {
                 background: $panel;
@@ -128,17 +134,51 @@ class PickerScreen(ModalScreen[Path | None]):
             }
         }
 
+        /* COL_ACCENT title over a COL_DIM rule */
+        #header {
+            height: auto;
+            border-bottom: solid #888888;
+        }
+        #header-main {
+            width: 1fr;
+            height: auto;
+        }
+        #header-extras {
+            width: auto;
+            height: auto;
+        }
+        #header-text {
+            color: #ffaa44;
+            padding: 0 1;
+        }
+
         #navigation {
             height: 1fr;
+            padding: 0;
+            /* Entries start right below the rule above */
+            border-top: none;
+        }
+
+        /* Always one row (blank when there's no error), spacing the input bar from the
+           list, so showing an error never changes the layout */
+        #error {
+            width: 100%;
+            height: 1;
+            padding: 0 1;
+            color: $text-error;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #input-bar {
             height: auto;
             align: right middle;
-            padding-top: 1;
             padding-right: 1;
-            Button {
-                margin-left: 1;
+            #select {
+                min-width: 12;
+            }
+            #cancel {
+                min-width: 8;
             }
             /* COL_DIM borders, COL_ACCENT when focused (or hovered, for buttons) */
             Input, Button, Select > SelectCurrent, Select > SelectOverlay {
@@ -195,7 +235,7 @@ class PickerScreen(ModalScreen[Path | None]):
         Args:
             spec: What to pick.
             location: Starting directory; if missing, its nearest existing ancestor.
-            title: The dialog's title.
+            title: The dialog's title, shown in the header (see `set_header_text`).
             select_label: Select button label; defaults by mode (see `MODE_UI`).
             cancel_label: Cancel button label.
             default_name: Initial text of the path input (eg, a suggested file name).
@@ -244,12 +284,17 @@ class PickerScreen(ModalScreen[Path | None]):
     # --- Layout sections (override to extend; `yield from super().compose_x()` to keep the base's)
 
     def compose(self) -> ComposeResult:
-        with Dialog(id="dialog") as dialog:
-            dialog.border_title = self.dialog_title
-            yield from self.compose_header()
+        with Dialog(id="dialog"):
+            with DialogHeader(id="header"):
+                with Vertical(id="header-main"):
+                    yield from self.compose_header()
+                with HeaderExtras(id="header-extras"):
+                    yield from self.compose_header_extras()
+            yield from self.compose_current_directory()
             with Horizontal(id="body"):
                 yield from self.compose_navigation()
                 yield from self.compose_side()
+            yield Static(id="error", markup=False)
             with InputBar(id="input-bar"):
                 yield from self.compose_input()
                 yield from self.compose_input_extras()
@@ -257,6 +302,14 @@ class PickerScreen(ModalScreen[Path | None]):
             yield from self.compose_footer()
 
     def compose_header(self) -> Iterable[Widget]:
+        """Inside `#header`, above its dividing rule. Holds the title line."""
+        yield Static(self.dialog_title, id="header-text", markup=False)
+
+    def compose_header_extras(self) -> Iterable[Widget]:
+        """Flush right in `#header`, beside the title. Empty by default."""
+        return ()
+
+    def compose_current_directory(self) -> Iterable[Widget]:
         yield CurrentDirectory(id="current-directory")
 
     def compose_navigation(self) -> Iterable[Widget]:
@@ -318,11 +371,17 @@ class PickerScreen(ModalScreen[Path | None]):
         """
         return self.spec.validate(path) if self.spec.validate else None
 
+    # --- Header
+
+    def set_header_text(self, text: str) -> None:
+        """Replace the header's title line."""
+        self.query_one("#header-text", Static).update(text)
+
     # --- Errors
 
     def set_error(self, message: str = "") -> None:
-        """Show an error (or clear it, with no message)."""
-        self.dialog.border_subtitle = message
+        """Show an error on the line above the input bar (or clear it, with no message)."""
+        self.query_one("#error", Static).update(message)
 
     @on(DirectoryNavigation.Changed, "#navigation")
     @on(Input.Changed, "#path-input")
@@ -353,10 +412,12 @@ class PickerScreen(ModalScreen[Path | None]):
         self.highlighted_path = event.path
 
     @on(DirectoryNavigation.Selected, "#navigation")
-    def _fill_selected_file(self, event: DirectoryNavigation.Selected) -> None:
-        """A file chosen in the list goes into the input; Enter there confirms it."""
-        self.path_input.value = event.path.name
-        self.path_input.focus()
+    def _pick_selected_file(self, event: DirectoryNavigation.Selected) -> None:
+        """Confirm a file chosen in the list (Enter or double click), leaving the input alone.
+
+        Focus stays on the list, eg for a second Enter to confirm an overwrite.
+        """
+        self.confirm(from_button=False, typed=str(event.path))
 
     @on(Select.Changed, "#file-filter")
     def _change_filter(self, event: Select.Changed) -> None:
@@ -399,6 +460,10 @@ class PickerScreen(ModalScreen[Path | None]):
     @on(Input.Submitted, "#path-input")
     def _confirm_from_input(self, event: Input.Submitted) -> None:
         event.stop()
+        # Blank input in a file picker has nothing to act on, so Enter there is a no-op
+        # (in directory pickers it means the directory shown)
+        if not self.spec.picks_directories and not self.path_input.value.strip():
+            return
         self.confirm(from_button=False)
 
     @on(Button.Pressed, "#select")
@@ -406,9 +471,11 @@ class PickerScreen(ModalScreen[Path | None]):
         event.stop()
         self.confirm(from_button=True)
 
-    def confirm(self, *, from_button: bool) -> None:
-        """Act on the path in the input (or the directory shown, if it's empty). See `decide()`."""
-        decision = decide(self.spec, self.path_input.value, self.location, from_button=from_button)
+    def confirm(self, *, from_button: bool, typed: str | None = None) -> None:
+        """Act on `typed`, by default the input's text (the directory shown, if empty). See `decide()`."""
+        if typed is None:
+            typed = self.path_input.value
+        decision = decide(self.spec, typed, self.location, from_button=from_button)
         match decision:
             case Navigate(path):
                 self.navigate_to(path)

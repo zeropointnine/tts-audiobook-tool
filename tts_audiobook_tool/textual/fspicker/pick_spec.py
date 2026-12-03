@@ -169,9 +169,12 @@ class Errors:
 def resolve_typed_path(typed: str, current: Path) -> Path:
     """Turn typed text into an absolute path; empty means the current directory.
 
+    Text is used as typed (spaces at either end are part of a name), except
+    that whitespace-only counts as empty.
+
     Raises `RuntimeError` (eg, `~` with no home directory) or `OSError`.
     """
-    if not typed:
+    if not typed.strip():
         return current.resolve()
     if typed.startswith("~"):
         return MakePath.of(typed).expanduser().resolve()
@@ -188,7 +191,7 @@ def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> D
     existence rules.
     """
     try:
-        target = resolve_typed_path(typed.strip(), current)
+        target = resolve_typed_path(typed, current)
         current = current.resolve()
     except (RuntimeError, OSError) as error:
         return Reject(str(error))

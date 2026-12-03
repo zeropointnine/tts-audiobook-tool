@@ -241,9 +241,9 @@ def ask_dir_path(
     printt()
     return path
 
-def ask_console_path(console_message: str) -> str:
+def ask_console_path(console_message: str, prefill: str = "") -> str:
     """Prompt for a typed or pasted path and return it normalized, or empty on cancel."""
-    path = ask_path_input(console_message)
+    path = ask_path_input(console_message, prefill=prefill)
     if not path:
         return ""
     printt()

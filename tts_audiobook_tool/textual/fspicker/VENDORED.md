@@ -26,6 +26,13 @@ with upstream.
   sections and queries/handles its own widgets by id only. Button labels are
   plain strings (no format callables). See
   [docs-dev/path-pickers.md](<../../../docs-dev/path-pickers.md>).
+- Files in the list: Enter or a double click confirms the file directly
+  (same rules as Enter in the path input), leaving the input and focus alone;
+  a single click only highlights. `DirectoryNavigation.Selected` is posted for
+  Enter and double clicks only. Upstream filled the input and focused it on
+  any selection, including a single click.
+- Typed paths aren't trimmed: spaces at either end are part of the name.
+  Whitespace-only input counts as empty (the directory shown).
 - Enter on a typed directory goes there; Enter again (empty input) chooses
   it in directory modes. The select button chooses a typed directory
   directly in directory modes.

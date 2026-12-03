@@ -5,7 +5,7 @@ from pathlib import Path
 
 from textual.app import App
 from textual.widget import Widget
-from textual.widgets import Button, Input, Label, Select
+from textual.widgets import Button, Input, Label, Select, Static
 
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
 from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation
@@ -47,7 +47,7 @@ async def _submit(pilot, dialog: PickerScreen, text: str) -> None:
 
 
 def _error(dialog: PickerScreen) -> str:
-    return str(dialog.dialog.border_subtitle or "")
+    return str(dialog.query_one("#error", Static).content)
 
 
 async def _press_select(pilot, dialog: PickerScreen) -> None:
@@ -141,8 +141,6 @@ def test_file_open_typed_directory_navigates_and_typed_file_returns(tmp_path: Pa
         async with app.run_test() as pilot:
             nav = app.dialog.navigation
             await _loaded(pilot, nav, tmp_path)
-            await _submit(pilot, app.dialog, "")
-            await wait_until(pilot, lambda: _error(app.dialog) == "A file must be chosen")
             await _submit(pilot, app.dialog, "sub")
             await _loaded(pilot, nav, sub)
             await _submit(pilot, app.dialog, "clip.wav")
@@ -150,6 +148,92 @@ def test_file_open_typed_directory_navigates_and_typed_file_returns(tmp_path: Pa
 
     run(exercise())
     assert app.result == (sub / "clip.wav").resolve()
+
+
+def test_file_open_enter_on_blank_input_does_nothing(tmp_path: Path) -> None:
+    # No error for Enter with nothing typed; the select button still explains what's missing
+    (tmp_path / "clip.wav").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            for blank in ("", "   "):
+                await _submit(pilot, app.dialog, blank)
+                await pilot.pause()
+                assert _error(app.dialog) == "" and app.result is _UNSET
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: _error(app.dialog) == "A file must be chosen")
+
+    run(exercise())
+
+
+async def _highlight(pilot, nav: DirectoryNavigation, name: str) -> int:
+    nav.focus()
+    index = _names(nav).index(name)
+    nav.highlighted = index
+    await pilot.pause()
+    return index
+
+
+def test_enter_on_listed_file_picks_it(tmp_path: Path) -> None:
+    (tmp_path / "clip.wav").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await _highlight(pilot, nav, "clip.wav")
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "clip.wav").resolve()
+
+
+def test_click_on_listed_file_only_highlights_and_double_click_picks(tmp_path: Path) -> None:
+    # A single click highlights without touching the input; a double click picks the file
+    (tmp_path / "a.wav").write_text("x")
+    (tmp_path / "clip.wav").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            index = _names(nav).index("clip.wav")
+            offset = (2, nav.content_region.y - nav.region.y + index)
+            await pilot.click(nav, offset=offset)
+            await wait_until(pilot, lambda: nav.highlighted == index, what="highlight")
+            await pilot.pause(0.6)  # past the double-click window, so the next click isn't chained
+            assert app.dialog.path_input.value == "" and nav.has_focus
+            assert app.result is _UNSET
+            await pilot.double_click(nav, offset=offset)
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "clip.wav").resolve()
+
+
+def test_enter_on_listed_existing_file_asks_before_replacing(tmp_path: Path) -> None:
+    # Save mode: Enter on an existing file in the list prompts; Enter again replaces it
+    (tmp_path / "book.m4b").write_text("x")
+    app = _Host(PickerScreen(PickSpec.new_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await _highlight(pilot, nav, "book.m4b")
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: "Save again" in _error(app.dialog))
+            assert app.result is _UNSET and nav.has_focus
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "book.m4b").resolve()
 
 
 # --- New file / new directory
@@ -224,6 +308,39 @@ def test_validate_failure_shows_inline_and_keeps_picker_open(tmp_path: Path) -> 
     assert app.result == (tmp_path / "empty").resolve()
 
 
+def test_error_shows_above_input_without_shifting_layout(tmp_path: Path) -> None:
+    # The error line always occupies its row, so showing one doesn't shrink the list
+    (tmp_path / "a.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test(size=(60, 20)) as pilot:
+            dialog = app.dialog
+            await _loaded(pilot, dialog.navigation, tmp_path)
+            nav_before = dialog.navigation.region
+            dialog.set_error("A very long error message that can't possibly fit in sixty columns of width")
+            await pilot.pause()
+            error = dialog.query_one("#error", Static).region
+            assert dialog.navigation.region == nav_before
+            assert error.height == 1 and error.bottom == dialog.path_input.region.y
+
+    run(exercise())
+
+
+def test_header_shows_title_and_can_be_replaced(tmp_path: Path) -> None:
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path, title="Select project"))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            text = app.dialog.query_one("#header-text", Static)
+            assert str(text.content) == "Select project"
+            app.dialog.set_header_text("Something else")
+            await pilot.pause()
+            assert str(text.content) == "Something else"
+
+    run(exercise())
+
+
 def test_select_label_and_placeholder_follow_mode(tmp_path: Path) -> None:
     async def labels(spec: PickSpec) -> tuple[str, str]:
         app = _Host(PickerScreen(spec, tmp_path))
@@ -257,6 +374,25 @@ class _PreviewPicker(PickerScreen):
     def watch_highlighted_path(self, path: Path | None) -> None:
         if path is not None and self.is_mounted:
             self.query_one("#preview", Label).update(path.name)
+
+
+class _HeaderExtrasPicker(PickerScreen):
+    def compose_header_extras(self) -> Iterable[Widget]:
+        yield Label("extra", id="extra")
+
+
+def test_header_extras_sit_flush_right(tmp_path: Path) -> None:
+    # The header-extras section sits at the header's right edge, the title at its left
+    app = _Host(_HeaderExtrasPicker(PickSpec.choose_file(), tmp_path, title="Title"))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            header = app.dialog.query_one("#header").content_region
+            assert app.dialog.query_one("#extra").region.right == header.right
+            assert app.dialog.query_one("#header-text").region.x == header.x
+
+    run(exercise())
 
 
 def test_subclass_adds_widgets_without_disturbing_the_base(tmp_path: Path) -> None:

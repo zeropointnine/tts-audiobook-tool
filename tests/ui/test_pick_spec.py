@@ -1,4 +1,5 @@
 """The picker's mode table: `PickSpec` and `decide()`, without any UI."""
+import sys
 from pathlib import Path
 
 import pytest
@@ -129,10 +130,26 @@ def test_new_directory_that_must_not_exist(tree: Path) -> None:
 def test_typed_forms_resolve(tree: Path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tree))
     spec = PickSpec.choose_file()
-    assert _enter(spec, "  notes.txt  ", tree) == Choose(tree / "notes.txt")
     assert _enter(spec, "~/notes.txt", tree / "sub") == Choose(tree / "notes.txt")
     assert _enter(spec, str(tree / "notes.txt"), tree / "sub") == Choose(tree / "notes.txt")
     assert _enter(spec, "../notes.txt", tree / "sub") == Choose(tree / "notes.txt")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows drops trailing spaces from names")
+def test_surrounding_spaces_are_part_of_the_name(tree: Path) -> None:
+    # Spaces are legal at either end of a name, so typed text isn't trimmed
+    (tree / " padded.txt ").write_text("x")
+    spec = PickSpec.choose_file()
+    assert _enter(spec, " padded.txt ", tree) == Choose(tree / " padded.txt ")
+    assert _enter(spec, "padded.txt", tree) == Reject(Errors.FILE_MUST_EXIST)
+    assert _enter(spec, " notes.txt", tree) == Reject(Errors.FILE_MUST_EXIST)
+    assert _enter(PickSpec.new_file(), "notes.txt ", tree) == Choose(tree / "notes.txt ")
+
+
+def test_whitespace_only_counts_as_empty(tree: Path) -> None:
+    # The one exception to keeping spaces: blank input means the directory shown
+    assert _enter(PickSpec.choose_directory(), "   ", tree) == Choose(tree)
+    assert _enter(PickSpec.new_file(), " ", tree) == Reject(Errors.FILE_REQUIRED)
 
 
 def test_nearest_existing_directory(tmp_path: Path, monkeypatch) -> None:

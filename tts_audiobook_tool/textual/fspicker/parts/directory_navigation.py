@@ -256,7 +256,7 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """Message sent when an entry in the display is highlighted."""
 
     class Selected(_PathMessage):
-        """Message sent when an entry in the filesystem is selected."""
+        """Message sent when a file is selected (Enter, or a double click)."""
 
     class PermissionError(_PathMessage):
         """Message sent when there's a permission problem with a path."""
@@ -299,6 +299,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """Should the user need to double-click to select a directory with the mouse?"""
         self._open_directory = False
         """Flag to track if a directory should be opened."""
+        self._select_file = False
+        """Flag to track if a file should be selected (Enter or double click, not a single click)."""
 
     @property
     def location(self) -> Path:
@@ -482,9 +484,12 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     def on_click(self, event: events.Click) -> None:
         # Don't open directories if a double click is required, but there is no double click.
         self._open_directory = not (self._double_click_directories and event.chain != 2)
+        # A single click on a file only highlights it
+        self._select_file = event.chain == 2
 
     def on_key(self, event: events.Key) -> None:
         self._open_directory = True
+        self._select_file = True
 
     def _on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         """Handle an entry in the list being selected.
@@ -499,7 +504,7 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             if self._open_directory:
                 # ...we do navigation and don't post anything from here.
                 self._location = event.option.location.resolve()
-        else:
+        elif self._select_file:
             # If it's not a directory it should be a file; that should be a
             # selection event.
             self.post_message(self.Selected(self, event.option.location))
