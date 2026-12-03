@@ -15,8 +15,14 @@ from textual.reactive import var
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select
+from textual.widgets._select import SelectCurrent, SelectOverlay
 
-from .parts import CurrentDirectory, DirectoryNavigation, DriveNavigation
+from .parts import (
+    CurrentDirectory,
+    DirectoryNavigation,
+    DriveNavigation,
+    ReverseHighlightOptionList,
+)
 from .path_maker import MakePath
 from .pick_spec import (
     Choose,
@@ -41,8 +47,21 @@ class InputBar(Horizontal):
     """The bar holding the path input, any extras, and the buttons."""
 
 
+# The ignore covers a mismatch within Textual itself: `SelectOverlay._on_blur`
+# and `OptionList._on_blur` name their parameter differently
+class FileFilterOverlay(SelectOverlay, ReverseHighlightOptionList):  # pyright: ignore[reportIncompatibleMethodOverride]
+    """The drop-down list of `FileFilter`, highlighted like the directory list."""
+
+
 class FileFilter(Select[int]):
     """The file type filtering drop-down."""
+
+    def compose(self) -> ComposeResult:
+        # Mirrors `Select.compose` (Textual 8.2.8), with the overlay swapped
+        yield SelectCurrent(self.prompt)
+        yield FileFilterOverlay(type_to_search=self._type_to_search).data_bind(
+            compact=Select.compact
+        )
 
 
 class ModeUI(NamedTuple):
@@ -91,9 +110,12 @@ class PickerScreen(ModalScreen[Path | None]):
         align: center middle;
 
         #dialog {
-            width: 80%;
-            height: 80%;
-            border: $border;
+            width: 100%;
+            max-width: 120;
+            height: 100%;
+            max-height: 120;
+            margin: 2 2;
+            border: solid #888888;
             background: $panel;
             border-title-color: $text;
             border-title-background: $panel;
@@ -115,9 +137,15 @@ class PickerScreen(ModalScreen[Path | None]):
             align: right middle;
             padding-top: 1;
             padding-right: 1;
-            padding-bottom: 1;
             Button {
                 margin-left: 1;
+            }
+            /* COL_DIM borders, COL_ACCENT when focused (or hovered, for buttons) */
+            Input, Button, Select > SelectCurrent, Select > SelectOverlay {
+                border: tall #888888;
+            }
+            Input:focus, Button:focus, Button:hover, Select:focus > SelectCurrent {
+                border: tall #ffaa44;
             }
             #path-input {
                 width: 2fr;

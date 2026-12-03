@@ -34,6 +34,7 @@ from ..icons import Icons
 from ..path_filters import Filter
 from ..path_maker import MakePath
 from ..safe_tests import is_dir, is_file, is_symlink
+from .reverse_highlight_option_list import ReverseHighlightOptionList
 
 
 ##############################################################################
@@ -185,7 +186,7 @@ class DirectoryEntry(Option):
 
 
 ##############################################################################
-class DirectoryNavigation(OptionList):
+class DirectoryNavigation(ReverseHighlightOptionList):
     """A directory navigation widget.
 
     Provides a single-pane widget that lets the user navigate their way
@@ -220,11 +221,11 @@ class DirectoryNavigation(OptionList):
     }
 
     DirectoryNavigation > .directory-navigation--size {
-        /*color: $text;*/
+        color: #888888;
     }
 
     DirectoryNavigation > .directory-navigation--time {
-        /*color: $text;*/
+        color: #888888;
     }
     """
     """Default styling for the widget."""

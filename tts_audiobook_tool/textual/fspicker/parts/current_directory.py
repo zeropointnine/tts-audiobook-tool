@@ -27,7 +27,7 @@ class CurrentDirectory(Label):
         width: 1fr;
         padding-left: 1;
         padding-right: 1;
-        border-bottom: $border;
+        border-bottom: solid #888888;
     }
     """
 
