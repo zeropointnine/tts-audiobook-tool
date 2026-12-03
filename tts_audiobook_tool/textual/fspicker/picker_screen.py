@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar, NamedTuple
 
+from rich.cells import cell_len
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
@@ -22,6 +23,7 @@ from .parts import (
     DirectoryNavigation,
     DriveNavigation,
     ReverseHighlightOptionList,
+    SelectTarget,
 )
 from .new_directory_dialog import NewDirectoryDialog
 from .path_maker import MakePath
@@ -50,8 +52,8 @@ class DialogHeader(Horizontal):
     """The area at the top of the dialog: the title on the left, extras flush right. Sizes to its contents."""
 
 
-class HeaderExtras(Horizontal):
-    """Flush right in the header (eg, a key hint). Takes no space when empty."""
+class HeaderExtras(Vertical):
+    """Flush right in the header, from the title row down: key hints and the like, one per line, right-aligned."""
 
 
 class InputBar(Horizontal):
@@ -65,7 +67,21 @@ class FileFilterOverlay(SelectOverlay, ReverseHighlightOptionList):  # pyright: 
 
 
 class FileFilter(Select[int]):
-    """The file type filtering drop-down."""
+    """The file type filtering drop-down.
+
+    Shares the input bar's spare width but is capped at `MAX_WIDTH` cells, unless
+    its widest label needs more to show in full.
+    """
+
+    MAX_WIDTH: ClassVar[int] = 25
+    CHROME_WIDTH: ClassVar[int] = 8
+    """Cells around the label: `SelectCurrent`'s tall border (2), its padding (4), and the arrow with its gap (2)."""
+
+    def __init__(self, options: Iterable[tuple[str, int]], **kwargs) -> None:
+        options = list(options)
+        super().__init__(options, **kwargs)
+        widest = max((cell_len(label) for label, _ in options), default=0)
+        self.styles.max_width = max(self.MAX_WIDTH, widest + self.CHROME_WIDTH)
 
     def compose(self) -> ComposeResult:
         # Mirrors `Select.compose` (Textual 8.2.8), with the overlay swapped
@@ -110,12 +126,16 @@ class PickerScreen(ModalScreen[Path | None]):
     Required widgets (a subclass may move, wrap or restyle them, but must keep
     them with these ids): `#dialog` (`Dialog`), `#header` (`DialogHeader`),
     `#header-text` (`Static`), `#error` (`Static`), `#navigation`
-    (`DirectoryNavigation`), `#path-input` (`Input`), `#select` and `#cancel`
-    (`Button`). Optional: `#new-directory` (`Button`, when the spec has
-    `offer_mkdir`), `#current-directory`, `#drives` (Windows),
+    (`DirectoryNavigation`), `#path-input` (`Input`), `#select` (`Button`).
+    Optional: `#new-directory` (`Button`, when the spec has `offer_mkdir`),
+    `#select-target` (`SelectTarget`, in directory pickers; the
+    `compose_footer` section), `#current-directory`, `#drives` (Windows),
     `#file-filter` (when the spec has filters), `#header-main` (holds the
-    `compose_header` section) and `#header-extras` (flush right in the
-    header; the `compose_header_extras` section).
+    `compose_header` section), `#header-extras` (flush right in the header;
+    the `compose_header_extras` section) and `#escape-hint` (in it).
+
+    There is no cancel button: Escape cancels, as the header's hint says, as
+    in the app's other full-screen UIs.
 
     Textual runs each class's own handlers (eg `on_mount`) along the MRO, so a
     subclass handler must not call `super()`'s. The base only queries and
@@ -143,17 +163,34 @@ class PickerScreen(ModalScreen[Path | None]):
             height: auto;
             border-bottom: solid #888888;
         }
+        /* The title column sizes to its text (capped, so the hints stay visible) and
+           the extras column takes the rest, so each of its lines can right-align
+           on its own: Textual's `align` would move them only as one block, and
+           full-width lines in an auto-width column can't size it */
         #header-main {
-            width: 1fr;
+            width: auto;
+            max-width: 65%;
             height: auto;
         }
         #header-extras {
-            width: auto;
+            width: 1fr;
             height: auto;
         }
+        #header-extras > * {
+            width: 100%;
+            text-align: right;
+        }
         #header-text {
+            width: auto;
             color: #ffaa44;
             padding: 0 1;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+        /* COL_DIM */
+        #escape-hint {
+            padding: 0 1;
+            color: #888888;
         }
 
         #navigation {
@@ -181,9 +218,6 @@ class PickerScreen(ModalScreen[Path | None]):
             #select {
                 min-width: 12;
             }
-            #cancel {
-                min-width: 8;
-            }
             #new-directory {
                 min-width: 15;
             }
@@ -197,6 +231,7 @@ class PickerScreen(ModalScreen[Path | None]):
             #path-input {
                 width: 2fr;
             }
+            /* Capped by `FileFilter` (its max-width) */
             #file-filter {
                 width: 1fr;
             }
@@ -234,7 +269,6 @@ class PickerScreen(ModalScreen[Path | None]):
         *,
         title: str = "",
         select_label: str = "",
-        cancel_label: str = "Cancel",
         default_name: str = "",
         double_click_directories: bool = True,
         suggest_completions: bool = True,
@@ -245,7 +279,6 @@ class PickerScreen(ModalScreen[Path | None]):
             location: Starting directory; if missing, its nearest existing ancestor.
             title: The dialog's title, shown in the header (see `set_header_text`).
             select_label: Select button label; defaults by mode (see `MODE_UI`).
-            cancel_label: Cancel button label.
             default_name: Initial text of the path input (eg, a suggested file name).
             double_click_directories: Require a double click to open directories with the mouse.
             suggest_completions: Offer path completions in the input.
@@ -255,7 +288,6 @@ class PickerScreen(ModalScreen[Path | None]):
         self.dialog_title = title
         self._location = nearest_existing_directory(location)
         self._select_label = select_label or self.mode_ui.select_label
-        self._cancel_label = cancel_label
         self._default_name = default_name
         self._double_click_directories = double_click_directories
         self._suggest_path = (
@@ -310,12 +342,15 @@ class PickerScreen(ModalScreen[Path | None]):
             yield from self.compose_footer()
 
     def compose_header(self) -> Iterable[Widget]:
-        """Inside `#header`, above its dividing rule. Holds the title line."""
+        """Inside `#header`, above its dividing rule. Holds the title line (and any lines below it)."""
         yield Static(self.dialog_title, id="header-text", markup=False)
 
     def compose_header_extras(self) -> Iterable[Widget]:
-        """Flush right in `#header`, beside the title. Empty by default."""
-        return ()
+        """Flush right in `#header`, stacked down from the title row, each line right-aligned.
+
+        Holds the Escape key hint; a subclass can add lines below it (eg, the sound picker's play hint).
+        """
+        yield Static("[ESC] cancel", id="escape-hint", markup=False)
 
     def compose_current_directory(self) -> Iterable[Widget]:
         yield CurrentDirectory(id="current-directory")
@@ -328,7 +363,7 @@ class PickerScreen(ModalScreen[Path | None]):
         navigation = DirectoryNavigation(
             self._location,
             double_click_directories=self._double_click_directories,
-            show_files=not self.spec.picks_directories,
+            files_selectable=not self.spec.picks_directories,
         )
         navigation.id = "navigation"
         yield navigation
@@ -360,16 +395,17 @@ class PickerScreen(ModalScreen[Path | None]):
         if self.spec.offer_mkdir:
             yield Button("New directory", id="new-directory")
         yield Button(self._select_label, id="select")
-        yield Button(self._cancel_label, id="cancel")
 
     def compose_footer(self) -> Iterable[Widget]:
-        """Below the input bar. Empty by default."""
-        return ()
+        """Below the input bar. In directory pickers, the line naming what Select would pick."""
+        if self.spec.picks_directories:
+            yield SelectTarget(id="select-target")
 
     def on_mount(self) -> None:
         if self.spec.filters:
             self.navigation.file_filter = self.spec.filters[0]
         self._update_current_directory()
+        self._update_select_target()
         self.navigation.focus()
 
     # --- Hooks
@@ -413,6 +449,19 @@ class PickerScreen(ModalScreen[Path | None]):
         if self._suggest_path is not None:
             self._suggest_path.root = location
 
+    @on(DirectoryNavigation.Changed, "#navigation")
+    @on(Input.Changed, "#path-input")
+    def _update_select_target(self) -> None:
+        """Name what the select button would pick, by the same rule it uses (`decide()`).
+
+        Blank where it would show an error instead (eg, a half-typed path), so
+        typing isn't nagged before anything is confirmed. Shows the path as
+        `decide()` resolves it: no probe, and so no canonical form.
+        """
+        for select_target in self.query("#select-target").results(SelectTarget):
+            decision = decide(self.spec, self.path_input.value, self.location, from_button=True)
+            select_target.target = decision.path if isinstance(decision, Choose) else None
+
     @on(DriveNavigation.DriveSelected)
     def _change_drive(self, event: DriveNavigation.DriveSelected) -> None:
         self.navigation.location = event.drive_root
@@ -441,11 +490,6 @@ class PickerScreen(ModalScreen[Path | None]):
         self.navigation.toggle_hidden()
 
     def action_cancel(self) -> None:
-        self.dismiss(None)
-
-    @on(Button.Pressed, "#cancel")
-    def _cancel_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
         self.dismiss(None)
 
     def _suggestion_include(self, candidate: Path) -> bool:

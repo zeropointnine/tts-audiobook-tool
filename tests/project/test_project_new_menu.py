@@ -58,6 +58,10 @@ def _stub_prompt(monkeypatch, path: str) -> None:
     monkeypatch.setattr(ProjectNewMenu, "ask_new_project_dir_path", staticmethod(lambda *_args, **_kwargs: path))
 
 
+def _stub_abr_prompt(monkeypatch, path: str) -> None:
+    monkeypatch.setattr(ProjectNewMenu, "ask_abr_file_path", staticmethod(lambda *_args, **_kwargs: path))
+
+
 def _collect_exits(monkeypatch) -> tuple[list[str], list[int]]:
     """Records the two ways the ABR flow can end: an error, or a press-enter wait."""
     errors: list[str] = []
@@ -127,7 +131,7 @@ def test_make_new_project_using_abr_reports_file_path_instead_of_errno(monkeypat
     errors, _ = _collect_exits(monkeypatch)
     _stub_prompt(monkeypatch, str(file_path))
 
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: str(file_path))
+    _stub_abr_prompt(monkeypatch, str(file_path))
     monkeypatch.setattr(
         project_new_menu_module.AppMetadata,
         "load_from_file",
@@ -148,7 +152,7 @@ def test_abr_flow_reports_cancelled_when_the_abr_prompt_is_cancelled(monkeypatch
     _, continues = _collect_exits(monkeypatch)
     feedback = _collect_feedback(monkeypatch)
     _stub_prompt(monkeypatch, str(dest_dir))
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: "")
+    _stub_abr_prompt(monkeypatch, "")
 
     assert ProjectNewMenu.make_new_project_using_abr(state) is False
     assert feedback == ["\nCancelled"]
@@ -174,7 +178,7 @@ def test_abr_flow_does_not_add_a_second_enter_prompt_after_a_validation_error(mo
     errors, continues = _collect_exits(monkeypatch)
     feedback = _collect_feedback(monkeypatch)
     _stub_prompt(monkeypatch, str(dest_dir))
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: str(tmp_path / "notes.txt"))
+    _stub_abr_prompt(monkeypatch, str(tmp_path / "notes.txt"))
 
     assert ProjectNewMenu.make_new_project_using_abr(state) is False
     assert errors == ["Please select a .flac, .m4a, or .m4b file"]
@@ -193,7 +197,7 @@ def _run_abr_import(
     dest_dir = tmp_path / "dest"
     dest_dir.mkdir()
     _stub_prompt(monkeypatch, str(dest_dir))
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: str(tmp_path / "book.abr.flac"))
+    _stub_abr_prompt(monkeypatch, str(tmp_path / "book.abr.flac"))
     monkeypatch.setattr(
         project_new_menu_module.AppMetadata,
         "load_from_file",
@@ -379,7 +383,7 @@ def test_abr_import_validates_markers_against_copied_text(
 
 def _stub_abr_snapshot(monkeypatch, tmp_path, snapshot):
     _stub_prompt(monkeypatch, str(tmp_path / "dest"))
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: str(tmp_path / "book.abr.flac"))
+    _stub_abr_prompt(monkeypatch, str(tmp_path / "book.abr.flac"))
     metadata = AppMetadata.get_from_json_string(json.dumps({
         "version": 2,
         "text_segments": [{"text": "Hello", "time_start": 0, "time_end": 1}],
@@ -456,7 +460,7 @@ def test_abr_import_without_snapshot_refuses_before_creating_project(monkeypatch
 def test_abr_import_reports_invalid_metadata_not_old_version(monkeypatch, tmp_path):
     state = _make_state()
     _stub_prompt(monkeypatch, str(tmp_path / "dest"))
-    monkeypatch.setattr(ask, "ask_file_path", lambda **_kwargs: str(tmp_path / "book.abr.flac"))
+    _stub_abr_prompt(monkeypatch, str(tmp_path / "book.abr.flac"))
     monkeypatch.setattr(project_new_menu_module.AppMetadata, "load_from_file", lambda _path: None)
     monkeypatch.setattr(ProjectTransferUtil, "load_raw_abr_metadata_string", lambda _path: "{bad json")
     errors, _ = _collect_exits(monkeypatch)

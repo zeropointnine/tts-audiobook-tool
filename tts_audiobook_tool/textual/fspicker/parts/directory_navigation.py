@@ -61,11 +61,11 @@ class DirectoryEntry(Option):
     LINK_ICON: Final[Text] = Text.from_markup(":link:")
     """The icon to use for links."""
 
-    def __init__(self, location: Path, styles: DirectoryEntryStyling) -> None:
+    def __init__(self, location: Path, styles: DirectoryEntryStyling, disabled: bool = False) -> None:
         self.location: Path = location.absolute()
         """The location of this directory entry."""
         self._styles = styles
-        super().__init__(self._as_renderable(location))
+        super().__init__(self._as_renderable(location), disabled=disabled)
 
     @classmethod
     def _name(cls, location: Path) -> Text:
@@ -227,6 +227,11 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     DirectoryNavigation > .directory-navigation--time {
         color: #888888;
     }
+
+    /* Listed but unselectable entries (files, in a directory picker); matches COL_DIM */
+    DirectoryNavigation > .option-list--option-disabled {
+        color: #888888;
+    }
     """
     """Default styling for the widget."""
 
@@ -267,8 +272,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     file_filter: var[Filter | None] = var[Filter | None](None)
     """The active file filter."""
 
-    show_files: var[bool] = var(True)
-    """Should files be shown and be selectable?"""
+    files_selectable: var[bool] = var(True)
+    """Can files be highlighted and selected? If not, they're listed dimmed (eg, in a directory picker)."""
 
     show_hidden: var[bool] = var(False)
     """Should hidden entries be shown?"""
@@ -280,18 +285,18 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self,
         location: Path | str = ".",
         double_click_directories: bool = True,
-        show_files: bool = True,
+        files_selectable: bool = True,
     ) -> None:
         """Initialise the directory navigation widget.
 
         Args:
             location: The starting location.
             double_click_directories: Double click to open directories.
-            show_files: Should files be shown and be selectable?
+            files_selectable: Can files be highlighted and selected? If not, they're listed dimmed.
         """
         super().__init__()
         # Set without triggering the watcher, so the first load already applies it
-        self.set_reactive(DirectoryNavigation.show_files, show_files)
+        self.set_reactive(DirectoryNavigation.files_selectable, files_selectable)
         self.location = MakePath.of(location).expanduser().absolute()
         self._entries: list[DirectoryEntry] = []
         """The entries in the list of directories."""
@@ -320,9 +325,15 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self._location = self._initial_location
 
     def _settle_highlight(self) -> None:
-        """Settle the highlight somewhere useful if it's not anywhere."""
+        """Settle the highlight somewhere useful if it's not anywhere.
+
+        Never on a disabled entry: those can't be highlighted (and
+        `validate_highlighted` doesn't skip them by itself).
+        """
         if self.highlighted is None:
-            self.highlighted = 0
+            self.highlighted = next(
+                (index for index, option in enumerate(self.options) if not option.disabled), None
+            )
 
     @property
     def is_root(self) -> bool:
@@ -432,9 +443,13 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             for entry in self._location.iterdir():
                 if worker.is_cancelled:
                     return
-                if is_dir(entry) or (is_file(entry) and self.show_files):
+                if is_dir(entry):
+                    self._entries.append(DirectoryEntry(self._location / entry.name, styles))
+                elif is_file(entry):
                     self._entries.append(
-                        DirectoryEntry(self._location / entry.name, styles)
+                        DirectoryEntry(
+                            self._location / entry.name, styles, disabled=not self.files_selectable
+                        )
                     )
         except PermissionError:
             self.post_message(self.PermissionError(self, self._location))
@@ -452,8 +467,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """Refresh the display if the show-hidden flag has changed."""
         self._repopulate_display()
 
-    def _watch_show_files(self) -> None:
-        """Reload the content if the show-files flag has changed."""
+    def _watch_files_selectable(self) -> None:
+        """Reload the content if the files-selectable flag has changed."""
         self._load()
 
     def _watch_sort_display(self) -> None:

@@ -330,18 +330,28 @@ def test_closing_stops_only_its_own_preview(player: _FakePlayer, folder: Path, o
     assert player.current == ("" if own_preview else "elsewhere")
 
 
-def test_header_hint_is_flush_right(player: _FakePlayer, folder: Path) -> None:
+def test_play_hint_has_its_own_header_line(player: _FakePlayer, folder: Path) -> None:
+    # The play hint sits on a line of its own below the title row (room for
+    # more about the file later), right-aligned under the Escape hint; the
+    # line is kept while blank, so the header never changes height
     app = _Host(SoundPickerScreen(PickSpec.choose_file(), folder, title="Select clip"))
 
     async def exercise() -> None:
         async with app.run_test() as pilot:
             nav = await _ready(pilot, app, folder)
-            await _highlight(pilot, nav, "a.wav")
-            header = app.dialog.query_one("#header").content_region
-            hint = app.dialog.query_one("#play-hint").region
+            header = app.dialog.query_one("#header")
             title = app.dialog.query_one("#header-text").region
-            assert hint.right == header.right
-            assert title.x == header.x
+            right = header.content_region.right
+            blank_height = header.region.height
+            assert _hint(app) == ""
+            await _highlight(pilot, nav, "a.wav")
+            await wait_until(pilot, lambda: _hint(app) == HINT_PLAY, what="hint")
+            await pilot.pause()
+            escape = app.dialog.query_one("#escape-hint").region
+            hint = app.dialog.query_one("#play-hint").region
+            assert (escape.y, escape.right) == (title.y, right)
+            assert (hint.y, hint.right) == (title.y + 1, right)
+            assert header.region.height == blank_height
 
     run(exercise())
 

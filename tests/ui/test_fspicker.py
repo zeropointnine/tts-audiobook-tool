@@ -3,12 +3,14 @@ import asyncio
 from collections.abc import Iterable
 from pathlib import Path
 
+import pytest
 from textual.app import App
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static
 
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
 from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation
+from tts_audiobook_tool.textual.fspicker.picker_screen import FileFilter
 from tts_audiobook_tool.textual.fspicker.suggest_path import SuggestPath
 from textual_editor_stubs import run, wait_until
 
@@ -115,7 +117,9 @@ def test_typed_file_or_missing_path_shows_error(tmp_path: Path) -> None:
     run(exercise())
 
 
-def test_directory_mode_lists_no_files(tmp_path: Path) -> None:
+def test_directory_mode_lists_files_dimmed_and_unselectable(tmp_path: Path) -> None:
+    # Files are listed for context, but disabled: the cursor skips them and
+    # they can't be chosen (only directories can be, in a directory picker)
     (tmp_path / "sub").mkdir()
     (tmp_path / "notes.txt").write_text("x")
     app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
@@ -124,7 +128,17 @@ def test_directory_mode_lists_no_files(tmp_path: Path) -> None:
         async with app.run_test() as pilot:
             nav = app.dialog.navigation
             await _loaded(pilot, nav, tmp_path)
-            assert _names(nav) == ["..", "sub"]
+            assert _names(nav) == ["..", "sub", "notes.txt"]
+            assert [nav.get_option_at_index(i).disabled for i in range(3)] == [False, False, True]
+            assert nav.highlighted == 0
+            await pilot.click(nav, offset=(5, 2))  # the "notes.txt" row
+            await pilot.pause()
+            assert nav.highlighted == 0 and app.result is _UNSET
+            await pilot.click(nav, offset=(5, 1))  # the "sub" row, as a control
+            await pilot.pause()
+            assert nav.highlighted == 1
+            await pilot.press("home", "end")
+            assert nav.highlighted == 1  # "sub", the last selectable entry
 
     run(exercise())
 
@@ -391,6 +405,47 @@ def test_header_extras_sit_flush_right(tmp_path: Path) -> None:
             header = app.dialog.query_one("#header").content_region
             assert app.dialog.query_one("#extra").region.right == header.right
             assert app.dialog.query_one("#header-text").region.x == header.x
+
+    run(exercise())
+
+
+def test_escape_hint_replaces_cancel_button(tmp_path: Path) -> None:
+    # As in the app's other full-screen UIs, there's no cancel button: a dim
+    # hint flush right on the title row names the key, and Escape cancels
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path, title="Title"))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            dialog = app.dialog
+            assert not dialog.query("#cancel")
+            assert [button.id for button in dialog.query(Button)] == ["select"]
+            hint = dialog.query_one("#escape-hint", Static)
+            assert str(hint.content) == "[ESC] cancel"
+            assert hint.region.right == dialog.query_one("#header").content_region.right
+            assert hint.region.y == dialog.query_one("#header-text").region.y
+            await pilot.press("escape")
+            await wait_until(pilot, lambda: app.result is None, what="cancel")
+
+    run(exercise())
+
+
+@pytest.mark.parametrize("label,width", [
+    ("Text files", FileFilter.MAX_WIDTH),
+    ("Very long file type filter label", len("Very long file type filter label") + FileFilter.CHROME_WIDTH),
+])
+def test_file_filter_width_is_capped_unless_label_needs_more(tmp_path: Path, label: str, width: int) -> None:
+    # On a wide screen the filter stops at MAX_WIDTH cells, but grows past it
+    # so that a long label still shows in full
+    filters = Filters((label, lambda _p: True))
+    app = _Host(PickerScreen(PickSpec.choose_file(filters=filters), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test(size=(200, 40)) as pilot:
+            await pilot.pause()
+            file_filter = app.dialog.query_one("#file-filter", FileFilter)
+            assert file_filter.region.width == width
+            assert file_filter.query_one("#label", Static).region.width >= len(label)
 
     run(exercise())
 

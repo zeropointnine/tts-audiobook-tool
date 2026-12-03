@@ -48,14 +48,17 @@ class SoundPickerScreen(PickerScreen):
     """A `PickerScreen` that previews sound files.
 
     P plays the highlighted file (raw, its first `SoundFileUtil.MAX_PREVIEW_SECONDS`),
-    or stops it when it's the one playing; on anything but a file, P stops any playback. A key hint
-    sits flush right in the header. Play errors show in `#error` and clear
-    when the highlight, the listing or the path input changes.
+    or stops it when it's the one playing; on anything but a file, P stops any playback. The key
+    hint is on its own line in the header, below the title and right-aligned under the Escape
+    hint (with room for more about the highlighted file). Play errors show in `#error` and clear when the highlight, the listing or
+    the path input changes.
     """
 
     DEFAULT_CSS = """
+    /* Always one row (blank when there's no hint), so the header never changes height.
+       Right-aligned under the Escape hint, like every `#header-extras` line */
     SoundPickerScreen #play-hint {
-        width: auto;
+        height: 1;
         padding: 0 1;
         color: #888888;
     }
@@ -78,6 +81,8 @@ class SoundPickerScreen(PickerScreen):
     # --- Layout
 
     def compose_header_extras(self) -> Iterable[Widget]:
+        # Below the Escape hint, right-aligned like it
+        yield from super().compose_header_extras()
         yield Static("", id="play-hint", markup=False)
 
     def on_mount(self) -> None:

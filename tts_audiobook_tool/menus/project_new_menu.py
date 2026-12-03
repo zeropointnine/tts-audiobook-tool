@@ -19,8 +19,9 @@ from tts_audiobook_tool.project_support.project_transfer_util import (
 )
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.state import State
-from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
+from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
 from tts_audiobook_tool.textual.picker_app import run_picker
+from tts_audiobook_tool.textual.sound_picker_screen import SoundPickerScreen
 from tts_audiobook_tool.util import *
 
 
@@ -95,6 +96,51 @@ class ProjectNewMenu:
         if parent.is_dir():
             return str(parent)
         return dir_path
+
+    @staticmethod
+    def ask_abr_file_path(
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """
+        Return a normalized path to an existing ABR audio file, or empty on cancel.
+        The TUI picker (with P to preview) rejects other file types in-dialog;
+        the other dialog types leave that to the caller (`validate_abr_file_type`).
+        Whether the file actually holds ABR metadata is checked by the caller.
+        """
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            return ask.ask_file_path(
+                console_message, dialog_title, filetypes=ABR_FILETYPES, initialdir=initialdir,
+            )
+
+        spec = PickSpec.choose_file(filters=ABR_FILTERS, validate=ProjectNewMenu.validate_abr_file_type)
+        return run_picker(SoundPickerScreen(spec, initialdir, title=dialog_title))
+
+    @staticmethod
+    def get_abr_initialdir(state: State) -> str:
+        """
+        Where the ABR file prompt starts: the current project's directory
+        (where its exports are), or the home directory with no project, as for
+        the new-project directory prompt.
+        """
+        if state.project.dir_path:
+            return state.project.dir_path
+        try:
+            return str(Path.home())
+        except RuntimeError:  # home directory can't be determined
+            return ""
+
+    @staticmethod
+    def validate_abr_file_type(path: Path) -> str | None:
+        """Picker validator (and post-prompt check): an ABR audio file's suffix."""
+        if path.suffix.lower() not in ABR_SUFFIXES:
+            return ABR_FILE_TYPE_MESSAGE
+        return None
 
     @staticmethod
     def validate_new_project_dir(path: Path) -> str | None:
@@ -206,18 +252,20 @@ class ProjectNewMenu:
                 did_cancel = True
                 return False
 
-            abr_path = ask.ask_file_path(
-                console_message="Now enter the path to the tts-audiobook-tool ABR audio file:",
-                dialog_title="Select ABR audio file",
-                filetypes=[('ABR audio files', '*.flac *.m4a *.m4b')],
-                initialdir=state.project.dir_path,
+            abr_path = ProjectNewMenu.ask_abr_file_path(
+                "Now enter the path to the tts-audiobook-tool ABR audio file:",
+                "Select ABR audio file",
+                initialdir=ProjectNewMenu.get_abr_initialdir(state),
+                dialog_type=state.prefs.file_dialog_type,
             )
             if not abr_path:
                 did_cancel = True
                 return False
 
-            if os.path.splitext(abr_path)[1].lower() not in {'.flac', '.m4a', '.m4b'}:
-                ask.ask_error("Please select a .flac, .m4a, or .m4b file")
+            # The TUI picker checks this in-dialog; a typed or GUI-chosen path is checked here
+            err = ProjectNewMenu.validate_abr_file_type(Path(abr_path))
+            if err:
+                ask.ask_error(err)
                 return False
 
             app_meta = AppMetadata.load_from_file(abr_path)
@@ -433,6 +481,18 @@ class ProjectNewMenu:
 
 
 DIRECTORY_NOT_EMPTY_MESSAGE = "Directory is not empty"
+
+ABR_SUFFIXES = (".flac", ".m4a", ".m4b")
+ABR_FILE_TYPE_MESSAGE = "Please select a .flac, .m4a, or .m4b file"
+# The tkinter `filetypes` and its Textual `Filters` counterpart offer the same choice
+ABR_FILETYPES = [
+    ("ABR audio files", " ".join(f"*{suffix}" for suffix in ABR_SUFFIXES)),
+    (ALL_FILES_LABEL, "*.*"),
+]
+ABR_FILTERS = Filters(
+    ("ABR audio files", lambda path: path.suffix.lower() in ABR_SUFFIXES),
+    (ALL_FILES_LABEL, lambda _path: True),
+)
 
 ABR_OLD_VERSION_MESSAGE = (
     "Audio file was generated with an old version of tts-audiobook-tool (pre-5-2026)\n"
