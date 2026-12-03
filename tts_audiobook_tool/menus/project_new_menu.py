@@ -3,6 +3,7 @@ from pathlib import Path
 
 from tts_audiobook_tool.app_support import hints
 from tts_audiobook_tool.constants_hints import *
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.constants import *
@@ -18,6 +19,8 @@ from tts_audiobook_tool.project_support.project_transfer_util import (
 )
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.state import State
+from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
 from tts_audiobook_tool.util import *
 
 
@@ -50,6 +53,60 @@ class ProjectNewMenu:
         )
 
     @staticmethod
+    def ask_new_project_dir_path(
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """
+        Return a normalized path for a new project directory (an existing empty
+        directory, or one still to be created), or empty on cancel.
+        The TUI picker rejects a non-empty directory in-dialog; the other
+        dialog types leave that check to `State.prepare_new_project_directory()`.
+        """
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            return ask.ask_dir_path(console_message, dialog_title, initialdir=initialdir, mustexist=False)
+
+        spec = PickSpec.new_directory(
+            validate=ProjectNewMenu.validate_new_project_dir, probe_create=True, offer_mkdir=True,
+        )
+        return run_picker(PickerScreen(spec, initialdir, title=dialog_title))
+
+    @staticmethod
+    def get_new_project_initialdir(state: State) -> str:
+        """
+        Where the new-project directory prompt starts: the current project's
+        parent directory (where sibling projects live) if it exists, otherwise
+        the current project's directory. With no project, the user's home
+        directory, so every dialog type starts in the same place (an empty
+        initialdir means the cwd to some dialogs, an OS-chosen default to others).
+        """
+        dir_path = state.project.dir_path
+        if not dir_path:
+            try:
+                return str(Path.home())
+            except RuntimeError:  # home directory can't be determined
+                return ""
+        parent = Path(dir_path).expanduser().parent
+        if parent.is_dir():
+            return str(parent)
+        return dir_path
+
+    @staticmethod
+    def validate_new_project_dir(path: Path) -> str | None:
+        """Picker validator: a directory not yet created is fine; an existing one must be empty."""
+        try:
+            if path.is_dir() and any(path.iterdir()):
+                return DIRECTORY_NOT_EMPTY_MESSAGE
+        except OSError as e:
+            return make_error_string(e)
+        return None
+
+    @staticmethod
     def make_new_project(state: State, migrate_current_settings: bool = False) -> bool:
         """
         Asks user for directory and creates new project.
@@ -65,11 +122,11 @@ class ProjectNewMenu:
             )
         ui_title = "Select empty directory"
 
-        dir = ask.ask_dir_path(
-            console_message=console_message,
-            dialog_title=ui_title,
-            initialdir=state.project.dir_path,
-            mustexist=False
+        dir = ProjectNewMenu.ask_new_project_dir_path(
+            console_message,
+            ui_title,
+            initialdir=ProjectNewMenu.get_new_project_initialdir(state),
+            dialog_type=state.prefs.file_dialog_type,
         )
 
         if not dir:
@@ -135,15 +192,15 @@ class ProjectNewMenu:
         dest_prepared = False
         dest_path = ""
         try:
-            dest_dir = ask.ask_dir_path(
-                console_message=(
+            dest_dir = ProjectNewMenu.ask_new_project_dir_path(
+                (
                     "This will create a new project directory using settings from an\n"
                     "existing tts-audiobook-tool ABR audio file.\n\n"
                     "First, enter the path to an empty directory:"
                 ),
-                dialog_title="Select empty directory",
-                initialdir=state.project.dir_path,
-                mustexist=False
+                "Select empty directory",
+                initialdir=ProjectNewMenu.get_new_project_initialdir(state),
+                dialog_type=state.prefs.file_dialog_type,
             )
             if not dest_dir:
                 did_cancel = True
@@ -374,6 +431,8 @@ class ProjectNewMenu:
             printt(f"- {path}")
         printt()
 
+
+DIRECTORY_NOT_EMPTY_MESSAGE = "Directory is not empty"
 
 ABR_OLD_VERSION_MESSAGE = (
     "Audio file was generated with an old version of tts-audiobook-tool (pre-5-2026)\n"

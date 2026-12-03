@@ -55,7 +55,7 @@ def _make_state() -> State:
 
 
 def _stub_prompt(monkeypatch, path: str) -> None:
-    monkeypatch.setattr(ask, "ask_dir_path", lambda **_kwargs: path)
+    monkeypatch.setattr(ProjectNewMenu, "ask_new_project_dir_path", staticmethod(lambda *_args, **_kwargs: path))
 
 
 def _collect_exits(monkeypatch) -> tuple[list[str], list[int]]:

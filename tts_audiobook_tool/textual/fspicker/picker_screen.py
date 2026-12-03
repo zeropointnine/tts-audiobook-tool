@@ -23,6 +23,7 @@ from .parts import (
     DriveNavigation,
     ReverseHighlightOptionList,
 )
+from .new_directory_dialog import NewDirectoryDialog
 from .path_maker import MakePath
 from .pick_spec import (
     Choose,
@@ -33,8 +34,10 @@ from .pick_spec import (
     Navigate,
     PickSpec,
     Reject,
+    check_directory_name,
     decide,
 )
+from .probe import canonical_path, make_directory, probe_create
 from .safe_tests import is_dir
 from .suggest_path import SuggestPath
 
@@ -108,7 +111,8 @@ class PickerScreen(ModalScreen[Path | None]):
     them with these ids): `#dialog` (`Dialog`), `#header` (`DialogHeader`),
     `#header-text` (`Static`), `#error` (`Static`), `#navigation`
     (`DirectoryNavigation`), `#path-input` (`Input`), `#select` and `#cancel`
-    (`Button`). Optional: `#current-directory`, `#drives` (Windows),
+    (`Button`). Optional: `#new-directory` (`Button`, when the spec has
+    `offer_mkdir`), `#current-directory`, `#drives` (Windows),
     `#file-filter` (when the spec has filters), `#header-main` (holds the
     `compose_header` section) and `#header-extras` (flush right in the
     header; the `compose_header_extras` section).
@@ -159,13 +163,13 @@ class PickerScreen(ModalScreen[Path | None]):
             border-top: none;
         }
 
-        /* Always one row (blank when there's no error), spacing the input bar from the
-           list, so showing an error never changes the layout */
+        /* COL_ERROR. Always one row (blank when there's no error), spacing the input
+           bar from the list, so showing an error never changes the layout */
         #error {
             width: 100%;
             height: 1;
             padding: 0 1;
-            color: $text-error;
+            color: #ff0000;
             text-wrap: nowrap;
             text-overflow: ellipsis;
         }
@@ -179,6 +183,9 @@ class PickerScreen(ModalScreen[Path | None]):
             }
             #cancel {
                 min-width: 8;
+            }
+            #new-directory {
+                min-width: 15;
             }
             /* COL_DIM borders, COL_ACCENT when focused (or hovered, for buttons) */
             Input, Button, Select > SelectCurrent, Select > SelectOverlay {
@@ -200,6 +207,7 @@ class PickerScreen(ModalScreen[Path | None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("full_stop", "toggle_hidden"),
         Binding("escape", "cancel"),
+        Binding("ctrl+n", "new_directory"),
     ]
 
     MODE_UI: ClassVar[dict[tuple[Kind, Existence], ModeUI]] = {
@@ -349,6 +357,8 @@ class PickerScreen(ModalScreen[Path | None]):
             )
 
     def compose_buttons(self) -> Iterable[Widget]:
+        if self.spec.offer_mkdir:
+            yield Button("New directory", id="new-directory")
         yield Button(self._select_label, id="select")
         yield Button(self._cancel_label, id="cancel")
 
@@ -491,8 +501,46 @@ class PickerScreen(ModalScreen[Path | None]):
                 self._accept(path)
 
     def _accept(self, path: Path) -> None:
+        if self.spec.probe_create:
+            # `decide()` only chooses an existing directory or a missing path
+            probed = canonical_path(path) if is_dir(path) else probe_create(path)
+            if isinstance(probed, str):
+                self.set_error(probed)
+                return
+            path = probed
         error = self.validate(path)
         if error:
             self.set_error(error)
         else:
             self.dismiss(path)
+
+    # --- New directory (with `offer_mkdir`)
+
+    @on(Button.Pressed, "#new-directory")
+    def _new_directory_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_new_directory()
+
+    def action_new_directory(self) -> None:
+        """Ask for a name and create that directory in the one shown, then open it."""
+        if not self.spec.offer_mkdir:
+            return
+        self.app.push_screen(
+            NewDirectoryDialog(self.location, self.make_named_directory), callback=self._open_new_directory,
+        )
+
+    def make_named_directory(self, name: str) -> Path | str:
+        """Create directory `name` in the one shown: returns it (canonical), or an error message.
+
+        Unlike a path typed in the input, `name` must be a plain name, and an
+        existing entry by that name is an error rather than a pick.
+        """
+        error = check_directory_name(name)
+        if error is not None:
+            return error
+        return make_directory(self.location / name)
+
+    def _open_new_directory(self, path: Path | None) -> None:
+        """Show the directory just made, so the usual confirm rules (eg, Select on empty input) pick it."""
+        if path is not None:
+            self.navigate_to(path)

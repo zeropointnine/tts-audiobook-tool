@@ -1,6 +1,6 @@
 # Path pickers
 
-Full-screen Textual pickers that return one file or directory path. For EPUB import, text import, opening an existing project, choosing a voice sample, the speed-up tool's sound clip, the enhance-audiobook source audio and text/EPUB prompts, local model and per-voice LoRA directories, and the audio concatenation tool's source directory, **Options → Program preferences → File dialogs** chooses the Textual browser (default), the tkinter dialog (with console fallback if unavailable), or a direct console path prompt. Other call sites still use `ask.ask_file_path()` or `ask.ask_dir_path()` independently of this setting.
+Full-screen Textual pickers that return one file or directory path. For EPUB import, text import, opening an existing project, choosing a new project's directory (all three New Project options), choosing a voice sample, the speed-up tool's sound clip, the enhance-audiobook source audio and text/EPUB prompts, local model and per-voice LoRA directories, and the audio concatenation tool's source directory, **Options → Program preferences → File dialogs** chooses the Textual browser (default), the tkinter dialog (with console fallback if unavailable), or a direct console path prompt. Other call sites still use `ask.ask_file_path()` or `ask.ask_dir_path()` independently of this setting.
 
 ## Layers
 
@@ -11,9 +11,32 @@ Full-screen Textual pickers that return one file or directory path. For EPUB imp
 | `PickerScreen` | [picker_screen.py](<../tts_audiobook_tool/textual/fspicker/picker_screen.py>) | The only screen class. Lays out navigation, path input, filter and buttons; applies `decide()`'s result; runs the final `validate()`. Dismisses with a `Path` or `None`. |
 | `PickerApp` / `run_picker()` | [picker_app.py](<../tts_audiobook_tool/textual/picker_app.py>) | Hosts one picker full-screen and prints the console lines around it. Returns a normalized `str`, or `""`. |
 | `SoundPickerScreen` | [sound_picker_screen.py](<../tts_audiobook_tool/textual/sound_picker_screen.py>) | A per-type subclass: sound-file filters (`SOUND_FILTERS`, from `SOUND_FILES_LABEL` / `SOUND_FILE_SUFFIXES` in [constants.py](<../tts_audiobook_tool/constants.py>), shared with the tkinter `FILE_REQUESTOR_SOUND_TYPES`), and P to preview the highlighted file, with a key hint flush right in the header. |
-| `ask_*_path()` | eg [text_menu.py](<../tts_audiobook_tool/menus/text_menu.py>) (EPUB and text import, differing only in file filter), [project_menu.py](<../tts_audiobook_tool/menus/project_menu.py>) (existing project directory), `VoiceMenuShared.ask_sound_file_path` in [voice_menu_shared.py](<../tts_audiobook_tool/menus/voice/voice_menu_shared.py>) (any sound file, with `SoundPickerScreen`; used for voice samples and the speed-up tool), `_ask_file_path` in [enhance_flow.py](<../tts_audiobook_tool/enhance/enhance_flow.py>) (enhance source audiobook, with `SoundPickerScreen`; text/EPUB source) | Per-use entry points: build a spec and a screen, then `run_picker()`. |
+| `ask_*_path()` | eg [text_menu.py](<../tts_audiobook_tool/menus/text_menu.py>) (EPUB and text import, differing only in file filter), [project_menu.py](<../tts_audiobook_tool/menus/project_menu.py>) (existing project directory), `ProjectNewMenu.ask_new_project_dir_path` in [project_new_menu.py](<../tts_audiobook_tool/menus/project_new_menu.py>) (new project directory: new, or existing and empty), `VoiceMenuShared.ask_sound_file_path` in [voice_menu_shared.py](<../tts_audiobook_tool/menus/voice/voice_menu_shared.py>) (any sound file, with `SoundPickerScreen`; used for voice samples and the speed-up tool), `_ask_file_path` in [enhance_flow.py](<../tts_audiobook_tool/enhance/enhance_flow.py>) (enhance source audiobook, with `SoundPickerScreen`; text/EPUB source) | Per-use entry points: build a spec and a screen, then `run_picker()`. |
 
-The four usual modes are the `PickSpec` factories: `choose_file()`, `new_file()`, `choose_directory()`, `new_directory()`. The picker never creates anything. "New" modes only return a path; the caller creates or writes it.
+The four usual modes are the `PickSpec` factories: `choose_file()`, `new_file()`, `choose_directory()`, `new_directory()`. "New" modes only return a path; the caller creates or writes it. The picker itself creates a directory only when the user explicitly asks for one (`offer_mkdir`, below), or briefly, to remove it again at once (`probe_create`, below).
+
+### Probing new directories (`probe_create`)
+
+No portable API says whether a name is valid: reserved characters and names differ by OS and by filesystem (a FAT32 stick on Linux, an NTFS drive under WSL, a network share), and the standard library has no cross-platform check (`os.path.isreserved` is 3.13+ and Windows rules only). So a new-directory spec can set `probe_create=True`, and the picker asks the filesystem itself, in `PickerScreen._accept` after `decide()` has chosen a path and before `validate`:
+
+- A directory that doesn't exist is created with `os.mkdir` (one level, like the callers that later create it for real), its canonical path read back, and then removed ([probe.py](<../tts_audiobook_tool/textual/fspicker/probe.py>)). If creation fails, the OS's short reason shows in the error line (eg "Can't create directory: Permission denied") and the picker stays open. If the removal fails (eg, briefly locked on Windows), the empty directory is left and the pick still succeeds.
+- An existing directory is returned in canonical form too, so every pick is returned the same way.
+- `validate` sees the canonical path.
+
+`decide()` stays pure; the probe is an opt-in screen step, not part of the mode table. It only applies in the TUI picker: with the tkinter or console options, an uncreatable name still fails after the dialog, in the caller.
+
+**Canonical form** is the path as the filesystem records it (`Path.resolve(strict=True)`). On Linux it is the already-resolved typed path, unchanged. On Windows it can differ: the actual case of an existing directory typed in another case, and likely names without the trailing dots and spaces Windows drops. That is not a portability concern for projects: the project directory path is machine-local wherever it is stored (`Prefs.project_dir`; `project.json`'s `dir_path`, which is never trusted when read back; an ABR snapshot's display-only `source_dir_display`), and project-relative paths inside a project are unaffected.
+
+### "New directory" button (`offer_mkdir`)
+
+A directory spec with `offer_mkdir=True` (not one that refuses existing directories, since the one made then exists) adds a **New directory** button to the input bar, and Ctrl+N, which the path input doesn't use. It is separate from `probe_create` because, unlike the probe, it has a lasting effect: it really creates the directory.
+
+The button opens `NewDirectoryDialog` ([new_directory_dialog.py](<../tts_audiobook_tool/textual/fspicker/new_directory_dialog.py>)), titled "Enter directory name" and naming the directory shown, which is where the new one goes (not the highlighted entry). Escape closes only the dialog. Enter on blank input does nothing; otherwise the trimmed name goes to `PickerScreen.make_named_directory`, which checks, then creates:
+
+1. `check_directory_name()` in [pick_spec.py](<../tts_audiobook_tool/textual/fspicker/pick_spec.py>), shape only, pure and parameterized by path grammar (`ntpath`/`posixpath`) for testing: no separator (`os.sep` or `os.altsep`, so both `\` and `/` on Windows; on Linux and macOS `\` is an ordinary character), not made only of dots and whitespace (`.`, `..`, and eg `...` or `. .`, which some systems allow but are never sensible; "Not a valid directory name"), no leading dot (it would hide the directory by default: on Linux and macOS, and in the picker's own list on every OS, since `DirectoryNavigation.is_hidden` uses the dot rule everywhere), and no drive. Without it, `mkdir("a/b")` would quietly create inside an existing `a`, and Windows `C:foo` (no separator, but relative to drive C's current directory) somewhere else entirely.
+2. `make_directory()` in [probe.py](<../tts_audiobook_tool/textual/fspicker/probe.py>), the same `os.mkdir` and error wording as the probe. An existing entry by that name, including one differing only in case on a case-insensitive filesystem, or a dangling symlink, is "A file or directory with that name already exists": the action is "new". (A path typed in the input can still choose an existing directory.)
+
+An error shows on a line below the dialog's input (always one row, `COL_ERROR`), and the dialog stays open with the name to fix; any edit clears it. On success the dialog closes and the picker opens the new directory, without returning it: the usual confirm rules (eg, Select or Enter on empty input picks the directory shown) then pick it, and no list refresh or highlight is needed. Cancelling the picker afterward leaves the directory, as with any explicit creation.
 
 ## Where a change goes
 
@@ -46,5 +69,6 @@ Enter in the path input, or the select button, runs `decide()`. Empty (or whites
 - `MUST_EXIST` rejects missing paths. Other modes accept a missing path whose parent directory exists.
 - `MUST_NOT_EXIST` rejects existing paths. `new_file()` asks for a second confirmation before returning an existing file. Editing the input or navigating cancels that confirmation.
 - `default_suffix` is appended to a typed file name that has no suffix and doesn't exist.
+- Text no path can hold (eg, a pasted NUL, for which Python raises `ValueError`) is rejected in every mode ("The path contains an invalid character"), rather than raising out of the picker.
 
 A start location that doesn't exist (eg, a deleted project) falls back to its nearest existing ancestor.

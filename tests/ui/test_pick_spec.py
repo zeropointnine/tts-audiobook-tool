@@ -53,6 +53,17 @@ def test_spec_rejects_options_that_do_not_apply() -> None:
         PickSpec(Kind.FILE, default_suffix="m4b")
     with pytest.raises(ValueError):
         PickSpec(Kind.FILE, Existence.MUST_EXIST, confirm_overwrite=True)
+    # Probing creation only makes sense where a new directory may be picked
+    with pytest.raises(ValueError):
+        PickSpec(Kind.FILE, Existence.MAY_EXIST, probe_create=True)
+    with pytest.raises(ValueError):
+        PickSpec(Kind.DIRECTORY, Existence.MUST_EXIST, probe_create=True)
+    # A directory made in the picker exists, so it must be pickable as such
+    with pytest.raises(ValueError):
+        PickSpec(Kind.FILE, Existence.MAY_EXIST, offer_mkdir=True)
+    with pytest.raises(ValueError):
+        PickSpec.new_directory(allow_existing=False, offer_mkdir=True)
+    PickSpec(Kind.DIRECTORY, Existence.MUST_EXIST, offer_mkdir=True)  # choosing an existing one: fine
 
 
 # --- Every mode: a typed directory other than the one shown is navigated to on Enter
@@ -144,6 +155,16 @@ def test_surrounding_spaces_are_part_of_the_name(tree: Path) -> None:
     assert _enter(spec, "padded.txt", tree) == Reject(Errors.FILE_MUST_EXIST)
     assert _enter(spec, " notes.txt", tree) == Reject(Errors.FILE_MUST_EXIST)
     assert _enter(PickSpec.new_file(), "notes.txt ", tree) == Choose(tree / "notes.txt ")
+
+
+@pytest.mark.parametrize("spec", [
+    PickSpec.choose_file(), PickSpec.new_file(default_suffix=".m4b"), PickSpec.choose_directory(), PickSpec.new_directory(),
+])
+@pytest.mark.parametrize("typed", ["a\x00b", "a\x00b/c", "sub/\x00", "~\x00"])
+def test_nul_is_rejected_not_raised(tree: Path, spec: PickSpec, typed: str) -> None:
+    # No path may contain NUL; Python raises ValueError for one, which must
+    # become an in-dialog error rather than escape and close the picker
+    assert _button(spec, typed, tree) == Reject(Errors.INVALID_CHARACTER)
 
 
 def test_whitespace_only_counts_as_empty(tree: Path) -> None:

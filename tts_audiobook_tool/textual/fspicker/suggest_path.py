@@ -79,7 +79,9 @@ class SuggestPath(Suggester):
                 if (stem.startswith(".") or not candidate.name.startswith("."))
                 and (self.include is None or self.include(candidate))
             ]
-        except (OSError, RuntimeError):  # RuntimeError: `~` with no home directory
+        # RuntimeError: `~` with no home directory. ValueError: a character no
+        # path may contain, eg NUL (pathlib's own tests swallow it, but don't rely on that)
+        except (OSError, RuntimeError, ValueError):
             return None
         if not candidates:
             return None

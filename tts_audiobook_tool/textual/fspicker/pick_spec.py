@@ -12,10 +12,12 @@ UI dependency, so the whole mode table can be tested directly.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from types import ModuleType
 from typing import TypeAlias
 
 from .path_filters import Filters
@@ -46,8 +48,9 @@ Validator: TypeAlias = Callable[[Path], "str | None"]
 class PickSpec:
     """The picker's mode. Prefer the factories over the constructor.
 
-    The picker never creates anything; it only returns a path, and the caller
-    creates or writes it.
+    The picker only returns a path, and the caller creates or writes it. The
+    picker itself creates a directory only when the user explicitly asks
+    (`offer_mkdir`), or briefly, to remove it again at once (`probe_create`).
     """
 
     kind: Kind
@@ -60,6 +63,16 @@ class PickSpec:
     """Require a second confirmation before returning an existing file (new-file mode)."""
     validate: Validator | None = None
     """Domain check on the picked path, shown inline as an error if it fails."""
+    probe_create: bool = False
+    """New-directory pickers: before returning a directory that doesn't exist,
+    create and remove it (see `probe.probe_create`), so a name the filesystem
+    rejects is reported while the picker is open. Every pick, new or existing,
+    is returned in the filesystem's canonical form (eg, its actual case on
+    Windows), and `validate` sees that form."""
+    offer_mkdir: bool = False
+    """Directory pickers: offer a "New directory" button (and Ctrl+N), which
+    really creates the named directory in the one shown, then opens it, so the
+    usual confirm rules pick it."""
 
     def __post_init__(self) -> None:
         if self.kind is Kind.DIRECTORY and (self.filters or self.default_suffix):
@@ -70,6 +83,15 @@ class PickSpec:
             self.kind is Kind.FILE and self.existence is Existence.MAY_EXIST
         ):
             raise ValueError("confirm_overwrite only applies to new-file pickers that allow existing files")
+        if self.probe_create and not (
+            self.kind is Kind.DIRECTORY and self.existence is not Existence.MUST_EXIST
+        ):
+            raise ValueError("probe_create only applies to new-directory pickers")
+        # A directory just made exists, so it can't then be picked where existing ones are refused
+        if self.offer_mkdir and not (
+            self.kind is Kind.DIRECTORY and self.existence is not Existence.MUST_NOT_EXIST
+        ):
+            raise ValueError("offer_mkdir only applies to directory pickers that accept existing directories")
 
     @property
     def picks_directories(self) -> bool:
@@ -109,13 +131,20 @@ class PickSpec:
 
     @classmethod
     def new_directory(
-        cls, *, allow_existing: bool = True, validate: Validator | None = None
+        cls,
+        *,
+        allow_existing: bool = True,
+        validate: Validator | None = None,
+        probe_create: bool = False,
+        offer_mkdir: bool = False,
     ) -> PickSpec:
         """A directory to be created: new, or (if `allow_existing`) an existing one to use."""
         return cls(
             Kind.DIRECTORY,
             Existence.MAY_EXIST if allow_existing else Existence.MUST_NOT_EXIST,
             validate=validate,
+            probe_create=probe_create,
+            offer_mkdir=offer_mkdir,
         )
 
 
@@ -154,7 +183,7 @@ Decision: TypeAlias = Choose | Navigate | ConfirmOverwrite | Reject
 
 
 class Errors:
-    """Error messages produced by `decide()`."""
+    """Error messages produced by `decide()`, `check_directory_name()` and the probe."""
 
     PERMISSION = "Permission error"
     FILE_REQUIRED = "A file must be chosen"
@@ -164,6 +193,42 @@ class Errors:
     DIRECTORY_MUST_EXIST = "The directory must exist"
     DIRECTORY_EXISTS = "The directory already exists"
     PARENT_MUST_EXIST = "The parent directory must exist"
+    INVALID_CHARACTER = "The path contains an invalid character"
+    """The OS can't even be asked about it (eg, an embedded NUL)."""
+    NAME_HAS_SEPARATOR = "Directory name cannot include a directory separator character"
+    NAME_HAS_DRIVE = "Directory name cannot include a drive"
+    NAME_INVALID = "Not a valid directory name"
+    NAME_HIDDEN = "Directory name cannot start with a dot (it would be hidden)"
+    NAME_EXISTS = "A file or directory with that name already exists"
+
+
+def check_directory_name(name: str, pathmod: ModuleType = os.path) -> str | None:
+    """Check that `name` is a plain directory name, not a path: an error message, or `None`.
+
+    Only the shape is checked (one path component, naming a new entry); whether
+    the filesystem accepts the name is left to creating it (`probe.make_directory`).
+
+    Args:
+        name: The name, already trimmed.
+        pathmod: The path grammar to check against (`ntpath` or `posixpath`);
+            the running OS's by default.
+    """
+    if any(sep in name for sep in (pathmod.sep, pathmod.altsep) if sep):
+        return Errors.NAME_HAS_SEPARATOR
+    # Dots and whitespace only: "." and ".." mean here and the parent, and the
+    # rest (eg, "...", ". .") are legal on some systems but never sensible
+    # (Windows drops trailing dots and spaces, leaving such a name empty)
+    if all(char == "." or char.isspace() for char in name):
+        return Errors.NAME_INVALID
+    # A leading dot hides the directory by default, so it would seem to vanish
+    # from listings: on Linux and macOS, and in this picker's own list on any OS
+    if name.startswith("."):
+        return Errors.NAME_HIDDEN
+    # Eg, Windows "C:foo": no separator, but relative to drive C's current
+    # directory, so joining it onto the directory shown would discard that
+    if pathmod.splitdrive(name)[0]:
+        return Errors.NAME_HAS_DRIVE
+    return None
 
 
 def resolve_typed_path(typed: str, current: Path) -> Path:
@@ -172,7 +237,8 @@ def resolve_typed_path(typed: str, current: Path) -> Path:
     Text is used as typed (spaces at either end are part of a name), except
     that whitespace-only counts as empty.
 
-    Raises `RuntimeError` (eg, `~` with no home directory) or `OSError`.
+    Raises `RuntimeError` (eg, `~` with no home directory), `OSError`, or
+    `ValueError` (a character no path may contain, eg NUL).
     """
     if not typed.strip():
         return current.resolve()
@@ -193,12 +259,18 @@ def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> D
     try:
         target = resolve_typed_path(typed, current)
         current = current.resolve()
+    except ValueError:
+        # Python's own message ("lstat: embedded null character in path")
+        # names a syscall, not the problem
+        return Reject(Errors.INVALID_CHARACTER)
     except (RuntimeError, OSError) as error:
         return Reject(str(error))
     try:
         return _decide(spec, target, current, from_button=from_button)
     except PermissionError:
         return Reject(Errors.PERMISSION)
+    except ValueError:
+        return Reject(Errors.INVALID_CHARACTER)
 
 
 def _decide(spec: PickSpec, target: Path, current: Path, *, from_button: bool) -> Decision:

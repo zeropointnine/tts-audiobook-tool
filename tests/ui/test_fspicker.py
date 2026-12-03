@@ -478,3 +478,11 @@ def test_suggestion_skips_hidden_and_complete_paths(tmp_path: Path) -> None:
     assert _suggest(suggester, "./") == "./done"  # ".hidden" isn't offered...
     assert _suggest(suggester, ".h") == ".hidden"  # ...unless the user types the dot
     assert _suggest(suggester, "done") is None
+
+
+def test_suggestion_ignores_nul(tmp_path: Path) -> None:
+    # A NUL (eg, pasted) offers nothing rather than raising out of the suggester
+    (tmp_path / "sub").mkdir()
+    suggester = SuggestPath(root=tmp_path)
+    for value in ("s\x00", "a\x00b/", "sub/\x00"):
+        assert _suggest(suggester, value) is None
