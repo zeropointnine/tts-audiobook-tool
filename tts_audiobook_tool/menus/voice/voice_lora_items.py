@@ -70,6 +70,7 @@ def ask_voice_lora_target(state: State, spec: VoiceLoraMenuSpec, index: int) -> 
     current = state.project.voice_references[index].lora_for(spec.model_id)
     ModelMenuShared.ask_target(
         project=state.project,
+        dialog_type=state.prefs.file_dialog_type,
         spec=spec.target_prompt,
         current_target=current.target if current else None,
         callback=lambda _, target: validate_and_set_voice_lora(state, spec, index, target),

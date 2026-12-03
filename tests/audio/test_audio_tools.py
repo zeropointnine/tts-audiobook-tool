@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -12,9 +13,11 @@ import soundfile as sf
 
 from audio_fixture_support import assert_no_handles, dominant_frequency, sine, write_encoded
 from tts_audiobook_tool.app_support.interrupts import Interrupts
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.constants import ABR_VERSION, APP_META_FLAC_FIELD, APP_META_MP4_MEAN, APP_META_MP4_TAG
 from tts_audiobook_tool.menus import tools_menu
-from tts_audiobook_tool.sound import audio_convert, play_sound_util
+from tts_audiobook_tool.prefs import Prefs
+from tts_audiobook_tool.sound import audio_convert, mp3_concat, play_sound_util
 from tts_audiobook_tool.sound.audio_convert import choose_output_format
 from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
 from tts_audiobook_tool.sound.mp3_concat import SoundConcatTranscodeUtil
@@ -48,16 +51,66 @@ def test_speed_up_still_saves_audio_without_an_output_device(tmp_path, monkeypat
     path = tmp_path / "sample.wav"
     sf.write(str(path), sine(300, 22050, 1.0), 22050, subtype="PCM_16")
     monkeypatch.setattr(play_sound_util, "get_sound_output_error", lambda: "No output device")
-    monkeypatch.setattr(tools_menu.ask, "ask_file_path", lambda *_: str(path))
+    prefs = Prefs()
+    asked: list[Prefs] = []
+    monkeypatch.setattr(
+        tools_menu.VoiceMenuShared, "ask_sound_file_path",
+        staticmethod(lambda p, *_: asked.append(p) or str(path)),
+    )
     monkeypatch.setattr(tools_menu.ask, "ask_input", lambda: "150")
     monkeypatch.setattr(tools_menu.ask, "ask_enter_to_continue", lambda: None)
 
-    tools_menu.ToolsMenu.ask_save_speed_up_audio()
+    tools_menu.ToolsMenu.ask_save_speed_up_audio(prefs)
 
+    # The clip is chosen with the shared sound file prompt (it follows the file dialog preference)
+    assert asked == [prefs]
     assert (tmp_path / "sample_speed_150_percent.flac").is_file()
     output = capsys.readouterr().out
     assert "Saved new file" in output
     assert "Playing" not in output
+
+
+@pytest.mark.parametrize("dialog_type, cancelled", [
+    (FileDialogType.TUI, False),
+    (FileDialogType.GUI, False),
+    (FileDialogType.CONSOLE, False),
+    (FileDialogType.TUI, True),
+])
+def test_concat_menu_routes_source_folder_dialog(tmp_path, monkeypatch, dialog_type, cancelled) -> None:
+    # Exercise the actual Tools item through folder selection, without encoding audio.
+    state = SimpleNamespace(prefs=Prefs(file_dialog_type=dialog_type))
+    (tmp_path / "part10.mp3").touch()
+    (tmp_path / "part2.flac").touch()
+    selected = "" if cancelled else str(tmp_path)
+    dialogs = []
+    concatenations = []
+
+    def choose_tui(picker):
+        assert picker.spec == mp3_concat.PickSpec.choose_directory()
+        dialogs.append(FileDialogType.TUI)
+        return selected
+
+    def choose_item(state, _title, item_maker, **_kwargs):
+        item = next(item for item in item_maker(state) if item.label == "Concatenate a directory of audio files")
+        item.handler(state, item)
+
+    monkeypatch.setattr(tools_menu.MenuUtil, "menu", choose_item)
+    monkeypatch.setattr(mp3_concat, "run_picker", choose_tui)
+    monkeypatch.setattr(mp3_concat.ask, "ask_dir_path", lambda *_: dialogs.append(FileDialogType.GUI) or selected)
+    monkeypatch.setattr(
+        mp3_concat.ask, "ask_console_path", lambda *_: dialogs.append(FileDialogType.CONSOLE) or selected,
+    )
+    hotkeys = iter(() if cancelled else ("f", ""))
+    monkeypatch.setattr(mp3_concat.ask, "ask_hotkey", lambda *_: next(hotkeys))
+    monkeypatch.setattr(
+        SoundConcatTranscodeUtil, "concatenate_audio_files", lambda *args: concatenations.append(args) or "",
+    )
+
+    tools_menu.ToolsMenu.menu(state)
+
+    assert dialogs == [dialog_type]
+    expected = (["part2.flac", "part10.mp3"], str(tmp_path), "concatenated.flac", True)
+    assert concatenations == ([] if cancelled else [expected])
 
 
 def test_output_format_takes_highest_rate_and_any_stereo() -> None:

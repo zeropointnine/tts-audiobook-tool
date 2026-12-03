@@ -14,7 +14,7 @@ from textual.widgets import Select, Static
 from textual.worker import get_current_worker
 
 from tts_audiobook_tool.app_types import Sound
-from tts_audiobook_tool.constants import SOUND_FILE_SUFFIXES
+from tts_audiobook_tool.constants import ALL_FILES_LABEL, SOUND_FILE_SUFFIXES, SOUND_FILES_LABEL
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
 from tts_audiobook_tool.sound.sound_file_util import SoundFileUtil
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen
@@ -23,8 +23,8 @@ from tts_audiobook_tool.textual.fspicker.safe_tests import is_file
 from tts_audiobook_tool.textual.textual_shared import STYLE_ACCENT
 
 SOUND_FILTERS = Filters(
-    ("Sound files", lambda path: path.suffix.lower() in SOUND_FILE_SUFFIXES),
-    ("All files", lambda _path: True),
+    (SOUND_FILES_LABEL, lambda path: path.suffix.lower() in SOUND_FILE_SUFFIXES),
+    (ALL_FILES_LABEL, lambda _path: True),
 )
 """The usual filters for a sound picker (matching `FILE_REQUESTOR_SOUND_TYPES`)."""
 

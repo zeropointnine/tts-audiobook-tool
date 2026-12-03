@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tts_audiobook_tool.app_types import Hint
+from tts_audiobook_tool.app_types import FileDialogType, Hint
 
 """Business operations for the resumable enhance-audiobook submenu."""
 
@@ -12,7 +12,7 @@ from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.app_support import app_hint_util, hints
 from tts_audiobook_tool.app_support.system_sleep import prevent_system_sleep
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata, AppMetadataTextSegment
-from tts_audiobook_tool.constants import ABR_VERSION, COL_ACCENT, COL_DEFAULT, COL_DIM_ITALICS
+from tts_audiobook_tool.constants import ABR_VERSION, ALL_FILES_LABEL, COL_ACCENT, COL_DEFAULT, COL_DIM_ITALICS
 from tts_audiobook_tool.constants_hints import HINT_ENHANCE_ORPHANS, HINT_STT_ENHANCE, HINT_STT_ENHANCE_CACHED
 from tts_audiobook_tool.enhance import enhance_alignment, enhance_text
 from tts_audiobook_tool.enhance.enhance_artifacts import (
@@ -30,13 +30,62 @@ from tts_audiobook_tool.enhance.enhance_artifacts import (
 from tts_audiobook_tool.enhance.unmatched_lines_app import UnmatchedLinesApp
 from tts_audiobook_tool.sound.audio_meta_util import AudioMetaUtil
 from tts_audiobook_tool.sound.sound_file_util import SoundFileUtil
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.textual.content_textual_app import ContentAppCompleted, run_content_textual_app
+from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
+from tts_audiobook_tool.textual.sound_picker_screen import SoundPickerScreen
 from tts_audiobook_tool.util import make_error_string, print_accent_separator, print_feedback, printt
 
 
 SUPPORTED_AUDIO_SUFFIXES = {".mp3", ".flac", ".mp4", ".m4a", ".m4b"}
 COPY_AUDIO_SUFFIXES = {".m4a", ".m4b"}
+
+# Each tkinter `filetypes` list and its Textual `Filters` counterpart offer the same choices
+AUDIO_FILETYPES = [
+    ("Supported audio", "*.mp3 *.flac *.mp4 *.m4a *.m4b"),
+    (ALL_FILES_LABEL, "*.*"),
+]
+AUDIO_FILTERS = Filters(
+    ("Supported audio", lambda path: path.suffix.lower() in SUPPORTED_AUDIO_SUFFIXES),
+    (ALL_FILES_LABEL, lambda _path: True),
+)
+TEXT_FILETYPES = [
+    ("Text and EPUB files", "*.txt *.epub"),
+    ("Text files", "*.txt"),
+    ("EPUB files", "*.epub"),
+    (ALL_FILES_LABEL, "*.*"),
+]
+TEXT_FILTERS = Filters(
+    ("Text and EPUB files", lambda path: path.suffix.lower() in {".txt", ".epub"}),
+    ("Text files", lambda path: path.suffix.lower() == ".txt"),
+    ("EPUB files", lambda path: path.suffix.lower() == ".epub"),
+    (ALL_FILES_LABEL, lambda _path: True),
+)
+
+
+def _ask_file_path(
+        prefs: Prefs,
+        console_message: str,
+        dialog_title: str,
+        *,
+        filetypes: list[tuple[str, str]],
+        filters: Filters,
+        initialdir: str,
+        picker_class: type[PickerScreen] = PickerScreen,
+) -> str:
+    """Ask for an existing file using the file dialog preference. Returns a normalized path, or "" on cancel."""
+    match prefs.file_dialog_type:
+        case FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        case FileDialogType.GUI:
+            return ask.ask_file_path(
+                console_message, dialog_title, filetypes=filetypes, initialdir=initialdir
+            )
+        case _:
+            spec = PickSpec.choose_file(filters=filters)
+            return run_picker(picker_class(spec, initialdir, title=dialog_title))
 
 
 def _validate_audio(path: Path) -> str:
@@ -87,14 +136,14 @@ def select_audio(state: State) -> None:
         initial_dir = state.prefs.last_enhanced_dir
     else:
         initial_dir = ""
-    selected = ask.ask_file_path(
+    selected = _ask_file_path(
+        state.prefs,
         "Enter source audiobook file path: ",
         "Select audiobook file",
-        filetypes=[
-            ("Supported audio", "*.mp3 *.flac *.mp4 *.m4a *.m4b"),
-            ("All files", "*.*"),
-        ],
+        filetypes=AUDIO_FILETYPES,
+        filters=AUDIO_FILTERS,
         initialdir=initial_dir,
+        picker_class=SoundPickerScreen,
     )
     if not selected:
         return
@@ -150,14 +199,12 @@ def select_text(state: State) -> None:
         return
 
     hints.show_hint_if_necessary(state.prefs, HINT_STT_ENHANCE)
-    selected = ask.ask_file_path(
+    selected = _ask_file_path(
+        state.prefs,
         "Enter text or EPUB file path: ",
         "Select text or EPUB file",
-        filetypes=[
-            ("Text and EPUB files", "*.txt *.epub"),
-            ("Text files", "*.txt"),
-            ("EPUB files", "*.epub"),
-        ],
+        filetypes=TEXT_FILETYPES,
+        filters=TEXT_FILTERS,
         initialdir=(
             state.prefs.last_text_dir
             if state.prefs.last_text_dir and Path(state.prefs.last_text_dir).is_dir()

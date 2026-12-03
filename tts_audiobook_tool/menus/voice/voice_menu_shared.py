@@ -1503,23 +1503,7 @@ class VoiceMenuShared:
             console_message = ui.get("voice_path_console", "")
             requestor_title = ui.get("voice_path_requestor", "")
 
-        initial_dir = prefs.last_voice_dir
-        # The console prompts prefill a directory, not a file path
-        # The hope is that this is more of a convenience than a hinderance
-        match prefs.file_dialog_type:
-            case FileDialogType.CONSOLE:
-                path = ask.ask_console_path(console_message, prefill=initial_dir)
-            case FileDialogType.GUI:
-                path = ask.ask_file_path(
-                     console_message=console_message,
-                     dialog_title=requestor_title,
-                     filetypes=FILE_REQUESTOR_SOUND_TYPES,
-                     initialdir=initial_dir,
-                     prefill=initial_dir
-                )
-            case _:
-                spec = PickSpec.choose_file(filters=SOUND_FILTERS)
-                path = run_picker(SoundPickerScreen(spec, initial_dir, title=requestor_title))
+        path = VoiceMenuShared.ask_sound_file_path(prefs, console_message, requestor_title)
         if not path:
             return ""
 
@@ -1533,6 +1517,32 @@ class VoiceMenuShared:
             return ""
 
         return path
+
+    @staticmethod
+    def ask_sound_file_path(prefs: Prefs, console_message: str, dialog_title: str) -> str:
+        """
+        Asks for a sound file path, starting in the last voice directory, using
+        the file dialog type preference (Textual sound picker, tkinter or console)
+        and the shared sound file filters. Does not validate the file.
+        Returns the normalized path, or empty string on cancel.
+        """
+        initial_dir = prefs.last_voice_dir
+        # The console prompts prefill a directory, not a file path
+        # The hope is that this is more of a convenience than a hinderance
+        match prefs.file_dialog_type:
+            case FileDialogType.CONSOLE:
+                return ask.ask_console_path(console_message, prefill=initial_dir)
+            case FileDialogType.GUI:
+                return ask.ask_file_path(
+                     console_message=console_message,
+                     dialog_title=dialog_title,
+                     filetypes=FILE_REQUESTOR_SOUND_TYPES,
+                     initialdir=initial_dir,
+                     prefill=initial_dir
+                )
+            case _:
+                spec = PickSpec.choose_file(filters=SOUND_FILTERS)
+                return run_picker(SoundPickerScreen(spec, initial_dir, title=dialog_title))
 
     @staticmethod
     def make_clear_voice_item(state: State, info_item: TtsModelType, callback: Callable | None=None) -> MenuItem: # type: ignore

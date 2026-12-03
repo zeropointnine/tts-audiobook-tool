@@ -10,7 +10,7 @@ from textual.widgets import Select, Static
 
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_types import FileDialogType, Sound
-from tts_audiobook_tool.constants import FILE_REQUESTOR_SOUND_TYPES
+from tts_audiobook_tool.constants import FILE_REQUESTOR_SOUND_TYPES, SOUND_FILE_SUFFIXES
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.prefs import Prefs
@@ -344,6 +344,17 @@ def test_header_hint_is_flush_right(player: _FakePlayer, folder: Path) -> None:
             assert title.x == header.x
 
     run(exercise())
+
+
+def test_picker_and_system_dialog_list_the_same_sound_files() -> None:
+    # The Textual filter and the tkinter glob offer the same label and suffixes;
+    # the Textual one matches regardless of case
+    (gui_label, gui_glob), (gui_all, _) = FILE_REQUESTOR_SOUND_TYPES
+    assert (SOUND_FILTERS[0].name, SOUND_FILTERS[1].name) == (gui_label, gui_all)
+    assert gui_glob.split() == [f"*{suffix}" for suffix in SOUND_FILE_SUFFIXES]
+    for suffix in SOUND_FILE_SUFFIXES:
+        assert SOUND_FILTERS[0](Path(f"clip{suffix.upper()}"))
+    assert not SOUND_FILTERS[0](Path("clip.txt"))
 
 
 # --- Routing

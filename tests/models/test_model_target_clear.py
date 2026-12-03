@@ -3,6 +3,7 @@ from typing import cast
 
 import pytest
 
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.model_target import ModelTarget
 from tts_audiobook_tool.menus.menu_util import get_string_from
 from tts_audiobook_tool.menus.model import (
@@ -13,6 +14,7 @@ from tts_audiobook_tool.menus.model import (
 )
 from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
 from tts_audiobook_tool.model_worker import ModelWorker
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts import Tts
@@ -30,7 +32,7 @@ def test_model_target_menu_routes_clear_to_existing_reset_semantics(
     # Each model has its own handler: exercise the real menu-to-prompt callback
     # chain, while shared prompt key handling is covered by its owner tests.
     project = Project(tts_model_type=model_id)
-    state = cast(State, SimpleNamespace(project=project))
+    state = cast(State, SimpleNamespace(project=project, prefs=Prefs(file_dialog_type=FileDialogType.CONSOLE)))
     target = ModelTarget.hf("example/custom-model")
     project.set_model_target(model_id, target)
     seed_name = "delay_seed" if model_id == "moss_local" else "seed"
@@ -64,6 +66,7 @@ def test_model_target_menu_routes_clear_to_existing_reset_semantics(
     assert not any(get_string_from(state, item.label) == "Clear custom model" for item in items)
     items[0].handler(state, items[0])
     assert captured["prompt"]["current_target"] == target
+    assert captured["prompt"]["dialog_type"] is FileDialogType.CONSOLE
     captured["prompt"]["on_clear"]()
 
     assert project.get_model_target(model_id) is None
@@ -93,7 +96,7 @@ def test_qwen_target_prompt_without_menu_reuses_clear_handler(monkeypatch):
     # The standalone entry point must clear persisted type even without a menu
     # metadata-refresh closure to supply its callback.
     project = Project(tts_model_type="qwen3tts_local")
-    state = cast(State, SimpleNamespace(project=project))
+    state = cast(State, SimpleNamespace(project=project, prefs=Prefs(file_dialog_type=FileDialogType.CONSOLE)))
     project.set_model_target("qwen3tts_local", ModelTarget.hf("example/custom-model"))
     project.set_model_setting("qwen3tts_local", "model_type", "custom_voice")
     monkeypatch.setattr(Project, "save", lambda self: None)

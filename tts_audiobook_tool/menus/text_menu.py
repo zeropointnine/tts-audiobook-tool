@@ -43,7 +43,7 @@ def _filters(name: str, *suffixes: str) -> Filters:
     """`name` lists files with the given suffixes (case-insensitive) first; "All files" is the fallback."""
     return Filters(
         (name, lambda path: path.suffix.lower() in suffixes),
-        ("All files", lambda _path: True),
+        (ALL_FILES_LABEL, lambda _path: True),
     )
 
 
@@ -144,7 +144,7 @@ class TextMenu:
         if dialog_type is FileDialogType.GUI:
             label, suffix = _FILE_FORMATS[file_type]
             return ask.ask_file_path(
-                console_message, dialog_title, filetypes=[(label, f"*{suffix}"), ("All files", "*")],
+                console_message, dialog_title, filetypes=[(label, f"*{suffix}"), (ALL_FILES_LABEL, "*")],
                 initialdir=initialdir,
             )
 

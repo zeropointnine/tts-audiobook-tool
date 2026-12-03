@@ -6,7 +6,7 @@ from typing import Callable
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_types.model_target import ModelTarget, looks_like_local_path, parse_hf_input
 from tts_audiobook_tool.app_support import hints
-from tts_audiobook_tool.app_types import Hint
+from tts_audiobook_tool.app_types import FileDialogType, Hint
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuItemListOrMaker, MenuUtil, StringOrMaker, get_string_from
 from tts_audiobook_tool.model_worker import ModelWorker
@@ -14,6 +14,9 @@ from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.model_settings import SettingRef
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
 from tts_audiobook_tool.state import State
+from tts_audiobook_tool.textual.fspicker.pick_spec import PickSpec
+from tts_audiobook_tool.textual.fspicker.picker_screen import PickerScreen
+from tts_audiobook_tool.textual.picker_app import run_picker
 from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.menus.model.catalog_menu_source import ChoiceSetting
 from tts_audiobook_tool.tts_models.local_definition import get_local_definition
@@ -420,12 +423,14 @@ class ModelMenuShared:
             on_clear: Callable[[], None] | None = None,
             preset_targets: list[ModelTarget] | None = None,
             show_subject: bool = True,
+            *,
+            dialog_type: FileDialogType,
     ) -> None:
         """
         Asks the user for a so-called "target": first its kind (a hotkey: L for a local
         directory, H for a Hugging Face repo; C clears an existing target via `on_clear`
         when supplied; any other key aborts), then a directory
-        (the app's directory request) or a repo id. Aborts on an empty entry or a
+        (using `dialog_type`) or a repo id. Aborts on an empty entry or a
         cancelled dialog. Calls back only with a target that differs from
         `current_target` and passes its existence check (`ModelTarget.exist_test`,
         with `spec.local_file_markers`).
@@ -455,7 +460,7 @@ class ModelMenuShared:
             on_clear()
             return
         if hotkey == "l":
-            new_target = ModelMenuShared._ask_local_target(spec, custom_target)
+            new_target = ModelMenuShared._ask_local_target(spec, custom_target, dialog_type=dialog_type)
         elif hotkey == "h":
             new_target = ModelMenuShared._ask_hf_target(spec, custom_target)
         else:
@@ -483,8 +488,13 @@ class ModelMenuShared:
         return current_target
 
     @staticmethod
-    def _ask_local_target(spec: TargetPromptSpec, current_target: ModelTarget | None) -> ModelTarget | None:
-        # The dialog can't show hints, so they precede it on the console
+    def _ask_local_target(
+            spec: TargetPromptSpec,
+            current_target: ModelTarget | None,
+            *,
+            dialog_type: FileDialogType,
+    ) -> ModelTarget | None:
+        # Show target-specific hints before opening the picker.
         for hint in (spec.local_hint, spec.note):
             if hint:
                 printt(f"{COL_DIM}{hint}")
@@ -493,11 +503,17 @@ class ModelMenuShared:
         if current_target is not None and current_target.is_local:
             parent = os.path.dirname(os.path.normpath(current_target.value))
             initialdir = parent if os.path.isdir(parent) else ""
-        path = ask.ask_dir_path(
-            console_message=f"Enter local directory path of {spec.subject}:",
-            dialog_title=f"Select {spec.subject} directory",
-            initialdir=initialdir,
-        )
+        console_message = f"Enter local directory path of {spec.subject}:"
+        dialog_title = f"Select {spec.subject} directory"
+        match dialog_type:
+            case FileDialogType.CONSOLE:
+                path = ask.ask_console_path(console_message)
+            case FileDialogType.GUI:
+                path = ask.ask_dir_path(
+                    console_message=console_message, dialog_title=dialog_title, initialdir=initialdir,
+                )
+            case FileDialogType.TUI:
+                path = run_picker(PickerScreen(PickSpec.choose_directory(), initialdir, title=dialog_title))
         return ModelTarget.local(path) if path else None
 
     @staticmethod

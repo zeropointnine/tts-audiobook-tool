@@ -4,6 +4,8 @@ from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.enhance import enhance_menu
 from tts_audiobook_tool.menus.epub_menu_util import EpubMenuUtil, EpubPromptMessages
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.sound.mp3_concat import SoundConcatTranscodeUtil
 from tts_audiobook_tool.sound.play_sound_util import PlaySoundUtil
 from tts_audiobook_tool.sound.sound_extra_util import SoundExtraUtil
@@ -19,7 +21,7 @@ class ToolsMenu:
 
         def speed_handler(_: State, __: MenuItem):
             hints.show_hint_if_necessary(state.prefs, HINT_SPEED_UP)
-            ToolsMenu.ask_save_speed_up_audio()
+            ToolsMenu.ask_save_speed_up_audio(state.prefs)
 
         def item_maker(_: State) -> list[MenuItem]:
 
@@ -33,7 +35,9 @@ class ToolsMenu:
             )
             mp3s_item = MenuItem(
                 "Concatenate a directory of audio files",
-                lambda _, __: SoundConcatTranscodeUtil.ask_and_concat_audio_files()
+                lambda s, _: SoundConcatTranscodeUtil.ask_and_concat_audio_files(
+                    dialog_type=s.prefs.file_dialog_type,
+                )
             )
             transcode_item = MenuItem(
                 "Transcode an app-created FLAC to M4B, preserving custom metadata",
@@ -81,12 +85,12 @@ class ToolsMenu:
         ask.ask_enter_to_continue()
 
     @staticmethod
-    def ask_save_speed_up_audio() -> None:
+    def ask_save_speed_up_audio(prefs: Prefs) -> None:
 
         def cleanup():
             PlaySoundUtil.stop_sound_async()
 
-        path = ask.ask_file_path("Enter sound clip:", "Select sound clip")
+        path = VoiceMenuShared.ask_sound_file_path(prefs, "Enter sound clip:", "Select sound clip")
         if not path:
             return
         result = SoundFileUtil.load(path)

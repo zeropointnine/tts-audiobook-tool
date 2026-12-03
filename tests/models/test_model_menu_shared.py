@@ -3,6 +3,7 @@ from typing import cast
 
 import pytest
 
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.model_target import ModelTarget
 from tts_audiobook_tool.menus.menu_util import get_string_from
 from tts_audiobook_tool.menus.model import model_menu_shared
@@ -344,8 +345,8 @@ def test_target_submenu_marks_effective_preset_selected(monkeypatch, current, ex
 
 def run_ask_target(monkeypatch, *, hotkey, current=None, dir_path="", entered="", exist_error="",
                    spec=None, on_clear=None, prompts=None, presets=None, prefills=None,
-                   show_subject=True):
-    """Runs `ask_target` with stubbed input; returns (callbacks, errors, feedback, dialog kwargs)."""
+                   show_subject=True, dialog_type=FileDialogType.GUI):
+    """Runs `ask_target` with stubbed input; returns callbacks, errors, feedback, and dialog calls."""
     from tts_audiobook_tool.app_types.model_target import ModelTarget
     from tts_audiobook_tool.menus.model.model_menu_shared import TargetPromptSpec
 
@@ -357,7 +358,11 @@ def run_ask_target(monkeypatch, *, hotkey, current=None, dir_path="", entered=""
 
     monkeypatch.setattr(model_menu_shared.ask, "ask_hotkey", ask_hotkey)
     monkeypatch.setattr(model_menu_shared.ask, "ask_dir_path",
-                        lambda **kwargs: dialogs.append(kwargs) or dir_path)
+                        lambda **kwargs: dialogs.append((FileDialogType.GUI, kwargs)) or dir_path)
+    monkeypatch.setattr(model_menu_shared.ask, "ask_console_path",
+                        lambda message: dialogs.append((FileDialogType.CONSOLE, message)) or dir_path)
+    monkeypatch.setattr(model_menu_shared, "run_picker",
+                        lambda picker: dialogs.append((FileDialogType.TUI, picker)) or dir_path)
     monkeypatch.setattr(model_menu_shared.ask, "ask_input",
                         lambda **kwargs: (prefills.append(kwargs["prefill"]) if prefills is not None else None)
                         or entered)
@@ -366,6 +371,7 @@ def run_ask_target(monkeypatch, *, hotkey, current=None, dir_path="", entered=""
     monkeypatch.setattr(ModelTarget, "exist_test", lambda self, markers=None: ("", exist_error))
     ModelMenuShared.ask_target(
         project=cast(Project, None),
+        dialog_type=dialog_type,
         spec=spec or TargetPromptSpec(subject="Test model", hf_example="owner/repo"),
         current_target=current,
         callback=lambda _project, target: callbacks.append(target),
@@ -450,14 +456,33 @@ def test_ask_target_treats_a_preset_current_target_as_no_custom_target(monkeypat
     assert feedback == [("Already set",)]
 
 
-def test_ask_target_local_uses_the_directory_request_and_types_the_result(monkeypatch, tmp_path):
-    # L opens the app's directory request, starting beside the current local target
-    from tts_audiobook_tool.app_types.model_target import ModelTarget
+@pytest.mark.parametrize("dialog_type", list(FileDialogType))
+def test_ask_target_local_follows_the_file_dialog_preference(monkeypatch, tmp_path, dialog_type):
+    # L uses only the selected backend and starts either browser beside the current target.
     current = ModelTarget.local(str(tmp_path / "checkpoint-500"))
+    destination = tmp_path / "checkpoint-900"
+    destination.mkdir()
     callbacks, errors, _, dialogs = run_ask_target(
-        monkeypatch, hotkey="l", current=current, dir_path=str(tmp_path / "checkpoint-900"))
-    assert callbacks == [ModelTarget.local(str(tmp_path / "checkpoint-900"))] and not errors
-    assert dialogs[0]["initialdir"] == str(tmp_path)
+        monkeypatch, hotkey="l", current=current, dir_path=str(destination), dialog_type=dialog_type,
+    )
+    assert callbacks == [ModelTarget.local(str(destination))] and not errors
+    [(used_type, prompt)] = dialogs
+    assert used_type is dialog_type
+    if used_type is FileDialogType.TUI:
+        assert prompt._location == tmp_path.resolve()  # Initial location, before the screen mounts.
+        assert prompt.spec == model_menu_shared.PickSpec.choose_directory()
+    elif used_type is FileDialogType.GUI:
+        assert prompt["initialdir"] == str(tmp_path)
+
+
+def test_ask_target_local_tui_cancel_does_not_validate_or_apply(monkeypatch):
+    # If validation runs after cancellation, the stub will report an error.
+    callbacks, errors, feedback, dialogs = run_ask_target(
+        monkeypatch, hotkey="l", dialog_type=FileDialogType.TUI, exist_error="unexpected validation",
+    )
+    assert callbacks == errors == feedback == []
+    [(used_type, _)] = dialogs
+    assert used_type is FileDialogType.TUI
 
 
 def test_ask_target_hf_accepts_repo_ids_subfolders_and_pasted_urls(monkeypatch):
