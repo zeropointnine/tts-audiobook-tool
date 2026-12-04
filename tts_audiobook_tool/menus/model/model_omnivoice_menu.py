@@ -51,6 +51,7 @@ def ask_target(state: State) -> None:
     model_name = project.get_tts_model_type().value.ui["short_name"]
     ModelMenuShared.ask_target(
         project=project,
+        dialog_type=state.prefs.file_dialog_type,
         spec=TargetPromptSpec(subject=f"{model_name} model", hf_example=OmniVoiceBaseModel.DEFAULT_REPO_ID),
         current_target=project.get_model_target('omnivoice_local'),
         callback=lambda _, target: apply_target(state, target),

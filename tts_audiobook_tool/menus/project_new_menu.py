@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
 
-from tts_audiobook_tool.app_support import hints
+from tts_audiobook_tool.app_support import app_paths, hints
 from tts_audiobook_tool.constants_hints import *
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.constants import *
@@ -18,6 +19,9 @@ from tts_audiobook_tool.project_support.project_transfer_util import (
 )
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.state import State
+from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
+from tts_audiobook_tool.textual.sound_picker_screen import SoundPickerScreen
 from tts_audiobook_tool.util import *
 
 
@@ -50,6 +54,98 @@ class ProjectNewMenu:
         )
 
     @staticmethod
+    def ask_new_project_dir_path(
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """
+        Return a normalized path for a new project directory (an existing empty
+        directory, or one still to be created), or empty on cancel.
+        The TUI picker rejects a non-empty directory in-dialog; the other
+        dialog types leave that check to `State.prepare_new_project_directory()`.
+        """
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            return ask.ask_dir_path(console_message, dialog_title, initialdir=initialdir, mustexist=False)
+
+        spec = PickSpec.new_directory(
+            validate=ProjectNewMenu.validate_new_project_dir, probe_create=True, offer_mkdir=True,
+        )
+        return run_picker(PickerScreen(spec, initialdir, title=dialog_title))
+
+    @staticmethod
+    def get_new_project_initialdir(state: State) -> str:
+        """
+        Where the new-project directory prompt starts: the current project's
+        parent directory (where sibling projects live) if it exists, otherwise
+        the current project's directory. With no project, the user's home
+        directory (see `app_paths.get_default_dialog_dir()`).
+        """
+        dir_path = state.project.dir_path
+        if not dir_path:
+            return app_paths.get_default_dialog_dir()
+        parent = Path(dir_path).expanduser().parent
+        if parent.is_dir():
+            return str(parent)
+        return dir_path
+
+    @staticmethod
+    def ask_abr_file_path(
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """
+        Return a normalized path to an existing ABR audio file, or empty on cancel.
+        The TUI picker (with P to preview) rejects other file types in-dialog;
+        the other dialog types leave that to the caller (`validate_abr_file_type`).
+        Whether the file actually holds ABR metadata is checked by the caller.
+        """
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            return ask.ask_file_path(
+                console_message, dialog_title, filetypes=ABR_FILETYPES, initialdir=initialdir,
+            )
+
+        spec = PickSpec.choose_file(filters=ABR_FILTERS, validate=ProjectNewMenu.validate_abr_file_type)
+        return run_picker(SoundPickerScreen(spec, initialdir, title=dialog_title))
+
+    @staticmethod
+    def get_abr_initialdir(state: State) -> str:
+        """
+        Where the ABR file prompt starts: the current project's directory
+        (where its exports are), or the home directory with no project, as for
+        the new-project directory prompt.
+        """
+        if state.project.dir_path:
+            return state.project.dir_path
+        return app_paths.get_default_dialog_dir()
+
+    @staticmethod
+    def validate_abr_file_type(path: Path) -> str | None:
+        """Picker validator (and post-prompt check): an ABR audio file's suffix."""
+        if path.suffix.lower() not in ABR_SUFFIXES:
+            return ABR_FILE_TYPE_MESSAGE
+        return None
+
+    @staticmethod
+    def validate_new_project_dir(path: Path) -> str | None:
+        """Picker validator: a directory not yet created is fine; an existing one must be empty."""
+        try:
+            if path.is_dir() and any(path.iterdir()):
+                return DIRECTORY_NOT_EMPTY_MESSAGE
+        except OSError as e:
+            return make_error_string(e)
+        return None
+
+    @staticmethod
     def make_new_project(state: State, migrate_current_settings: bool = False) -> bool:
         """
         Asks user for directory and creates new project.
@@ -65,11 +161,11 @@ class ProjectNewMenu:
             )
         ui_title = "Select empty directory"
 
-        dir = ask.ask_dir_path(
-            console_message=console_message,
-            dialog_title=ui_title,
-            initialdir=state.project.dir_path,
-            mustexist=False
+        dir = ProjectNewMenu.ask_new_project_dir_path(
+            console_message,
+            ui_title,
+            initialdir=ProjectNewMenu.get_new_project_initialdir(state),
+            dialog_type=state.prefs.file_dialog_type,
         )
 
         if not dir:
@@ -135,32 +231,34 @@ class ProjectNewMenu:
         dest_prepared = False
         dest_path = ""
         try:
-            dest_dir = ask.ask_dir_path(
-                console_message=(
+            dest_dir = ProjectNewMenu.ask_new_project_dir_path(
+                (
                     "This will create a new project directory using settings from an\n"
                     "existing tts-audiobook-tool ABR audio file.\n\n"
                     "First, enter the path to an empty directory:"
                 ),
-                dialog_title="Select empty directory",
-                initialdir=state.project.dir_path,
-                mustexist=False
+                "Select empty directory",
+                initialdir=ProjectNewMenu.get_new_project_initialdir(state),
+                dialog_type=state.prefs.file_dialog_type,
             )
             if not dest_dir:
                 did_cancel = True
                 return False
 
-            abr_path = ask.ask_file_path(
-                console_message="Now enter the path to the tts-audiobook-tool ABR audio file:",
-                dialog_title="Select ABR audio file",
-                filetypes=[('ABR audio files', '*.flac *.m4a *.m4b')],
-                initialdir=state.project.dir_path,
+            abr_path = ProjectNewMenu.ask_abr_file_path(
+                "Now enter the path to the tts-audiobook-tool ABR audio file:",
+                "Select ABR audio file",
+                initialdir=ProjectNewMenu.get_abr_initialdir(state),
+                dialog_type=state.prefs.file_dialog_type,
             )
             if not abr_path:
                 did_cancel = True
                 return False
 
-            if os.path.splitext(abr_path)[1].lower() not in {'.flac', '.m4a', '.m4b'}:
-                ask.ask_error("Please select a .flac, .m4a, or .m4b file")
+            # The TUI picker checks this in-dialog; a typed or GUI-chosen path is checked here
+            err = ProjectNewMenu.validate_abr_file_type(Path(abr_path))
+            if err:
+                ask.ask_error(err)
                 return False
 
             app_meta = AppMetadata.load_from_file(abr_path)
@@ -374,6 +472,20 @@ class ProjectNewMenu:
             printt(f"- {path}")
         printt()
 
+
+DIRECTORY_NOT_EMPTY_MESSAGE = "Directory is not empty"
+
+ABR_SUFFIXES = (".flac", ".m4a", ".m4b")
+ABR_FILE_TYPE_MESSAGE = "Please select a .flac, .m4a, or .m4b file"
+# The tkinter `filetypes` and its Textual `Filters` counterpart offer the same choice
+ABR_FILETYPES = [
+    ("ABR audio files", " ".join(f"*{suffix}" for suffix in ABR_SUFFIXES)),
+    (ALL_FILES_LABEL, "*.*"),
+]
+ABR_FILTERS = Filters(
+    ("ABR audio files", lambda path: path.suffix.lower() in ABR_SUFFIXES),
+    (ALL_FILES_LABEL, lambda _path: True),
+)
 
 ABR_OLD_VERSION_MESSAGE = (
     "Audio file was generated with an old version of tts-audiobook-tool (pre-5-2026)\n"

@@ -370,3 +370,25 @@ def test_load_retypes_a_target_whose_kind_an_older_build_dropped(
     assert capsys.readouterr().out == ""
     assert read_saved(dir_path)["model_settings"]["models"]["vibevoice_local"]["parameters"]["target_type"] == "local"
     project.kill()
+
+
+def test_is_valid_project_dir_rejects_a_file_instead_of_raising(tmp_path: Path) -> None:
+    # A typed path can name a file (e.g. the project.json itself); validation
+    # must report that rather than letting os.listdir raise NotADirectoryError.
+    file_path = Path(make_project_dir(tmp_path, {})) / PROJECT_JSON_FILE_NAME
+
+    err = ProjectLoadUtil.is_valid_project_dir(str(file_path))
+
+    assert err.startswith("Not a directory")
+
+
+def test_is_valid_project_dir_reports_unreadable_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Listing failures such as PermissionError become an error message, not a crash.
+    def deny(_path: str) -> list[str]:
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(os, "listdir", deny)
+
+    err = ProjectLoadUtil.is_valid_project_dir(str(tmp_path))
+
+    assert err.startswith("Couldn't read directory")
+    assert "Permission denied" in err

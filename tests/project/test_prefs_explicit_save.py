@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tts_audiobook_tool.app_support.JsonSaveUtil import JsonArtifactType, JsonSaveUtil
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.constants_config import PREFS_DEFAULT_LLM_API_KEY_ENV_VAR
 from tts_audiobook_tool.prefs import PREFS_FILE_NAME, Prefs
 
@@ -49,6 +50,28 @@ def test_compound_prefs_change_is_persisted_with_one_explicit_save(
     payload = json.loads(prefs_path.read_text(encoding="utf-8"))
     assert payload["llm_system_prompt"] == "Be concise."
     assert payload["system_prompt_preset"] == ""
+
+
+@pytest.mark.parametrize("dialog_type", list(FileDialogType))
+def test_file_dialog_type_round_trips(prefs_path: Path, dialog_type: FileDialogType) -> None:
+    assert Prefs().file_dialog_type is FileDialogType.TUI
+    assert Prefs(file_dialog_type=dialog_type).save() == ""
+    assert json.loads(prefs_path.read_text(encoding="utf-8"))["file_dialog_type"] == dialog_type.id
+    assert Prefs.load().file_dialog_type is dialog_type
+
+
+def test_file_dialog_type_defaults_for_legacy_and_invalid_values(prefs_path: Path) -> None:
+    # Older prefs have no key; an unusable saved choice is repaired on load.
+    assert Prefs().save() == ""
+    payload = json.loads(prefs_path.read_text(encoding="utf-8"))
+    del payload["file_dialog_type"]
+    prefs_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert Prefs.load().file_dialog_type is FileDialogType.TUI
+
+    payload["file_dialog_type"] = "unknown"
+    prefs_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert Prefs.load().file_dialog_type is FileDialogType.TUI
+    assert json.loads(prefs_path.read_text(encoding="utf-8"))["file_dialog_type"] == FileDialogType.TUI.id
 
 
 def test_enhance_audio_path_defaults_and_requires_explicit_save(

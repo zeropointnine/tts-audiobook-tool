@@ -168,6 +168,7 @@ def ask_target(
     model_name = project.get_tts_model_type().value.ui["short_name"]
     ModelMenuShared.ask_target(
         project=project,
+        dialog_type=state.prefs.file_dialog_type,
         spec=TargetPromptSpec(
             subject=f"{model_name} model", hf_example="zeropointnine/Darwin-TTS-1.7B-Cross-Qwen3Tokenizer"),
         current_target=project.get_model_target('qwen3tts_local'),

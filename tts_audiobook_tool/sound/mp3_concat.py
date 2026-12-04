@@ -3,23 +3,34 @@ import os
 import natsort
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_support.interrupts import Interrupts
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.sound.audio_convert import convert_audio_files, describe_error
+from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
 from tts_audiobook_tool.util import *
 from tts_audiobook_tool.constants import *
 
 class SoundConcatTranscodeUtil:
 
     @staticmethod
-    def ask_and_concat_audio_files():
+    def ask_and_concat_audio_files(*, dialog_type: FileDialogType) -> None:
 
         # TODO: need pseudo-menu
 
-        src_dir = ask.ask_dir_path("Enter directory of audio files:", "Select directory with audio files")
+        console_message = "Enter directory of audio files:"
+        dialog_title = "Select directory with audio files"
+        match dialog_type:
+            case FileDialogType.CONSOLE:
+                src_dir = ask.ask_console_path(console_message)
+            case FileDialogType.GUI:
+                src_dir = ask.ask_dir_path(console_message, dialog_title)
+            case FileDialogType.TUI:
+                src_dir = run_picker(PickerScreen(PickSpec.choose_directory(), title=dialog_title))
 
         if not src_dir:
             return
 
-        if not os.path.exists(src_dir):
+        if not os.path.isdir(src_dir):
             ask.ask_enter_to_continue("No such directory")
             return
 

@@ -1,5 +1,10 @@
+import os
+
+import pytest
+
 from tts_audiobook_tool import ask_phrase_groups
 from tts_audiobook_tool.app_types import SegmentationStrategy
+from tts_audiobook_tool.prefs import Prefs
 
 
 def test_get_from_std_in_segments_text_from_textual_app(monkeypatch) -> None:
@@ -54,3 +59,24 @@ def test_get_from_std_in_returns_empty_without_segmenting(monkeypatch) -> None:
         pysbd_language="en",
     ) == ([], "")
     assert segmentation_calls == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_get_from_text_file_rejects_fifo_without_opening_it(tmp_path, monkeypatch) -> None:
+    # A typed (or console-entered) FIFO exists but isn't a file; opening one
+    # with no writer would block the import indefinitely
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo)
+    errors: list[str] = []
+    monkeypatch.setattr(
+        "tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path",
+        staticmethod(lambda *args, **kwargs: str(fifo)),
+    )
+    monkeypatch.setattr(ask_phrase_groups.ask, "ask_error", errors.append)
+
+    result = ask_phrase_groups.get_from_text_file(
+        42, SegmentationStrategy.SENTENCE, pysbd_language="en", prefs=Prefs(),
+    )
+
+    assert result == ([], "", "")
+    assert errors == ["Not a regular file"]

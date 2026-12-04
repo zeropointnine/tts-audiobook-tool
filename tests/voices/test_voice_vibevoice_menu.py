@@ -12,6 +12,7 @@ from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
 from tts_audiobook_tool.menus.voice import voice_lora_items as lora_items
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice import voice_vibevoice_menu as menu
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_util import strip_ansi_codes
@@ -25,7 +26,7 @@ def make_state(dir_path: Path) -> State:
         Voice("voice-1.flac", "First."),
         Voice(loras={MODEL_ID: VoiceLora(ModelTarget.hf("vibevoice-community/klett"), 0.5)}),
     ])
-    return cast(State, SimpleNamespace(project=project))
+    return cast(State, SimpleNamespace(project=project, prefs=Prefs()))
 
 
 def labels_of(state, items) -> list[str]:

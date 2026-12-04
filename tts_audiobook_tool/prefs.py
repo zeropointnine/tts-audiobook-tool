@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from tts_audiobook_tool.app_support import path_norm
 from tts_audiobook_tool.app_support.JsonSaveUtil import JsonArtifactType, JsonSaveUtil
-from tts_audiobook_tool.app_types import Hint, Saveable, SttConfig, SttVariant
+from tts_audiobook_tool.app_types import FileDialogType, Hint, Saveable, SttConfig, SttVariant
 from tts_audiobook_tool.conversation.conversation_types import ChatInputMode
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.util import *
@@ -74,6 +74,7 @@ class Prefs(Saveable):
             import_limit_silence_enabled: bool = PREFS_DEFAULT_IMPORT_LIMIT_SILENCE_ENABLED,
             import_limit_silence_duration: float = PREFS_DEFAULT_IMPORT_LIMIT_SILENCE_DURATION,
             startup_version_code: int | None = None,
+            file_dialog_type: FileDialogType = FileDialogType.get_default(),
     ) -> None:
         self._project_dir = project_dir
         # Copied: the signature default is a shared mutable object, so
@@ -116,6 +117,7 @@ class Prefs(Saveable):
         self._chat_save_mic = chat_save_mic
         self._save_debug_files = save_debug_files
         self._save_gen_log = save_gen_log
+        self._file_dialog_type = file_dialog_type
         self._import_limit_silence_enabled = import_limit_silence_enabled
         self._import_limit_silence_duration = float(import_limit_silence_duration)
 
@@ -426,6 +428,13 @@ class Prefs(Saveable):
             save_gen_log = False
             dirty = True
 
+        # File dialog
+        default_file_dialog_type = FileDialogType.get_default()
+        file_dialog_type = FileDialogType.from_id(prefs_dict.get("file_dialog_type", default_file_dialog_type.id))
+        if file_dialog_type is None:
+            file_dialog_type = default_file_dialog_type
+            dirty = True
+
         # Voice sample import - limit silence gaps
         import_limit_silence_enabled = prefs_dict.get(
             "import_limit_silence_enabled", PREFS_DEFAULT_IMPORT_LIMIT_SILENCE_ENABLED
@@ -482,6 +491,7 @@ class Prefs(Saveable):
             chat_save_mic=chat_save_mic,
             save_debug_files=save_debug_files,
             save_gen_log=save_gen_log,
+            file_dialog_type=file_dialog_type,
             import_limit_silence_enabled=import_limit_silence_enabled,
             import_limit_silence_duration=import_limit_silence_duration,
             startup_version_code=startup_version_code,
@@ -507,6 +517,14 @@ class Prefs(Saveable):
     @project_dir.setter
     def project_dir(self, value: str):
         self._project_dir = value
+
+    @property
+    def file_dialog_type(self) -> FileDialogType:
+        return self._file_dialog_type
+
+    @file_dialog_type.setter
+    def file_dialog_type(self, value: FileDialogType) -> None:
+        self._file_dialog_type = value
 
     @property
     def save_debug_files(self) -> bool:
@@ -802,6 +820,7 @@ class Prefs(Saveable):
                 "chat_save_mic": self._chat_save_mic,
                 "save_debug_files": self._save_debug_files,
                 "save_gen_log": self._save_gen_log,
+                "file_dialog_type": self._file_dialog_type.id,
                 "import_limit_silence_enabled": self._import_limit_silence_enabled,
                 "import_limit_silence_duration": self._import_limit_silence_duration,
                 "startup_version_code": self._startup_version_code,

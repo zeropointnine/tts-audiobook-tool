@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,6 +12,7 @@ from tts_audiobook_tool.app_types import (
     BookSection,
     BookSegmentationSettings,
     ConcreteWord,
+    FileDialogType,
     SegmentationStrategy,
 )
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata
@@ -26,6 +28,8 @@ from tts_audiobook_tool.enhance.enhance_artifacts import (
     save_transcription,
 )
 from tts_audiobook_tool.prefs import Prefs
+from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
+from tts_audiobook_tool.textual.sound_picker_screen import SoundPickerScreen
 
 
 def make_book(source_kind: str = "plain_text") -> Book:
@@ -71,7 +75,7 @@ def test_select_audio_validates_then_saves_one_normalized_selection(tmp_path: Pa
     normalized.write_bytes(b"audio")
     state = make_state(old)
     saves: list[str] = []
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(selected))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(selected))
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
     monkeypatch.setattr(state.prefs, "save", lambda: saves.append(state.prefs.enhance_audio_path) or "")
@@ -80,6 +84,31 @@ def test_select_audio_validates_then_saves_one_normalized_selection(tmp_path: Pa
 
     assert state.prefs.enhance_audio_path == str(normalized)
     assert saves == [str(normalized)]
+
+
+def test_select_audio_keeps_a_symlinked_audio_path(tmp_path: Path, monkeypatch) -> None:
+    # The link is validated by its own suffix and the work files and output
+    # go beside it, rather than beside its (here suffixless) target elsewhere
+    target_dir = tmp_path / "store"
+    target_dir.mkdir()
+    (target_dir / "blob").write_bytes(b"audio")
+    link = tmp_path / "novel.mp3"
+    try:
+        os.symlink(target_dir / "blob", link)
+    except (OSError, NotImplementedError) as error:  # eg, Windows without the symlink privilege
+        pytest.skip(f"can't create symlinks: {error}")
+    state = make_state()
+    validated: list[Path] = []
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(link))
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda path: validated.append(path) or "")
+    monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
+    monkeypatch.setattr(state.prefs, "save", lambda: "")
+
+    enhance_flow.select_audio(state)
+
+    assert validated == [link]
+    assert state.prefs.enhance_audio_path == str(link)
+    assert state.prefs.last_enhanced_dir == str(tmp_path)
 
 
 @pytest.mark.parametrize("clear_first", [False, True])
@@ -97,7 +126,7 @@ def test_select_audio_preserves_existing_work_files(tmp_path: Path, monkeypatch,
     state = make_state(audio if clear_first else tmp_path / "other.mp3")
     monkeypatch.setattr(state.prefs, "save", lambda: "")
     monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args: False)
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(audio))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(audio))
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
     if clear_first:
@@ -120,7 +149,7 @@ def test_select_audio_notifies_when_parallel_output_already_exists(tmp_path: Pat
     state = make_state(audio)
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(audio))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(audio))
     monkeypatch.setattr(
         enhance_flow.hints, "show_hint", lambda hint, **kwargs: shown.append((hint, kwargs.get("and_prompt")))
     )
@@ -144,7 +173,7 @@ def test_select_audio_save_failure_restores_previous_selection(tmp_path: Path, m
     selected.write_bytes(b"audio")
     state = make_state(old)
     errors: list[str] = []
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(selected))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(selected))
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
     monkeypatch.setattr(state.prefs, "save", lambda: "disk full")
@@ -168,7 +197,7 @@ def test_select_text_atomically_replaces_book_then_invalidates_timed_cache(tmp_p
     replacement.title = "Replacement"
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(source))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(source))
     monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "import_source_book", lambda *_args: replacement)
     monkeypatch.setattr(state.prefs, "save", lambda: "")
@@ -196,7 +225,7 @@ def test_failed_book_save_preserves_old_book_and_timed_cache(tmp_path: Path, mon
     errors: list[str] = []
     monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
     monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *_args, **_kwargs: str(source))
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(source))
     monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "import_source_book", lambda *_args: make_book())
     monkeypatch.setattr(state.prefs, "save", lambda: "")
@@ -208,6 +237,60 @@ def test_failed_book_save_preserves_old_book_and_timed_cache(tmp_path: Path, mon
     assert artifacts.book_path.read_bytes() == original
     assert artifacts.timed_phrases_path.exists()
     assert errors == ["disk full"]
+
+
+@pytest.mark.parametrize("dialog_type", list(FileDialogType))
+@pytest.mark.parametrize("which", ["audio", "text"])
+def test_path_prompts_follow_file_dialog_preference(
+        tmp_path: Path, monkeypatch, dialog_type: FileDialogType, which: str,
+) -> None:
+    # Each preference opens only its own UI; the Textual picker and tkinter dialog
+    # get the prompt's file filters and start in the remembered directory
+    state, _artifacts = prepare(tmp_path)
+    state.prefs.file_dialog_type = dialog_type
+    state.prefs.last_enhanced_dir = str(tmp_path)
+    state.prefs.last_text_dir = str(tmp_path)
+    calls: dict[str, object] = {}
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda picker: calls.setdefault("tui", picker) and "")
+    monkeypatch.setattr(enhance_flow.ask, "ask_console_path", lambda *a, **kw: calls.setdefault("console", (a, kw)) and "")
+    monkeypatch.setattr(enhance_flow.ask, "ask_file_path", lambda *a, **kw: calls.setdefault("gui", (a, kw)) and "")
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
+    monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", lambda *_args, **_kwargs: None)
+
+    if which == "audio":
+        enhance_flow.select_audio(state)
+        picker_class, filters, filetypes = SoundPickerScreen, enhance_flow.AUDIO_FILTERS, enhance_flow.AUDIO_FILETYPES
+        console_message, title = "Enter source audiobook file path: ", "Select audiobook file"
+    else:
+        enhance_flow.select_text(state)
+        picker_class, filters, filetypes = PickerScreen, enhance_flow.TEXT_FILTERS, enhance_flow.TEXT_FILETYPES
+        console_message, title = "Enter text or EPUB file path: ", "Select text or EPUB file"
+
+    expected = {FileDialogType.TUI: "tui", FileDialogType.CONSOLE: "console", FileDialogType.GUI: "gui"}
+    assert list(calls) == [expected[dialog_type]]
+    if dialog_type is FileDialogType.TUI:
+        picker = calls["tui"]
+        assert type(picker) is picker_class
+        assert picker.spec == PickSpec.choose_file(filters=filters)  # type: ignore[attr-defined]
+        assert picker.dialog_title == title  # type: ignore[attr-defined]
+        assert picker._location == tmp_path.absolute()  # type: ignore[attr-defined]
+    elif dialog_type is FileDialogType.CONSOLE:
+        assert calls["console"] == ((console_message,), {})
+    else:
+        args, kwargs = calls["gui"]  # type: ignore[misc]
+        assert args == (console_message, title)
+        assert kwargs == {"filetypes": filetypes, "initialdir": str(tmp_path)}
+
+
+@pytest.mark.parametrize("which", ["audio", "text"])
+def test_picker_filters_match_suffixes_case_insensitively(which: str) -> None:
+    # The default filter lists exactly the accepted suffixes, in any case
+    if which == "audio":
+        default, accepted = enhance_flow.AUDIO_FILTERS[0], enhance_flow.SUPPORTED_AUDIO_SUFFIXES
+    else:
+        default, accepted = enhance_flow.TEXT_FILTERS[0], {".txt", ".epub"}
+    assert all(default(Path(f"book{suffix.upper()}")) for suffix in accepted)
+    assert not default(Path("book.wav" if which == "text" else "book.txt"))
 
 
 def test_transcription_heading_has_exactly_one_blank_line_before_progress(

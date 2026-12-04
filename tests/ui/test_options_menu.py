@@ -3,7 +3,7 @@ from typing import cast
 
 import pytest
 
-from tts_audiobook_tool.app_types import SttConfig, SttVariant
+from tts_audiobook_tool.app_types import FileDialogType, SttConfig, SttVariant
 from tts_audiobook_tool.app_support.remote_tts_discovery import (
     RemoteTtsDiscovery, RemoteTtsIssue, RemoteTtsSnapshot,
 )
@@ -80,6 +80,7 @@ def test_options_refresh_item_is_remote_only_and_uses_latest_snapshot(monkeypatc
         project=SimpleNamespace(get_tts_model_type=lambda: TtsModelType.require_by_id("none")),
         prefs=SimpleNamespace(
             aac_bitrate="128k", save_gen_log=False, save_debug_files=False, import_limit_silence_enabled=False,
+            file_dialog_type=FileDialogType.TUI,
             remote_tts_url="http://remote.example:8111", llm_url="",
         ),
     ))
@@ -126,6 +127,7 @@ def test_remote_options_refreshes_before_rendering_on_each_entry(monkeypatch, se
         project=SimpleNamespace(get_tts_model_type=lambda: TtsModelType.require_by_id("none")),
         prefs=SimpleNamespace(
             aac_bitrate="128k", save_gen_log=False, save_debug_files=False, import_limit_silence_enabled=False,
+            file_dialog_type=FileDialogType.TUI,
             remote_tts_url="http://server.test", llm_url="",
         ),
     ))
@@ -219,6 +221,7 @@ def capture_options_items(monkeypatch, *, remote_mode, model_id, use_mlx_whisper
         project=SimpleNamespace(get_tts_model_type=lambda: TtsModelType.require_by_id(model_id)),
         prefs=SimpleNamespace(
             aac_bitrate="128k", save_gen_log=False, save_debug_files=False, import_limit_silence_enabled=False,
+            file_dialog_type=FileDialogType.TUI,
             remote_tts_url="http://127.0.0.1:8080", llm_url="",
             stt_variant=SttVariant.get_default(), stt_config=SttConfig.CUDA_FLOAT16,
             tts_force_cpu=False,
@@ -268,7 +271,7 @@ def test_remote_options_groups_about_before_local_controls(monkeypatch, model_id
         assert labels[local_start].startswith("Whisper model (currently: ")
         assert labels[local_start + 1].startswith("Whisper device (currently: CUDA, float16")
     assert labels[various_start - 1] == "Unload local models"
-    assert items[various_start].superlabel == "Various"
+    assert items[various_start].superlabel == "Various options"
     assert labels[various_start].startswith("LLM settings")
     assert all(not item.hotkey for item in items)
 
@@ -297,7 +300,7 @@ def test_local_options_order(monkeypatch, model_id, has_gpu, use_mlx_whisper):
     model_labels.append("Unload models")
     various_start = model_start + len(model_labels)
     assert labels[model_start:various_start] == model_labels
-    assert items[various_start].superlabel == "Various"
+    assert items[various_start].superlabel == "Various options"
     assert all(not item.hotkey for item in items)
     assert not any("Server URL" in label or "Refresh server info" in label for label in labels)
 
@@ -334,6 +337,40 @@ def test_options_menu_assigns_sequential_hotkeys_in_display_order(monkeypatch, r
     assert rendered_items == [
         f"  [{hotkey.upper()}] {label}" for hotkey, label in zip(expected_hotkeys, labels)
     ]
+
+    # Program preferences is the last section, with the hint reset last.
+    preferences_start = output.index("  Program preferences")
+    assert [line for line in output[preferences_start + 1:] if line.strip()] == rendered_items[-4:]
+    assert labels[-4].startswith("File dialogs (currently: ")
+    assert labels[-3].startswith("Save log files")
+    assert labels[-2].startswith("Save debug files")
+    assert labels[-1] == "Reset contextual hints"
+
+
+def test_file_dialog_item_opens_submenu_and_saves_selection(monkeypatch, prefs_path):
+    # Select a submenu item through MenuUtil and verify the new value survives reloading.
+    state, items = capture_options_items(monkeypatch, remote_mode=False, model_id="none")
+    state.prefs = Prefs()
+    monkeypatch.setattr(options_menu, "print_feedback", lambda *args: None)
+
+    def select_gui(*, state, heading, items, **kwargs):
+        assert heading == "File dialogs"
+        assert kwargs["subheading"].splitlines() == [
+            "Choose the interface type for file/folder dialogs",
+            "(eg, for selecting sound clips or other files or folders)",
+        ]
+        assert [item.data for item in items] == list(FileDialogType)
+        labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in items]
+        assert labels == ["Terminal UI dialog (default) (selected)", "System dialog", "Text input"]
+        gui_item = items[1]
+        gui_item.handler(state, gui_item)
+
+    monkeypatch.setattr(MenuUtil, "menu", select_gui)
+    file_dialog = items[-4]
+    file_dialog.handler(state, file_dialog)
+
+    assert Prefs.load().file_dialog_type is FileDialogType.GUI
+    assert FileDialogType.GUI.label in get_string_from(state, file_dialog.label)
 
 
 @pytest.mark.parametrize("value", [

@@ -22,7 +22,7 @@ class TestEpubMenuUtil(unittest.TestCase):
                 file.write("stub")
             prefs = Prefs()
 
-            with patch("tts_audiobook_tool.ask.ask_file_path", return_value=epub_path):
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=epub_path):
                 path = EpubMenuUtil.ask_epub_path(prefs)
 
             self.assertEqual(path, epub_path)
@@ -31,12 +31,27 @@ class TestEpubMenuUtil(unittest.TestCase):
     def test_ask_epub_path_rejects_missing_file(self):
         prefs = Prefs()
 
-        with patch("tts_audiobook_tool.ask.ask_file_path", return_value="/missing/book.epub"), \
+        with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value="/missing/book.epub"), \
                 patch("tts_audiobook_tool.ask.ask_error") as ask_error:
             path = EpubMenuUtil.ask_epub_path(prefs)
 
         self.assertEqual(path, "")
         ask_error.assert_called_once_with("No such file")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
+    def test_ask_epub_path_rejects_fifo(self):
+        # Exists but isn't a file: reading a FIFO with no writer would block the import
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fifo_path = os.path.join(temp_dir, "book.epub")
+            os.mkfifo(fifo_path)
+            prefs = Prefs()
+
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=fifo_path), \
+                    patch("tts_audiobook_tool.ask.ask_error") as ask_error:
+                path = EpubMenuUtil.ask_epub_path(prefs)
+
+        self.assertEqual(path, "")
+        ask_error.assert_called_once_with("Not a regular file")
 
     def test_ask_epub_path_rejects_non_epub_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -45,7 +60,7 @@ class TestEpubMenuUtil(unittest.TestCase):
                 file.write("stub")
             prefs = Prefs()
 
-            with patch("tts_audiobook_tool.ask.ask_file_path", return_value=text_path), \
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=text_path), \
                     patch("tts_audiobook_tool.ask.ask_error") as ask_error:
                 path = EpubMenuUtil.ask_epub_path(prefs)
 
@@ -148,7 +163,7 @@ class TestEpubMenuUtil(unittest.TestCase):
             real_existed = real_prefs_file.exists()
             real_content = real_prefs_file.read_text(encoding="utf-8") if real_existed else None
 
-            with patch("tts_audiobook_tool.ask.ask_file_path", return_value=epub_path):
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=epub_path):
                 EpubMenuUtil.ask_epub_path(prefs)
 
             # Real user prefs file must be untouched

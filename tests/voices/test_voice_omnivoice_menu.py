@@ -5,6 +5,7 @@ from typing import cast
 
 import pytest
 
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.model_target import ModelTarget
 from tts_audiobook_tool.app_types.voice import Voice, VoiceLora
 from tts_audiobook_tool.menus.menu_util import get_string_from
@@ -12,6 +13,7 @@ from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
 from tts_audiobook_tool.menus.voice import voice_lora_items as lora_items
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice import voice_omnivoice_menu as menu
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_util import strip_ansi_codes
@@ -25,7 +27,7 @@ def make_state(dir_path: Path) -> State:
         Voice("voice-1.flac", "First."),
         Voice(loras={MODEL_ID: VoiceLora(ModelTarget.hf("owner/second-speaker"), 0.5)}),
     ])
-    return cast(State, SimpleNamespace(project=project))
+    return cast(State, SimpleNamespace(project=project, prefs=Prefs(file_dialog_type=FileDialogType.GUI)))
 
 
 def labels_of(state, items) -> list[str]:
@@ -69,6 +71,7 @@ def test_omnivoice_menu_wires_per_voice_lora_controls(monkeypatch, tmp_path):
 
     extra[0].handler(state, extra[0])
     assert asked["current_target"] == ModelTarget.hf("owner/second-speaker")
+    assert asked["dialog_type"] is FileDialogType.GUI
     assert asked["spec"].local_file_markers == ["adapter_config.json", "adapter_model.safetensors"]
     assert "OmniVoice LoRA" in asked["spec"].subject
     asked["callback"](state.project, ModelTarget.hf("new-lora"))

@@ -130,8 +130,23 @@ PLAYER_URL = "https://zeropointnine.github.io/tts-audiobook-tool/browser_player/
 SPACE_BREAK_SOUND_EFFECT_PATH = os.path.join(package_dir, ASSETS_DIR_NAME, "card_flip.wav")
 SECTION_BREAK_SOUND_EFFECT_PATH = os.path.join(package_dir, ASSETS_DIR_NAME, "page_turn.wav")
 
+# Label of the unfiltered file type choice in the file pickers (tkinter and Textual)
+ALL_FILES_LABEL = "All files"
+
+# Label of the general-purpose sound file type choice in the file pickers (tkinter and Textual)
+SOUND_FILES_LABEL = "Sound files"
+
+# Suffixes listed under SOUND_FILES_LABEL: the typical suffixes of audio files the app can
+# decode (`SoundFileUtil.load`) that Mutagen also recognizes (`SoundFileUtil.is_valid_sound_file`).
+# Other decodable files are reachable with ALL_FILES_LABEL.
+SOUND_FILE_SUFFIXES = (
+    ".wav", ".flac", ".mp3", ".aac", ".m4a", ".m4b", ".ogg", ".opus", ".aiff", ".aif", ".wma"
+)
+
 # Tk filetypes globs are space-separated, not comma-separated
-FILE_REQUESTOR_SOUND_TYPES = [('Sound files', '*.wav *.flac *.mp3 *.aac *.m4a *.ogg'), ('All files', '*.*')]
+FILE_REQUESTOR_SOUND_TYPES = [
+    (SOUND_FILES_LABEL, " ".join(f"*{suffix}" for suffix in SOUND_FILE_SUFFIXES)), (ALL_FILES_LABEL, '*.*')
+]
 
 # App uses this format for file names of audio fragments.
 # Example file name: "[00001] [0123456789ABCDEF] [my_voice] [any_other_bracketed_tags] Hello_world.flac"

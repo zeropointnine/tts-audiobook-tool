@@ -212,8 +212,13 @@ class ProjectLoadUtil:
     def is_valid_project_dir(project_dir: str) -> str:
         if not os.path.exists(project_dir):
             return f"Doesn't exist: {project_dir}"
+        if not os.path.isdir(project_dir):
+            return f"Not a directory: {project_dir}"
 
-        items = os.listdir(project_dir)
+        try:
+            items = os.listdir(project_dir)
+        except OSError as e:
+            return f"Couldn't read directory: {project_dir} ({e.strerror or e})"
         if not items:
             return ""
         if PROJECT_JSON_FILE_NAME in items:

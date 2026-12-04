@@ -1,5 +1,7 @@
+from enum import Enum
+
 from tts_audiobook_tool.app_support import app_text, hints
-from tts_audiobook_tool.app_types import SegmentationStrategy
+from tts_audiobook_tool.app_types import FileDialogType, SegmentationStrategy
 from tts_audiobook_tool.constants_config import PROJECT_DEFAULT_SEGMENTATION_STRATEGY
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.constants_hints import *
@@ -21,12 +23,38 @@ from tts_audiobook_tool.textual.content_textual_app import (
     EditorSaved,
     run_content_textual_app,
 )
+from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
+from tts_audiobook_tool.textual.picker_app import run_picker
 from tts_audiobook_tool.textual.text_editor import TextEditor
 from tts_audiobook_tool.textual.word_substitutions_app import WordSubstitutionsApp
 from tts_audiobook_tool.tts import Tts
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 from tts_audiobook_tool.util import *
 from tts_audiobook_tool.constants import *
+
+
+class ImportFileType(Enum):
+    """The kinds of source file the app imports text from."""
+    EPUB = "epub"
+    TEXT = "text"
+
+
+def _filters(name: str, *suffixes: str) -> Filters:
+    """`name` lists files with the given suffixes (case-insensitive) first; "All files" is the fallback."""
+    return Filters(
+        (name, lambda path: path.suffix.lower() in suffixes),
+        (ALL_FILES_LABEL, lambda _path: True),
+    )
+
+
+_FILE_FORMATS = {
+    ImportFileType.EPUB: ("EPUB files", ".epub"),
+    ImportFileType.TEXT: ("Text files", ".txt"),
+}
+IMPORT_FILTERS: dict[ImportFileType, Filters] = {
+    file_type: _filters(label, suffix) for file_type, (label, suffix) in _FILE_FORMATS.items()
+}
+
 
 class TextMenu:
 
@@ -100,6 +128,28 @@ class TextMenu:
             state, make_heading, make_items,
             hint=HINT_LINE_BREAKS, breadcrumb="Text"
         )
+
+    @staticmethod
+    def ask_import_file_path(
+            file_type: ImportFileType,
+            console_message: str,
+            dialog_title: str,
+            initialdir: str = "",
+            *,
+            dialog_type: FileDialogType,
+    ) -> str:
+        """Return a normalized path to a file to import (EPUB or text), or empty on cancel."""
+        if dialog_type is FileDialogType.CONSOLE:
+            return ask.ask_console_path(console_message)
+        if dialog_type is FileDialogType.GUI:
+            label, suffix = _FILE_FORMATS[file_type]
+            return ask.ask_file_path(
+                console_message, dialog_title, filetypes=[(label, f"*{suffix}"), (ALL_FILES_LABEL, "*")],
+                initialdir=initialdir,
+            )
+
+        spec = PickSpec.choose_file(filters=IMPORT_FILTERS[file_type])
+        return run_picker(PickerScreen(spec, initialdir, title=dialog_title))
 
     @staticmethod
     def make_book_title_label(state: State) -> str:

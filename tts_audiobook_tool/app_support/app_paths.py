@@ -17,6 +17,19 @@ def get_app_user_dir() -> str:
     return dir
 
 
+def get_default_dialog_dir() -> str:
+    """
+    Where a file or directory prompt starts when nothing better is known (no
+    remembered directory or project): the user's home directory. Not the cwd,
+    which launch.py sets to the app's install directory.
+    Empty if the home directory can't be determined.
+    """
+    try:
+        return str(Path.home())
+    except RuntimeError:
+        return ""
+
+
 def get_chromium_user_data_dir() -> str:
     return os.path.join(get_app_user_dir(), CHROME_USER_DATA_DIR_NAME)
 

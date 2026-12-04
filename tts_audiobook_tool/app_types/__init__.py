@@ -38,6 +38,28 @@ class SingletonBase:
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
 
+class FileDialogType(tuple[str, str], Enum):
+    TUI = "tui", "Terminal UI dialog"
+    GUI = "gui", "System dialog"
+    CONSOLE = "console", "Text input"
+
+    @property
+    def id(self) -> str:
+        return self.value[0]
+
+    @property
+    def label(self) -> str:
+        return self.value[1]
+
+    @staticmethod
+    def get_default() -> FileDialogType:
+        return FileDialogType.TUI
+
+    @staticmethod
+    def from_id(value: object) -> FileDialogType | None:
+        return next((item for item in FileDialogType if item.id == value), None)
+
+
 class Saveable(Protocol):
     """
     An object that can save its own data (`Project`, `Prefs`)
