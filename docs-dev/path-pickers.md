@@ -70,7 +70,8 @@ Enter in the path input, or the select button, runs `decide()`. Empty (or whites
 - `MUST_EXIST` rejects missing paths. Other modes accept a missing path whose parent directory exists.
 - `MUST_NOT_EXIST` rejects existing paths. `new_file()` asks for a second confirmation before returning an existing file. Editing the input or navigating cancels that confirmation.
 - `default_suffix` is appended to a typed file name that has no suffix and doesn't exist.
-- Text no path can hold (eg, a pasted NUL, for which Python raises `ValueError`) is rejected in every mode ("The path contains an invalid character"), rather than raising out of the picker.
+- Directory modes reject a directory that can't be listed and entered (no read or search permission, eg `chmod 000`; "The directory can't be opened (permission denied)"): the picker shows it empty, and the caller couldn't use it either. It can still be navigated into, which shows "Permission error" and a `..` row that leads back up. Write permission is left to the caller's `validate`, since some directory pickers only read.
+- Text no path can hold (eg, a pasted NUL, for which Python raises `ValueError`) is rejected in every mode ("The path contains an invalid character"), rather than raising out of the picker. So is a path the OS won't look up for another reason, with its short reason (eg "File name too long", for a name over 255 bytes on Linux), since the "Selects:" line runs `decide()` on every keystroke.
 
 A start location that doesn't exist (eg, a deleted project) falls back to its nearest existing ancestor.
 

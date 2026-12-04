@@ -1,6 +1,8 @@
 """Behaviour of the vendored fspicker screen and path completion."""
 import asyncio
+import errno
 import os
+import sys
 import threading
 from collections.abc import Iterable
 from pathlib import Path
@@ -761,6 +763,65 @@ def test_superseded_scan_publishes_nothing(tmp_path: Path, monkeypatch) -> None:
             await pilot.pause(0.1)
             assert _names(nav) == ["..", "new.txt"]
             assert [entry.location.name for entry in nav._entries] == ["new.txt"]
+
+    run(exercise())
+
+
+# --- A directory that can't be entered
+
+@pytest.fixture
+def locked(tmp_path: Path) -> Iterable[Path]:
+    """tmp_path/locked, with no permissions at all (`chmod 000`)."""
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("needs POSIX permissions, enforced (not root)")
+    path = tmp_path / "locked"
+    path.mkdir()
+    path.chmod(0)
+    yield path
+    path.chmod(0o700)
+
+
+def test_locked_directory_shows_error_and_can_be_left(locked: Path) -> None:
+    # Opening it used to crash the picker: the `..` row's size and time were
+    # read with stat(), which needs search permission on the directory shown.
+    # Now: a permission error, a `..` row that still leads back up, and Select
+    # refuses it rather than returning a directory nothing can be read from
+    parent = locked.parent
+    app = _Host(PickerScreen(PickSpec.choose_directory(), parent))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, parent)
+            await _highlight(pilot, nav, "locked")
+            await pilot.press("enter")
+            await _loaded(pilot, nav, locked)
+            await wait_until(pilot, lambda: _error(app.dialog) == "Permission error", what="listing error")
+            assert _names(nav) == [".."]
+            await _press_select(pilot, app.dialog)
+            assert _error(app.dialog) == "The directory can't be opened (permission denied)"
+            assert app.result is _UNSET
+            await _highlight(pilot, nav, "..")
+            await pilot.press("enter")
+            await _loaded(pilot, nav, parent)
+            assert app.result is _UNSET
+
+    run(exercise())
+
+
+def test_too_long_name_shows_error_without_closing(tmp_path: Path) -> None:
+    # A name over the filesystem's limit (255 bytes on Linux) used to raise
+    # ENAMETOOLONG out of the live "Selects:" line on the keystroke that made it
+    if sys.platform == "win32":
+        pytest.skip("Windows has its own name-length limits and errors")
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            await _submit(pilot, app.dialog, "a" * 256)
+            await wait_until(pilot, lambda: _error(app.dialog) == os.strerror(errno.ENAMETOOLONG))
+            assert app.result is _UNSET
 
     run(exercise())
 

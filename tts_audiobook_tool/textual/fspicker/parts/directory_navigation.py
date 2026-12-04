@@ -30,7 +30,7 @@ from textual.worker import get_current_worker
 
 ##############################################################################
 # Local imports.
-from ..icons import Icons
+from ..icons import DEFAULT_FOLDER_ICON, Icons
 from ..path_filters import Filter
 from ..path_maker import MakePath
 from ..pick_spec import absolute_path
@@ -94,7 +94,7 @@ class DirectoryEntry(Option):
         """
         try:
             mtime = location.stat().st_mtime
-        except FileNotFoundError:
+        except OSError:  # eg, deleted since listed, or no search permission on its directory
             mtime = 0
         try:
             mdatetime = datetime.fromtimestamp(int(mtime))
@@ -119,7 +119,7 @@ class DirectoryEntry(Option):
         """
         try:
             entry_size = location.stat().st_size
-        except FileNotFoundError:
+        except OSError:  # as for `_mtime`
             entry_size = 0
         # TODO: format well for a file browser.
         return str(entry_size)
@@ -175,14 +175,20 @@ class DirectoryEntry(Option):
             style=self._style(self._styles.time, location),
         )
         prompt.add_column(no_wrap=True, width=1)
-        prompt.add_row(
-            "",
-            Icons.best_for(location),
-            self._name(location),
-            self._size(location),
-            self._mtime(location),
-            "",
-        )
+        if location.name == "..":
+            # Always a directory, and nothing in it worth a size or time; not
+            # asked of the OS, which can't answer when the directory shown
+            # can't be entered (eg, `chmod 000`)
+            prompt.add_row("", DEFAULT_FOLDER_ICON, self._name(location), "", "", "")
+        else:
+            prompt.add_row(
+                "",
+                Icons.best_for(location),
+                self._name(location),
+                self._size(location),
+                self._mtime(location),
+                "",
+            )
         return prompt
 
 
@@ -567,8 +573,9 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         event.stop()
         if not isinstance(event.option, DirectoryEntry):
             return  # The scanning placeholder
-        # If the user has selected a directory...
-        if is_dir(event.option.location):
+        # If the user has selected a directory (".." always is, even where it
+        # can't be checked: from a directory that can't be entered)...
+        if event.option.location.name == ".." or is_dir(event.option.location):
             if self._open_directory:
                 # ...we do navigation and don't post anything from here.
                 # (".." included: the setter removes it as text, not following links)

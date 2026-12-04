@@ -1,6 +1,8 @@
 """The picker's mode table: `PickSpec` and `decide()`, without any UI."""
+import errno
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -167,6 +169,44 @@ def test_nul_is_rejected_not_raised(tree: Path, spec: PickSpec, typed: str) -> N
     # No path may contain NUL; Python raises ValueError for one, which must
     # become an in-dialog error rather than escape and close the picker
     assert _button(spec, typed, tree) == Reject(Errors.INVALID_CHARACTER)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has its own name-length limits and errors")
+@pytest.mark.parametrize("spec", [
+    PickSpec.choose_file(), PickSpec.new_file(default_suffix=".m4b"), PickSpec.choose_directory(), PickSpec.new_directory(),
+])
+def test_too_long_name_is_rejected_not_raised(tree: Path, spec: PickSpec) -> None:
+    # The OS refuses even to look up a name over 255 bytes (ENAMETOOLONG);
+    # its short reason shows, without the path, rather than closing the picker
+    reason = os.strerror(errno.ENAMETOOLONG)
+    assert _button(spec, "a" * 256, tree) == Reject(reason)
+    assert _enter(spec, "a" * 256, tree) == Reject(reason)
+    if spec.default_suffix:
+        # A name within the limit as typed can exceed it with the suffix added
+        assert _enter(spec, "a" * 253, tree) == Reject(reason)
+
+
+@pytest.fixture
+def locked_sub(tree: Path, request) -> Iterator[Path]:
+    """tree/sub with only the permissions given by the test's `mode` parameter."""
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("needs POSIX permissions, enforced (not root)")
+    sub = tree / "sub"
+    sub.chmod(request.param)
+    yield sub
+    sub.chmod(0o700)
+
+
+@pytest.mark.parametrize("locked_sub", [0o000, 0o300, 0o600], indirect=True, ids=["none", "no-read", "no-search"])
+@pytest.mark.parametrize("spec", [PickSpec.choose_directory(), PickSpec.new_directory()])
+def test_directory_that_cannot_be_opened_is_not_chosen(tree: Path, locked_sub: Path, spec: PickSpec) -> None:
+    # The picker can't list it (or its entries), and the caller couldn't use
+    # it either; it can still be opened in the list, to see why
+    refused = Reject(Errors.DIRECTORY_INACCESSIBLE)
+    assert _enter(spec, "", locked_sub) == refused
+    assert _button(spec, "sub", tree) == refused
+    assert _enter(spec, "sub", tree) == Navigate(locked_sub)
+    assert _enter(spec, "", tree) == Choose(tree)  # its parent is unaffected
 
 
 def test_whitespace_only_counts_as_empty(tree: Path) -> None:

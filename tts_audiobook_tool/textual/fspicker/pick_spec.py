@@ -193,6 +193,7 @@ class Errors:
     NOT_A_DIRECTORY = "Not a directory"
     DIRECTORY_MUST_EXIST = "The directory must exist"
     DIRECTORY_EXISTS = "The directory already exists"
+    DIRECTORY_INACCESSIBLE = "The directory can't be opened (permission denied)"
     PARENT_MUST_EXIST = "The parent directory must exist"
     BROKEN_LINK = "That name is a broken link"
     INVALID_CHARACTER = "The path contains an invalid character"
@@ -291,6 +292,10 @@ def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> D
         return _decide(spec, target, current, from_button=from_button)
     except PermissionError:
         return Reject(Errors.PERMISSION)
+    except OSError as error:
+        # Anything else the OS refuses to answer about (eg, ENAMETOOLONG for
+        # a name over 255 bytes on Linux): its short reason, without the path
+        return Reject(error.strerror or str(error))
     except ValueError:
         return Reject(Errors.INVALID_CHARACTER)
 
@@ -306,6 +311,8 @@ def _decide(spec: PickSpec, target: Path, current: Path, *, from_button: bool) -
             return Reject(Errors.FILE_REQUIRED)
         if spec.existence is Existence.MUST_NOT_EXIST:
             return Reject(Errors.DIRECTORY_EXISTS)
+        if not _can_open_directory(target):
+            return Reject(Errors.DIRECTORY_INACCESSIBLE)
         # The directory shown, typed in another case, is picked as shown
         return Choose(current if is_current else target)
 
@@ -333,3 +340,21 @@ def _decide(spec: PickSpec, target: Path, current: Path, *, from_button: bool) -
     if not target.parent.is_dir():
         return Reject(Errors.PARENT_MUST_EXIST)
     return Choose(target)
+
+
+def _can_open_directory(directory: Path) -> bool:
+    """Can `directory` be listed and entered (eg, not `chmod 000`)?
+
+    The picker shows such a directory empty, with a permission error, and the
+    caller couldn't use it either. Whether it is writable is left to the
+    caller (eg, a `validate` callback), since some pickers only read.
+
+    Raises `OSError` for failures other than permissions.
+    """
+    try:
+        with os.scandir(directory):  # Listing: read permission (Windows: the ACL)
+            pass
+    except PermissionError:
+        return False
+    # Entering: search permission (always granted on Windows, where it isn't a separate right)
+    return os.access(directory, os.X_OK)
