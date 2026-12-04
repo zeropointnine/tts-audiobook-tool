@@ -352,22 +352,25 @@ def test_click_on_existing_directory_in_create_mode_leaves_input_alone(tmp_path:
     run(exercise())
 
 
-def test_click_on_tilde_named_file_fills_a_path_anchored_here(tmp_path: Path) -> None:
-    # A name starting with "~" would be read as a home directory, so it's filled as "./~name"
-    (tmp_path / "~notes.txt").write_text("x")
+@pytest.mark.parametrize("name", ["~notes.txt", "'notes.txt'"])
+def test_click_on_specially_read_name_fills_a_path_anchored_here(tmp_path: Path, name: str) -> None:
+    # Typed, a name starting with "~" would be read as a home directory, and
+    # one wrapped in quotes would lose them, so either is filled as "./name"
+    (tmp_path / name).write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
     app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
 
     async def exercise() -> None:
         async with app.run_test() as pilot:
             nav = app.dialog.navigation
             await _loaded(pilot, nav, tmp_path)
-            await pilot.click(nav, offset=_row_offset(nav, "~notes.txt"))
-            await wait_until(pilot, lambda: app.dialog.path_input.value.endswith("~notes.txt"), what="fill")
+            await pilot.click(nav, offset=_row_offset(nav, name))
+            await wait_until(pilot, lambda: app.dialog.path_input.value == f".{os.sep}{name}", what="fill")
             await _press_select(pilot, app.dialog)
             await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
 
     run(exercise())
-    assert app.result == (tmp_path / "~notes.txt").resolve()
+    assert app.result == (tmp_path / name).resolve()
 
 
 def test_enter_on_listed_existing_file_asks_before_replacing(tmp_path: Path) -> None:
@@ -913,6 +916,35 @@ def test_safe_tests_answer_their_fallback_for_any_os_error(tmp_path: Path, monke
 
 
 # --- SuggestPath
+
+def test_navigating_drops_suggestion_from_previous_directory(tmp_path: Path) -> None:
+    # Input recomputes its suggestion only when its text changes, so a completion
+    # made against the old directory must not survive navigation for Right to accept.
+    # Moving the location while the input keeps focus is the case Textual's own
+    # clear-on-focus doesn't cover.
+    (tmp_path / "audio.wav").write_bytes(b"")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "audio-other.wav").write_bytes(b"")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            field = app.dialog.path_input
+            await _loaded(pilot, nav, tmp_path)
+            field.focus()
+            await pilot.press("a", "u", "d")
+            await wait_until(pilot, lambda: field._suggestion == "audio.wav", what="first suggestion")
+            nav.location = sub
+            await _loaded(pilot, nav, sub)
+            assert field.has_focus
+            await pilot.press("right")
+            await pilot.pause()
+            assert field.value == "aud"
+
+    run(exercise())
+
 
 def _suggest(suggester: SuggestPath, value: str) -> str | None:
     return asyncio.run(suggester.get_suggestion(value))

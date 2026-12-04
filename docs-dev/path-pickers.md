@@ -62,10 +62,10 @@ The highlighted directory-list entry is mirrored in the reactive `PickerScreen.h
 
 ## Confirm rules
 
-Enter in the path input, or the select button, runs `decide()`. Empty (or whitespace-only) input means the directory shown, except that Enter on it in a file picker does nothing.
+Enter in the path input, or the select button, runs `decide()`. Empty (or whitespace-only) input means the directory shown, except that Enter on it in a file picker does nothing. One pair of matching outer quotes is dropped first, as the console path prompt does, since a pasted path often has them (Windows "Copy as path", a path dropped on a Linux terminal); a name that really is wrapped in quotes can't be typed, but a list click fills it in as `./name`.
 
 - A typed directory other than the one shown is navigated to. In directory modes, the select button chooses it directly instead.
-- File modes reject a directory ("A file must be chosen"). Directory modes reject a file ("Not a directory").
+- File modes reject a directory ("A file must be chosen"), and anything else the list doesn't show, such as a FIFO, socket or device ("Not a regular file"): opening a FIFO with no writer blocks, and a device such as `/dev/zero` never ends. Directory modes reject a file ("Not a directory").
 - A broken (dangling) link is rejected in every mode ("That name is a broken link"): picking it would not name an existing entry, and writing or creating through it would put the result at the link's target, somewhere else.
 - `MUST_EXIST` rejects missing paths. Other modes accept a missing path whose parent directory exists.
 - `MUST_NOT_EXIST` rejects existing paths. `new_file()` asks for a second confirmation before returning an existing file. Editing the input or navigating cancels that confirmation.

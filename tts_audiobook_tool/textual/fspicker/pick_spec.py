@@ -191,6 +191,7 @@ class Errors:
     FILE_MUST_EXIST = "The file must exist"
     FILE_EXISTS = "The file already exists"
     NOT_A_DIRECTORY = "Not a directory"
+    NOT_A_FILE = "Not a regular file"
     DIRECTORY_MUST_EXIST = "The directory must exist"
     DIRECTORY_EXISTS = "The directory already exists"
     DIRECTORY_INACCESSIBLE = "The directory can't be opened (permission denied)"
@@ -260,16 +261,31 @@ def same_location(a: Path, b: Path) -> bool:
     return os.path.normcase(a) == os.path.normcase(b)
 
 
+def strip_outer_quotes(typed: str) -> str:
+    """`typed` without one pair of matching outer quotes, as a pasted path often has.
+
+    Eg, Windows "Copy as path" adds double quotes, and Linux terminals wrap a
+    dropped path with spaces in single quotes. Same rule as the console prompt
+    (`text_util.strip_quotes_around_path_string`), so a name that really starts
+    and ends with a quote can't be typed in either.
+    """
+    if len(typed) >= 2 and typed[0] == typed[-1] and typed[0] in "'\"":
+        return typed[1:-1]
+    return typed
+
+
 def resolve_typed_path(typed: str, current: Path) -> Path:
     """Turn typed text into an absolute path; empty means the current directory.
 
     Text is used as typed (spaces at either end are part of a name), except
-    that whitespace-only counts as empty. Links are not followed (see
+    that one pair of outer quotes is dropped (`strip_outer_quotes`) and
+    whitespace-only counts as empty. Links are not followed (see
     `absolute_path`).
 
     Raises `RuntimeError` (eg, `~` with no home directory), `OSError`, or
     `ValueError` (a character no path may contain, eg NUL).
     """
+    typed = strip_outer_quotes(typed)
     if "\x00" in typed:
         # Nothing below asks the OS (which would raise), and pathlib's checks
         # (eg, `is_dir()`) quietly answer False for it
@@ -339,6 +355,10 @@ def _decide(spec: PickSpec, target: Path, current: Path, *, from_button: bool) -
             return Reject(Errors.NOT_A_DIRECTORY)
         if spec.existence is Existence.MUST_NOT_EXIST:
             return Reject(Errors.FILE_EXISTS)
+        # Only what the list offers: eg, reading a FIFO with no writer blocks,
+        # and a device such as /dev/zero never ends
+        if not target.is_file():
+            return Reject(Errors.NOT_A_FILE)
         if spec.confirm_overwrite:
             return ConfirmOverwrite(target)
         return Choose(target)

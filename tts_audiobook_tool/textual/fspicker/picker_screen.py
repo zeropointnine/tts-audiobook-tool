@@ -39,6 +39,7 @@ from .pick_spec import (
     check_directory_name,
     decide,
     os_error_message,
+    strip_outer_quotes,
 )
 from .probe import canonical_path, make_directory, probe_create
 from .safe_tests import is_dir
@@ -466,6 +467,10 @@ class PickerScreen(ModalScreen[Path | None]):
             current_directory.current_directory = location
         if self._suggest_path is not None:
             self._suggest_path.root = location
+            # Input only recomputes its suggestion when its value changes, so one
+            # completed against the old directory would otherwise survive for Right to accept
+            for path_input in self.query("#path-input").results(Input):
+                path_input._suggestion = ""
 
     @on(DirectoryNavigation.Changed, "#navigation")
     @on(Input.Changed, "#path-input")
@@ -502,8 +507,10 @@ class PickerScreen(ModalScreen[Path | None]):
         if not self._fills_on_click(event.path):
             return
         name = event.path.name
-        # A name typed with a leading "~" means a home directory, so anchor it here
-        text = f".{os.sep}{name}" if name.startswith("~") else name
+        # A name typed with a leading "~" means a home directory, and one wrapped
+        # in quotes loses them as typed, so anchor such names here
+        anchor = name.startswith("~") or strip_outer_quotes(name) != name
+        text = f".{os.sep}{name}" if anchor else name
         self.path_input.value = text
         self._click_filled = text
 

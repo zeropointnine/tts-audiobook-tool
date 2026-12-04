@@ -906,6 +906,10 @@ Listed below are some anecdotal TTS inference speeds (for locally hosted models 
 
 # Update highlights
 
+**2026-12-04**
+
+- Added **TUI file dialogs**. The dialog style (TUI, GUI, or simple text input) can be chosen under `Options > File dialogs`.
+
 **2026-11-30**
 
 - The browser player now displays **embedded EPUB illustrations** inline with the audiobook text. To include illustrations in an existing project, re-import the source EPUB using `Text > Import from EPUB file`.

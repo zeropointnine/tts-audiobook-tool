@@ -38,6 +38,21 @@ class TestEpubMenuUtil(unittest.TestCase):
         self.assertEqual(path, "")
         ask_error.assert_called_once_with("No such file")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
+    def test_ask_epub_path_rejects_fifo(self):
+        # Exists but isn't a file: reading a FIFO with no writer would block the import
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fifo_path = os.path.join(temp_dir, "book.epub")
+            os.mkfifo(fifo_path)
+            prefs = Prefs()
+
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=fifo_path), \
+                    patch("tts_audiobook_tool.ask.ask_error") as ask_error:
+                path = EpubMenuUtil.ask_epub_path(prefs)
+
+        self.assertEqual(path, "")
+        ask_error.assert_called_once_with("Not a regular file")
+
     def test_ask_epub_path_rejects_non_epub_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             text_path = os.path.join(temp_dir, "book.txt")

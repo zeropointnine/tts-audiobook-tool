@@ -209,6 +209,32 @@ def test_directory_that_cannot_be_opened_is_not_chosen(tree: Path, locked_sub: P
     assert _enter(spec, "", tree) == Choose(tree)  # its parent is unaffected
 
 
+def test_outer_quotes_are_dropped_as_in_the_console(tree: Path) -> None:
+    # Pasted paths often come quoted; like the console prompt, one matching
+    # pair is removed, so a quoted name isn't created with the quotes in it
+    assert _enter(PickSpec.choose_file(), f'"{tree / "notes.txt"}"', tree) == Choose(tree / "notes.txt")
+    assert _enter(PickSpec.choose_file(), "'notes.txt'", tree) == Choose(tree / "notes.txt")
+    assert _enter(PickSpec.new_directory(), '"My Book"', tree) == Choose(tree / "My Book")
+    assert _enter(PickSpec.choose_directory(), "''", tree) == Choose(tree)
+    # Unmatched or inner quotes are part of the name
+    assert _enter(PickSpec.new_directory(), "'My Book\"", tree) == Choose(tree / "'My Book\"")
+    assert _enter(PickSpec.new_directory(), "Bob's Book", tree) == Choose(tree / "Bob's Book")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_file_modes_reject_entries_the_list_hides(tree: Path) -> None:
+    # The list shows only directories and regular files; typing a FIFO's name
+    # mustn't pick it either (reading one with no writer blocks, and writing
+    # one in place of a new file isn't saving a file)
+    os.mkfifo(tree / "pipe")
+    assert _enter(PickSpec.choose_file(), "pipe", tree) == Reject(Errors.NOT_A_FILE)
+    assert _enter(PickSpec.new_file(), "pipe", tree) == Reject(Errors.NOT_A_FILE)
+    assert _enter(PickSpec.new_file(allow_existing=False), "pipe", tree) == Reject(Errors.FILE_EXISTS)
+    # A link to a regular file is still a file
+    (tree / "link.txt").symlink_to(tree / "notes.txt")
+    assert _enter(PickSpec.choose_file(), "link.txt", tree) == Choose(tree / "link.txt")
+
+
 def test_whitespace_only_counts_as_empty(tree: Path) -> None:
     # The one exception to keeping spaces: blank input means the directory shown
     assert _enter(PickSpec.choose_directory(), "   ", tree) == Choose(tree)

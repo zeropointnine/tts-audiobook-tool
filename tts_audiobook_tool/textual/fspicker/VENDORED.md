@@ -44,7 +44,12 @@ with upstream.
   `pick_spec.py`), so a pick keeps the path the user selected. Upstream
   called `Path.resolve()`, returning a symlink's target instead.
 - Typed paths aren't trimmed: spaces at either end are part of the name.
-  Whitespace-only input counts as empty (the directory shown).
+  Whitespace-only input counts as empty (the directory shown). One pair of
+  matching outer quotes is dropped, as in the app's console path prompt (a
+  pasted path often has them); a clicked name that has them is filled in as
+  `./name`, like one starting with `~`.
+- File modes pick regular files only (or links to them), as the list shows:
+  a typed FIFO, socket or device is rejected.
 - Enter on a typed directory goes there; Enter again (empty input) chooses
   it in directory modes. The select button chooses a typed directory
   directly in directory modes.
@@ -52,7 +57,9 @@ with upstream.
   directories first then by name, takes an `include` filter (directory mode:
   directories only; file mode: the active file filter), expands `~`, skips
   hidden entries unless a dot is typed, and completes by appending to the
-  typed text (no `/`-based prefix stripping).
+  typed text (no `/`-based prefix stripping). Navigating clears the input's
+  pending suggestion along with moving the suggester's root, so Right can't
+  accept a completion made against the previous directory.
 - `DriveNavigation` (Windows) leaves no drive highlighted for a location
   whose drive has no entry (eg, a UNC share or `\\?\` path). Upstream raised
   `OptionDoesNotExist`, closing the app.

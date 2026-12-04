@@ -44,6 +44,10 @@ def get_from_text_file(
     if not os.path.exists(path):
         ask.ask_error("No such file")
         return [], "", ""
+    if not os.path.isfile(path):
+        # Eg, a FIFO (opening it blocks until a writer appears) or /dev/zero (reading never ends)
+        ask.ask_error("Not a regular file")
+        return [], "", ""
 
     try:
         with open(path, "r", encoding="utf-8") as file:
