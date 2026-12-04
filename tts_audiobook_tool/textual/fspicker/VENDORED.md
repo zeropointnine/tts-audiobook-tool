@@ -53,3 +53,12 @@ with upstream.
   directories only; file mode: the active file filter), expands `~`, skips
   hidden entries unless a dot is typed, and completes by appending to the
   typed text (no `/`-based prefix stripping).
+- `DriveNavigation` (Windows) leaves no drive highlighted for a location
+  whose drive has no entry (eg, a UNC share or `\\?\` path). Upstream raised
+  `OptionDoesNotExist`, closing the app.
+- `safe_tests` swallow any `OSError` (eg, a disconnected network share), not
+  just `PermissionError`, keeping each test's "can't tell" answer.
+- `DirectoryNavigation` scan failures: any `OSError` from listing (eg, a
+  dropped share, a directory deleted meanwhile) posts `ScanFailed` with the
+  error, and the picker shows its reason. Replaces the `PermissionError`
+  message; upstream let other errors escape the worker, closing the app.

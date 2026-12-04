@@ -31,7 +31,6 @@ from .path_maker import MakePath
 from .pick_spec import (
     Choose,
     ConfirmOverwrite,
-    Errors,
     Existence,
     Kind,
     Navigate,
@@ -39,6 +38,7 @@ from .pick_spec import (
     Reject,
     check_directory_name,
     decide,
+    os_error_message,
 )
 from .probe import canonical_path, make_directory, probe_create
 from .safe_tests import is_dir
@@ -453,9 +453,9 @@ class PickerScreen(ModalScreen[Path | None]):
         self._pending_overwrite = None
         self.set_error()
 
-    @on(DirectoryNavigation.PermissionError, "#navigation")
-    def _show_permission_error(self) -> None:
-        self.set_error(Errors.PERMISSION)
+    @on(DirectoryNavigation.ScanFailed, "#navigation")
+    def _show_scan_error(self, event: DirectoryNavigation.ScanFailed) -> None:
+        self.set_error(os_error_message(event.error))
 
     # --- Navigation
 

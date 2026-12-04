@@ -277,8 +277,19 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """Message sent when a single click on an entry neither selects nor opens it
         (a file, or a directory when a double click is needed to open one)."""
 
-    class PermissionError(_PathMessage):
-        """Message sent when there's a permission problem with a path."""
+    @dataclass
+    class ScanFailed(_BaseMessage):
+        """Message sent when a location couldn't be listed (fully): eg, no
+        permission, a disconnected network share, or deleted meanwhile.
+
+        Whatever was listed before the error is still shown.
+        """
+
+        path: Path
+        """The location that was being listed."""
+
+        error: OSError
+        """Why the listing failed."""
 
     _location: var[Path] = var[Path](MakePath.of(".").absolute(), init=False)
     """The current location for the directory."""
@@ -481,7 +492,7 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         # parallel copy of *all* possible options for the list and then
         # populate from that.
         entries: list[DirectoryEntry] = []
-        permission_error = False
+        error: OSError | None = None
         worker = get_current_worker()
         styles = self._styles
         try:
@@ -494,26 +505,27 @@ class DirectoryNavigation(ReverseHighlightOptionList):
                     entries.append(
                         DirectoryEntry(location / entry.name, styles, disabled=not files_selectable)
                     )
-        except PermissionError:
-            permission_error = True
+        except OSError as scan_error:
+            # Not just permissions: raised out of a thread worker, any error closes the app
+            error = scan_error
 
         if worker.is_cancelled:
             return
         try:
-            self.app.call_from_thread(self._publish, generation, location, entries, permission_error)
+            self.app.call_from_thread(self._publish, generation, location, entries, error)
         except RuntimeError:
             pass  # The app is exiting
 
     def _publish(
-        self, generation: int, location: Path, entries: list[DirectoryEntry], permission_error: bool
+        self, generation: int, location: Path, entries: list[DirectoryEntry], error: OSError | None
     ) -> None:
         """Show a finished scan's results, unless a newer scan has started since."""
         if generation != self._scan_generation:
             return
         self._scanning = False
         self._entries = entries
-        if permission_error:
-            self.post_message(self.PermissionError(self, location))
+        if error is not None:
+            self.post_message(self.ScanFailed(self, location, error))
         self._repopulate_display()
 
     def _watch__location(self) -> None:

@@ -40,7 +40,7 @@ from textual import on
 from textual.message import Message
 from textual.reactive import var
 from textual.widgets import OptionList
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 
 ##############################################################################
 # Local imports.
@@ -126,8 +126,15 @@ class DriveNavigation(OptionList):
 
         Args:
             drive: The drive to be highlighted.
+
+        A drive with no entry leaves nothing highlighted: eg, a UNC share
+        (`\\\\server\\share`, including WSL's `\\\\wsl.localhost\\...`), a
+        `\\\\?\\C:` path, or a drive letter that appeared after the list was made.
         """
-        self.highlighted = self.get_option_index(drive.upper())
+        try:
+            self.highlighted = self.get_option_index(drive.upper())
+        except OptionDoesNotExist:
+            self.highlighted = None
 
     @on(OptionList.OptionSelected)
     def drive_selected(self, event: OptionList.OptionSelected) -> None:

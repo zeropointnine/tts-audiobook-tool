@@ -205,6 +205,17 @@ class Errors:
     NAME_EXISTS = "A file or directory with that name already exists"
 
 
+def os_error_message(error: OSError) -> str:
+    """What to show for an `OSError`: its short reason, without the path.
+
+    Eg, ENAMETOOLONG for a name over 255 bytes on Linux, or "The network name
+    cannot be found" for a share that's gone.
+    """
+    if isinstance(error, PermissionError):
+        return Errors.PERMISSION
+    return error.strerror or str(error)
+
+
 def check_directory_name(name: str, pathmod: ModuleType = os.path) -> str | None:
     """Check that `name` is a plain directory name, not a path: an error message, or `None`.
 
@@ -290,12 +301,9 @@ def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> D
         return Reject(str(error))
     try:
         return _decide(spec, target, current, from_button=from_button)
-    except PermissionError:
-        return Reject(Errors.PERMISSION)
     except OSError as error:
-        # Anything else the OS refuses to answer about (eg, ENAMETOOLONG for
-        # a name over 255 bytes on Linux): its short reason, without the path
-        return Reject(error.strerror or str(error))
+        # Anything the OS refuses to answer about
+        return Reject(os_error_message(error))
     except ValueError:
         return Reject(Errors.INVALID_CHARACTER)
 

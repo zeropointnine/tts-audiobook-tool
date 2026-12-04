@@ -11,10 +11,12 @@ import pytest
 from textual.app import App
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets.option_list import Option
 
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
-from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation, directory_navigation
+from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation, DriveNavigation, directory_navigation
 from tts_audiobook_tool.textual.fspicker.picker_screen import FileFilter
+from tts_audiobook_tool.textual.fspicker.safe_tests import is_dir, is_file, is_symlink
 from tts_audiobook_tool.textual.fspicker.suggest_path import SuggestPath
 from textual_editor_stubs import run, wait_until
 
@@ -809,6 +811,38 @@ def test_locked_directory_shows_error_and_can_be_left(locked: Path) -> None:
     run(exercise())
 
 
+def test_directory_failing_to_list_shows_reason_and_can_be_left(tmp_path: Path, monkeypatch) -> None:
+    # A listing failure other than permissions (eg, a network share that drops,
+    # or a directory deleted just before the scan; EIO stands in) used to be
+    # raised out of the scan's worker thread, closing the app
+    (tmp_path / "broken").mkdir()
+    iterdir = Path.iterdir
+
+    def failing(self: Path):
+        if self == tmp_path / "broken":
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", failing)
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await _highlight(pilot, nav, "broken")
+            await pilot.press("enter")
+            await _loaded(pilot, nav, tmp_path / "broken")
+            await wait_until(pilot, lambda: _error(app.dialog) == os.strerror(errno.EIO), what="listing error")
+            assert _names(nav) == [".."]
+            await _highlight(pilot, nav, "..")
+            await pilot.press("enter")
+            await _loaded(pilot, nav, tmp_path)
+            assert app.result is _UNSET
+
+    run(exercise())
+
+
 def test_too_long_name_shows_error_without_closing(tmp_path: Path) -> None:
     # A name over the filesystem's limit (255 bytes on Linux) used to raise
     # ENAMETOOLONG out of the live "Selects:" line on the keystroke that made it
@@ -824,6 +858,58 @@ def test_too_long_name_shows_error_without_closing(tmp_path: Path) -> None:
             assert app.result is _UNSET
 
     run(exercise())
+
+
+# --- Drives (Windows), and filesystem tests that can't tell
+
+class _DriveHost(App[None]):
+    """Mounts a drive list with fixed entries, starting on `drive`.
+
+    Entries and drive are set directly: off Windows, `Path.drive` is empty and
+    there are no drives to list.
+    """
+
+    def __init__(self, drive: str) -> None:
+        super().__init__()
+        self.drives = DriveNavigation()
+        self.drives._entries = [Option("C:", id="C:"), Option("D:", id="D:")]
+        self.drives.set_reactive(DriveNavigation.drive, drive)
+
+    def compose(self):
+        yield self.drives
+
+
+def test_drive_list_without_an_entry_for_the_drive_highlights_nothing() -> None:
+    # A UNC location (eg, a remembered `\\server\share\dir`, or one typed in)
+    # used to raise OptionDoesNotExist from the drive list and close the app
+    unc = r"\\server\share"
+    app = _DriveHost(unc)
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            assert app.drives.highlighted is None
+            app.drives.drive = "d:"
+            await pilot.pause()
+            assert app.drives.highlighted == 1
+            app.drives.drive = unc
+            await pilot.pause()
+            assert app.drives.highlighted is None
+
+    run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("test", "fallback"), [(is_dir, False), (is_file, True), (is_symlink, False)]
+)
+def test_safe_tests_answer_their_fallback_for_any_os_error(tmp_path: Path, monkeypatch, test, fallback) -> None:
+    # pathlib (before 3.14) raises errors other than "not found", eg a dropped
+    # network share or bad credentials (EIO stands in); UI code must not crash on them
+    def failing(self, *args, **kwargs):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(Path, "stat", failing)
+    monkeypatch.setattr(Path, "lstat", failing)
+    assert test(tmp_path) is fallback
 
 
 # --- SuggestPath
