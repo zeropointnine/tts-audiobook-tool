@@ -37,17 +37,22 @@ def test_builds_new_directory_picker(monkeypatch, tmp_path: Path) -> None:
     assert picker.dialog_title == "Select empty directory"
 
 
-def test_initialdir_is_parent_of_current_project(tmp_path: Path) -> None:
-    # New projects usually sit beside the current one, so the prompt starts in
-    # its parent; with no project it starts in the home directory, and with no
-    # parent on disk it falls back to the project's own path
-    def state_with(dir_path: str):
-        return SimpleNamespace(project=SimpleNamespace(dir_path=dir_path))
+def test_initialdir_prefers_remembered_parent_then_current_project_context(tmp_path: Path) -> None:
+    # Without usable history, New still looks beside the current project if possible.
+    def state_with(dir_path: str, remembered: str = ""):
+        return SimpleNamespace(
+            project=SimpleNamespace(dir_path=dir_path), prefs=SimpleNamespace(last_project_dir=remembered),
+        )
 
-    project_dir = tmp_path / "books" / "current"
+    books = tmp_path / "books"
+    project_dir = books / "current"
     project_dir.mkdir(parents=True)
+    remembered = tmp_path / "remembered"
+    remembered.mkdir()
+    stale = tmp_path / "missing"
     initialdir = ProjectNewMenu.get_new_project_initialdir
-    assert initialdir(state_with(str(project_dir))) == str(tmp_path / "books")  # type: ignore[arg-type]
+    assert initialdir(state_with(str(project_dir), str(remembered))) == str(remembered)  # type: ignore[arg-type]
+    assert initialdir(state_with(str(project_dir), str(stale))) == str(books)  # type: ignore[arg-type]
     assert initialdir(state_with("")) == str(Path.home())  # type: ignore[arg-type]
     gone = tmp_path / "gone" / "current"
     assert initialdir(state_with(str(gone))) == str(gone)  # type: ignore[arg-type]

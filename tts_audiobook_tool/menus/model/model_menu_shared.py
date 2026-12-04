@@ -1,6 +1,7 @@
 """Routing and shared controls for model settings menus."""
 from dataclasses import dataclass
 import os
+from pathlib import Path
 from typing import Callable
 
 from tts_audiobook_tool import ask
@@ -425,6 +426,8 @@ class ModelMenuShared:
             show_subject: bool = True,
             *,
             dialog_type: FileDialogType,
+            local_fallback_dir: str = "",
+            on_local_selection: Callable[[Path], None] | None = None,
     ) -> None:
         """
         Asks the user for a so-called "target": first its kind (a hotkey: L for a local
@@ -439,7 +442,9 @@ class ModelMenuShared:
         no current value, offers no clear and prefills nothing.
 
         `show_subject=False` omits the `spec.subject` heading, for callers whose menu
-        heading already names it.
+        heading already names it. For local picks, `local_fallback_dir` supplies a
+        starting directory when the current target has no usable parent, and
+        `on_local_selection` sees the picked path before validation.
         """
         custom_target = ModelMenuShared.custom_target_of(current_target, preset_targets or [])
         if show_subject:
@@ -460,7 +465,10 @@ class ModelMenuShared:
             on_clear()
             return
         if hotkey == "l":
-            new_target = ModelMenuShared._ask_local_target(spec, custom_target, dialog_type=dialog_type)
+            new_target = ModelMenuShared._ask_local_target(
+                spec, custom_target, dialog_type=dialog_type,
+                fallback_dir=local_fallback_dir, on_selection=on_local_selection,
+            )
         elif hotkey == "h":
             new_target = ModelMenuShared._ask_hf_target(spec, custom_target)
         else:
@@ -493,16 +501,19 @@ class ModelMenuShared:
             current_target: ModelTarget | None,
             *,
             dialog_type: FileDialogType,
+            fallback_dir: str,
+            on_selection: Callable[[Path], None] | None,
     ) -> ModelTarget | None:
         # Show target-specific hints before opening the picker.
         for hint in (spec.local_hint, spec.note):
             if hint:
                 printt(f"{COL_DIM}{hint}")
         # Start beside the current directory, where sibling checkpoints usually are
-        initialdir = ""
+        initialdir = fallback_dir if fallback_dir and os.path.isdir(fallback_dir) else ""
         if current_target is not None and current_target.is_local:
             parent = os.path.dirname(os.path.normpath(current_target.value))
-            initialdir = parent if os.path.isdir(parent) else ""
+            if os.path.isdir(parent):
+                initialdir = parent
         console_message = f"Enter local directory path of {spec.subject}:"
         dialog_title = f"Select {spec.subject} directory"
         match dialog_type:
@@ -514,7 +525,11 @@ class ModelMenuShared:
                 )
             case FileDialogType.TUI:
                 path = run_picker(PickerScreen(PickSpec.choose_directory(), initialdir, title=dialog_title))
-        return ModelTarget.local(path) if path else None
+        if not path:
+            return None
+        if on_selection is not None:
+            on_selection(Path(path))
+        return ModelTarget.local(path)
 
     @staticmethod
     def _ask_hf_target(spec: TargetPromptSpec, current_target: ModelTarget | None) -> ModelTarget | None:

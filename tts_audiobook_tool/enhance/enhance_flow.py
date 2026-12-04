@@ -130,10 +130,10 @@ def _existing_output_path(artifacts: EnhanceArtifacts) -> Path | None:
 def select_audio(state: State) -> None:
     current = state.prefs.enhance_audio_path
     current_parent = Path(current).parent if current else None
-    if current_parent and current_parent.is_dir():
-        initial_dir = str(current_parent)
-    elif state.prefs.last_enhanced_dir and Path(state.prefs.last_enhanced_dir).is_dir():
+    if state.prefs.last_enhanced_dir and Path(state.prefs.last_enhanced_dir).is_dir():
         initial_dir = state.prefs.last_enhanced_dir
+    elif current_parent and current_parent.is_dir():
+        initial_dir = str(current_parent)
     else:
         initial_dir = ""
     selected = _ask_file_path(
@@ -151,6 +151,7 @@ def select_audio(state: State) -> None:
     # Not resolved: a symlinked audio file is validated by its own name, and
     # the work files and output go beside the link, not its target
     path = Path(path_norm.normalize_native_path(selected))
+    state.prefs.remember_picker_directory("last_enhanced_dir", path.parent)
     error = _validate_audio(path)
     if error:
         ask.ask_error(error)
@@ -168,13 +169,10 @@ def select_audio(state: State) -> None:
 
     # Existing sibling work files belong to a resumable run; Clear is the
     # explicit place to delete them, not selecting this audio.
-    old_last_enhanced_dir = state.prefs.last_enhanced_dir
     state.prefs.enhance_audio_path = str(path)
-    state.prefs.last_enhanced_dir = str(path.parent)
     save_error = state.prefs.save()
     if save_error:
         state.prefs.enhance_audio_path = current
-        state.prefs.last_enhanced_dir = old_last_enhanced_dir
         ask.ask_error(f"Could not save audiobook selection: {save_error}")
         return
 
@@ -216,19 +214,12 @@ def select_text(state: State) -> None:
     if not selected:
         return
     source_path = Path(selected)
+    state.prefs.remember_picker_directory("last_text_dir", source_path.parent)
     if not source_path.is_file():
         ask.ask_error(f"Source text file does not exist: {source_path}")
         return
     if source_path.suffix.lower() not in {".txt", ".epub"}:
         ask.ask_error("Source text file must have a .txt or .epub suffix.")
-        return
-
-    old_last_text_dir = state.prefs.last_text_dir
-    state.prefs.last_text_dir = str(source_path.parent)
-    prefs_error = state.prefs.save()
-    if prefs_error:
-        state.prefs.last_text_dir = old_last_text_dir
-        ask.ask_error(f"Could not save the source-text directory: {prefs_error}")
         return
 
     if artifacts.book_path.exists() and not ask.ask_confirm(

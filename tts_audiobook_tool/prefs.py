@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
 
 from tts_audiobook_tool.app_support import path_norm
 from tts_audiobook_tool.app_support.JsonSaveUtil import JsonArtifactType, JsonSaveUtil
@@ -64,6 +66,7 @@ class Prefs(Saveable):
             last_project_dir: str = "",
             last_text_dir: str = "",
             last_enhanced_dir: str = "",
+            last_lora_dir: str = "",
             enhance_audio_path: str = "",
             chat_input_mode: ChatInputMode = PREFS_DEFAULT_CHAT_INPUT_MODE,
             chat_echo_override: bool = PREFS_DEFAULT_CHAT_ECHO_OVERRIDE,
@@ -107,6 +110,7 @@ class Prefs(Saveable):
         self._last_project_dir = last_project_dir
         self._last_text_dir = last_text_dir
         self._last_enhanced_dir = last_enhanced_dir
+        self._last_lora_dir = last_lora_dir
         self._enhance_audio_path = enhance_audio_path
         if not isinstance(chat_input_mode, ChatInputMode):
             parsed = ChatInputMode.from_id(chat_input_mode) if isinstance(chat_input_mode, str) else None
@@ -381,6 +385,10 @@ class Prefs(Saveable):
         if last_enhanced_dir_changed:
             dirty = True
 
+        last_lora_dir, last_lora_dir_changed = _load_saved_dir_pref(prefs_dict, "last_lora_dir")
+        if last_lora_dir_changed:
+            dirty = True
+
         # Enhance audiobook selection. Unlike last-used directory preferences,
         # stale paths are retained so the resumable enhance menu can display and
         # explicitly clear a selection whose file was moved or removed.
@@ -484,6 +492,7 @@ class Prefs(Saveable):
             last_project_dir=last_project_dir,
             last_text_dir=last_text_dir,
             last_enhanced_dir=last_enhanced_dir,
+            last_lora_dir=last_lora_dir,
             enhance_audio_path=enhance_audio_path,
             chat_input_mode=chat_input_mode,
             chat_echo_override=chat_echo_override,
@@ -745,6 +754,24 @@ class Prefs(Saveable):
         self._last_enhanced_dir = value
 
     @property
+    def last_lora_dir(self) -> str:
+        return self._last_lora_dir
+
+    @last_lora_dir.setter
+    def last_lora_dir(self, value: str) -> None:
+        self._last_lora_dir = value
+
+    def remember_picker_directory(
+            self,
+            pref_name: Literal["last_voice_dir", "last_project_dir", "last_text_dir", "last_enhanced_dir", "last_lora_dir"],
+            directory: Path,
+    ) -> None:
+        """Save picker history independently of whether the selected item is usable."""
+        setattr(self, pref_name, str(directory))
+        # save() reports errors; keep the in-memory history and let selection continue.
+        self.save()
+
+    @property
     def enhance_audio_path(self) -> str:
         return self._enhance_audio_path
 
@@ -813,6 +840,7 @@ class Prefs(Saveable):
                 "last_project_dir": self._last_project_dir,
                 "last_text_dir": self._last_text_dir,
                 "last_enhanced_dir": self._last_enhanced_dir,
+                "last_lora_dir": self._last_lora_dir,
                 "enhance_audio_path": self._enhance_audio_path,
                 "chat_input_mode": self._chat_input_mode.id,
                 "chat_echo_override": self._chat_echo_override,

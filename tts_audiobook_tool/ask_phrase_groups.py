@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_types import SegmentationStrategy
@@ -22,9 +23,9 @@ def get_from_text_file(
 
     Side effects:
         Shows feedback if no text segments are returned.
-        Updates prefs.last_text_dir if a file is opened.
+        Remembers the selected path’s parent directory, even if import fails.
     """
-    if prefs.last_text_dir and os.path.exists(prefs.last_text_dir):
+    if prefs.last_text_dir and Path(prefs.last_text_dir).is_dir():
         initial_dir = prefs.last_text_dir
     else:
         initial_dir = ""
@@ -41,6 +42,8 @@ def get_from_text_file(
     )
     if not path:
         return [], "", ""
+    prefs.remember_picker_directory("last_text_dir", Path(path).parent)
+
     if not os.path.exists(path):
         ask.ask_error("No such file")
         return [], "", ""
@@ -55,9 +58,6 @@ def get_from_text_file(
     except Exception as e:
         ask.ask_error(f"Error: {e}")
         return [], "", ""
-
-    prefs.last_text_dir = str(Path(path).parent)
-    prefs.save()
 
     print(f"{COL_DIM_ITALICS}Segmenting text... ", end="", flush=True)
     phrase_groups = PhraseGrouper.text_to_groups(

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from pathlib import Path
 
 from tts_audiobook_tool.app_types import FileDialogType, Strictness
 from tts_audiobook_tool import ask
@@ -114,11 +115,14 @@ class ProjectMenu:
         """
         s = "Enter existing project directory path:"
         s2 = "Select existing project directory"
+        remembered = state.prefs.last_project_dir
+        initial_dir = remembered if remembered and Path(remembered).is_dir() else state.project.dir_path
         dir = ProjectMenu.ask_project_dir_path(
-            s, s2, initialdir=state.project.dir_path, dialog_type=state.prefs.file_dialog_type,
+            s, s2, initialdir=initial_dir, dialog_type=state.prefs.file_dialog_type,
         )
         if not dir:
             return False
+        state.prefs.remember_picker_directory("last_project_dir", Path(dir).parent)
         err = ProjectLoadUtil.is_valid_project_dir(dir)
         if err:
             ask.ask_error(err)

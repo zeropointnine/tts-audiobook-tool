@@ -8,11 +8,13 @@ from unittest.mock import patch
 
 import pytest
 
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice, VoiceCrop
 from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
 from tts_audiobook_tool.state import State
@@ -373,6 +375,32 @@ def test_later_voice_page_closes_when_removals_empty_it(monkeypatch):
     voice_3 = menus[-1]["items"](state)[0]
     assert voice_3.handler(state, voice_3) is True  # Voice 3 removed: page 2 is empty
     assert items[0].handler(state, items[0]) is False  # The first page never closes this way
+
+
+@pytest.mark.parametrize("selection", ["", "missing.flac"])
+def test_voice_sample_remembers_explicit_path_before_validation(tmp_path, monkeypatch, selection):
+    # Cancel with a stale start location leaves history untouched; a returned missing file replaces it.
+    previous = tmp_path / "old-directory"
+    prefs = Prefs(file_dialog_type=FileDialogType.CONSOLE, last_voice_dir=str(previous))
+    state = cast(State, SimpleNamespace(prefs=prefs))
+
+    def choose_path(_message, *, prefill):
+        assert prefill == ""
+        return str(tmp_path / selection) if selection else ""
+
+    errors: list[str] = []
+
+    def show_error(message: str):
+        assert prefs.last_voice_dir == str(tmp_path)
+        errors.append(message)
+
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_console_path", choose_path)
+    monkeypatch.setattr(voice_menu_shared.ask, "ask_error", show_error)
+    tts_type = TtsModelType.require_by_id("mira_local")
+
+    assert VoiceMenuShared.ask_and_load_voice_sound(state, tts_type) is None
+    assert prefs.last_voice_dir == str(tmp_path if selection else previous)
+    assert bool(errors) == bool(selection)
 
 
 @pytest.mark.parametrize("voice_count", [0, 1])

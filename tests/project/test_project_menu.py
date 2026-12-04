@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from typing import cast
 
@@ -8,7 +9,8 @@ import tts_audiobook_tool.menus.project_menu as project_menu_module
 from tts_audiobook_tool.app_types import Strictness
 from tts_audiobook_tool.constants_hints import HINT_TOLERANCE_FIRST_CLASS
 from tts_audiobook_tool.menus.menu_util import MenuItem
-from tts_audiobook_tool.menus.project_menu import on_language
+from tts_audiobook_tool.menus.project_menu import ProjectMenu, on_language
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 
@@ -131,3 +133,70 @@ def test_open_existing_project_keeps_project_menu_open(monkeypatch, did_open):
     # MenuUtil exits only when a handler returns True.
     assert item.handler(state, item) is None
     assert feedback == ([("Project directory set:", "opened-project")] if did_open else [])
+
+
+def test_open_project_remembers_rejected_selection_before_validation(monkeypatch, tmp_path, prefs_path):
+    # The picker starts in the remembered folder, and even a rejected choice updates it on disk.
+    remembered = tmp_path / "remembered"
+    remembered.mkdir()
+    selected = tmp_path / "not a project"
+    selected.mkdir()
+    prefs = Prefs(last_project_dir=str(remembered))
+    state = cast(State, SimpleNamespace(project=SimpleNamespace(dir_path=""), prefs=prefs))
+    errors = []
+
+    def choose(*_args, initialdir, **_kwargs):
+        assert initialdir == str(remembered)
+        return str(selected)
+
+    def validate(path):
+        assert path == str(selected)
+        assert json.loads(prefs_path.read_text(encoding="utf-8"))["last_project_dir"] == str(tmp_path)
+        return "Not a project"
+
+    monkeypatch.setattr(ProjectMenu, "ask_project_dir_path", choose)
+    monkeypatch.setattr(project_menu_module.ProjectLoadUtil, "is_valid_project_dir", validate)
+    monkeypatch.setattr(ask_module, "ask_error", errors.append)
+
+    assert ProjectMenu.ask_and_set_existing_project(state) is False
+    assert prefs.last_project_dir == str(tmp_path)
+    assert errors == ["Not a project"]
+
+
+def test_open_project_cancel_keeps_history_and_uses_fallback(monkeypatch, tmp_path, prefs_path):
+    # A stale remembered path falls back to the active project but cancel leaves history untouched.
+    remembered = str(tmp_path / "gone")
+    prefs = Prefs(last_project_dir=remembered)
+    state = cast(State, SimpleNamespace(project=SimpleNamespace(dir_path=str(tmp_path)), prefs=prefs))
+
+    def cancel(*_args, initialdir, **_kwargs):
+        assert initialdir == str(tmp_path)
+        return ""
+
+    monkeypatch.setattr(ProjectMenu, "ask_project_dir_path", cancel)
+
+    assert ProjectMenu.ask_and_set_existing_project(state) is False
+    assert prefs.last_project_dir == remembered
+    assert not prefs_path.exists()
+
+
+def test_open_project_continues_if_picker_history_cannot_be_saved(monkeypatch, tmp_path):
+    # A failed history write cannot prevent a valid project from being opened.
+    selected = str(tmp_path / "project")
+    prefs = Prefs()
+    opened = []
+    state = cast(State, SimpleNamespace(
+        project=SimpleNamespace(dir_path=""), prefs=prefs, set_existing_project=opened.append,
+    ))
+
+    def fail_save():
+        assert prefs.last_project_dir == str(tmp_path)
+        return "disk full"
+
+    monkeypatch.setattr(prefs, "save", fail_save)
+    monkeypatch.setattr(ProjectMenu, "ask_project_dir_path", lambda *_args, **_kwargs: selected)
+    monkeypatch.setattr(project_menu_module.ProjectLoadUtil, "is_valid_project_dir", lambda _path: "")
+
+    assert ProjectMenu.ask_and_set_existing_project(state) is True
+    assert opened == [selected]
+    assert prefs.last_project_dir == str(tmp_path)

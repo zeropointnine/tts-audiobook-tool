@@ -73,6 +73,8 @@ def ask_voice_lora_target(state: State, spec: VoiceLoraMenuSpec, index: int) -> 
         dialog_type=state.prefs.file_dialog_type,
         spec=spec.target_prompt,
         current_target=current.target if current else None,
+        local_fallback_dir=state.prefs.last_lora_dir,
+        on_local_selection=lambda path: state.prefs.remember_picker_directory("last_lora_dir", path.parent),
         callback=lambda _, target: validate_and_set_voice_lora(state, spec, index, target),
         on_clear=lambda: clear_voice_lora(state, spec, index),
     )

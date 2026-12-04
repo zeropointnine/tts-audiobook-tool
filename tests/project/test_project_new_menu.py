@@ -112,12 +112,21 @@ def test_make_and_set_new_project_creates_a_missing_directory(tmp_path):
 
 # --- Menu flows that prompt for the directory ---
 
-def test_make_new_project_reports_file_path_instead_of_raising(monkeypatch, tmp_path):
+def test_make_new_project_reports_file_path_instead_of_raising(monkeypatch, tmp_path, prefs_path):
     state = _make_state()
     file_path = tmp_path / "not_a_directory.flac"
     file_path.write_text("")
     errors, _ = _collect_exits(monkeypatch)
     _stub_prompt(monkeypatch, str(file_path))
+
+    # Even an invalid project destination is remembered before validation runs.
+    create = state.make_and_set_new_project
+
+    def check_history_then_create(path):
+        assert json.loads(prefs_path.read_text(encoding="utf-8"))["last_project_dir"] == str(tmp_path)
+        return create(path)
+
+    monkeypatch.setattr(state, "make_and_set_new_project", check_history_then_create)
 
     assert ProjectNewMenu.make_new_project(state) is False
     assert errors == [f"Not a directory: {file_path}"]
@@ -145,14 +154,20 @@ def test_make_new_project_using_abr_reports_file_path_instead_of_errno(monkeypat
 
 # --- Cancellation of the path prompts ---
 
-def test_abr_flow_reports_cancelled_when_the_abr_prompt_is_cancelled(monkeypatch, tmp_path):
+def test_abr_flow_reports_cancelled_when_the_abr_prompt_is_cancelled(monkeypatch, tmp_path, prefs_path):
     state = _make_state()
     dest_dir = tmp_path / "dest"
     dest_dir.mkdir()
     _, continues = _collect_exits(monkeypatch)
     feedback = _collect_feedback(monkeypatch)
     _stub_prompt(monkeypatch, str(dest_dir))
-    _stub_abr_prompt(monkeypatch, "")
+
+    # Canceling the second picker doesn't undo the destination picker's history.
+    def cancel_abr(*_args, **_kwargs):
+        assert json.loads(prefs_path.read_text(encoding="utf-8"))["last_project_dir"] == str(tmp_path)
+        return ""
+
+    monkeypatch.setattr(ProjectNewMenu, "ask_abr_file_path", cancel_abr)
 
     assert ProjectNewMenu.make_new_project_using_abr(state) is False
     assert feedback == ["\nCancelled"]

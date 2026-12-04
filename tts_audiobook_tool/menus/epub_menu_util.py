@@ -28,7 +28,7 @@ class EpubMenuUtil:
             prompt_messages: EpubPromptMessages | None = None,
     ) -> str:
         prompt_messages = prompt_messages or EpubMenuUtil.DEFAULT_PROMPT_MESSAGES
-        if prefs.last_text_dir and os.path.exists(prefs.last_text_dir):
+        if prefs.last_text_dir and Path(prefs.last_text_dir).is_dir():
             initial_dir = prefs.last_text_dir
         else:
             initial_dir = ""
@@ -44,6 +44,8 @@ class EpubMenuUtil:
         )
         if not path:
             return ""
+        prefs.remember_picker_directory("last_text_dir", Path(path).parent)
+
         if not os.path.exists(path):
             ask.ask_error("No such file")
             return ""
@@ -54,8 +56,6 @@ class EpubMenuUtil:
         if os.path.splitext(path)[1].lower() != ".epub":
             ask.ask_error("Must select an .epub file")
             return ""
-        prefs.last_text_dir = str(Path(path).parent)
-        prefs.save()
         return path
 
     @staticmethod

@@ -1,16 +1,95 @@
-"""`Voice.loras` storage (per-voice LoRA adapters, keyed by TTS model id) and its project helpers."""
+"""Per-voice LoRA storage, project helpers, and picker behavior."""
 import json
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import Mock
 
 import pytest
 
+from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.model_target import ModelTarget, TargetKind
 from tts_audiobook_tool.app_types.voice import LORA_STRENGTH_MAX, LORA_STRENGTH_MIN, Voice, VoiceLora
+from tts_audiobook_tool.menus.model import model_menu_shared
+from tts_audiobook_tool.menus.voice.voice_lora_items import VoiceLoraMenuSpec, ask_voice_lora_target
+from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
+from tts_audiobook_tool.state import State
+from tts_audiobook_tool.textual.fspicker.picker_screen import default_location
 
 BREEZE = "breeze_tts_2_local"
 TARGET = ModelTarget.local("/runs/fw-leda/lora/checkpoint-step-000500")
 HF = ModelTarget.hf("owner/repo")
+
+
+def lora_picker_state(voice, prefs):
+    project = Project(tts_model_type=BREEZE, voice_references=[voice])
+    return cast(State, SimpleNamespace(project=project, prefs=prefs))
+
+
+@pytest.mark.parametrize("current_kind, expected", [
+    ("local", "current"), ("missing-parent", "remembered"), ("hf", "remembered"),
+    ("unset", "remembered"), ("stale-history", "default"),
+])
+def test_lora_picker_initial_directory_and_cancel(monkeypatch, tmp_path, current_kind, expected):
+    # The current local adapter's parent wins; otherwise use history, then the normal TUI default.
+    current_dir = tmp_path / "current"
+    current_dir.mkdir()
+    remembered = tmp_path / "remembered"
+    if current_kind != "stale-history":
+        remembered.mkdir()
+    current = {
+        "local": ModelTarget.local(str(current_dir / "checkpoint")),
+        "missing-parent": ModelTarget.local(str(tmp_path / "removed" / "checkpoint")),
+        "hf": HF,
+    }.get(current_kind)
+    prefs = Prefs(file_dialog_type=FileDialogType.TUI, last_lora_dir=str(remembered))
+    state = lora_picker_state(Voice(loras={BREEZE: VoiceLora(current)} if current else {}), prefs)
+    start = {"current": current_dir, "remembered": remembered, "default": default_location()}[expected]
+
+    def cancel(picker):
+        assert picker._location == start
+        return ""
+
+    monkeypatch.setattr(model_menu_shared.ask, "ask_hotkey", lambda *_: "l")
+    picker_run = Mock(side_effect=cancel)
+    monkeypatch.setattr(model_menu_shared, "run_picker", picker_run)
+    save = Mock()
+    monkeypatch.setattr(prefs, "save", save)
+    spec = VoiceLoraMenuSpec(BREEZE, model_menu_shared.TargetPromptSpec("LoRA"), Mock())
+
+    ask_voice_lora_target(state, spec, 0)
+
+    picker_run.assert_called_once()
+    save.assert_not_called()
+    assert prefs.last_lora_dir == str(remembered)
+
+
+def test_lora_picker_remembers_rejected_selection_before_validation(monkeypatch, tmp_path, prefs_path):
+    # A rejected adapter doesn't modify the voice, but its parent is persisted as app-wide history.
+    selected = tmp_path / "adapters" / "checkpoint"
+    selected.mkdir(parents=True)
+    state = lora_picker_state(Voice(), Prefs(file_dialog_type=FileDialogType.TUI))
+    check = Mock()
+    spec = VoiceLoraMenuSpec(BREEZE, model_menu_shared.TargetPromptSpec("LoRA"), check)
+
+    def reject(target, _markers):
+        assert target.value == str(selected)
+        assert json.loads(prefs_path.read_text(encoding="utf-8"))["last_lora_dir"] == str(selected.parent)
+        return "", "Not an adapter"
+
+    monkeypatch.setattr(model_menu_shared.ask, "ask_hotkey", lambda *_: "l")
+    monkeypatch.setattr(model_menu_shared, "run_picker", lambda _: str(selected))
+    monkeypatch.setattr(ModelTarget, "exist_test", reject)
+    error = Mock()
+    monkeypatch.setattr(model_menu_shared.ask, "ask_error", error)
+
+    ask_voice_lora_target(state, spec, 0)
+
+    assert Prefs.load().last_lora_dir == str(selected.parent)
+    assert state.project.voice_references[0].loras == {}
+    error.assert_called_once_with("Not an adapter")
+    check.assert_not_called()
 
 
 def test_empty_map_and_default_strength_are_not_written():

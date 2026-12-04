@@ -68,22 +68,63 @@ def silence_ui(monkeypatch):
     monkeypatch.setattr(enhance_flow, "print_feedback", lambda *_args, **_kwargs: None)
 
 
-def test_select_audio_validates_then_saves_one_normalized_selection(tmp_path: Path, monkeypatch) -> None:
+def test_select_audio_saves_directory_before_validation_and_selection_after(tmp_path: Path, monkeypatch) -> None:
     old = tmp_path / "old.m4b"
     selected = tmp_path / "sub" / ".." / "selected.mp3"
     normalized = tmp_path / "selected.mp3"
     normalized.write_bytes(b"audio")
     state = make_state(old)
-    saves: list[str] = []
+    saves: list[tuple[str, str]] = []
+
+    def validate(path):
+        assert path == normalized
+        assert saves == [(str(tmp_path), str(old))]
+        return ""
+
     monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(selected))
-    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
+    monkeypatch.setattr(enhance_flow, "_validate_audio", validate)
     monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
-    monkeypatch.setattr(state.prefs, "save", lambda: saves.append(state.prefs.enhance_audio_path) or "")
+    monkeypatch.setattr(
+        state.prefs, "save",
+        lambda: saves.append((state.prefs.last_enhanced_dir, state.prefs.enhance_audio_path)) or "",
+    )
 
     enhance_flow.select_audio(state)
 
     assert state.prefs.enhance_audio_path == str(normalized)
-    assert saves == [str(normalized)]
+    assert saves == [(str(tmp_path), str(old)), (str(tmp_path), str(normalized))]
+
+
+@pytest.mark.parametrize("valid_audio", [False, True])
+def test_select_audio_remembers_rejected_selection_folder(tmp_path: Path, monkeypatch, valid_audio: bool) -> None:
+    # Neither a validation error nor declining the metadata prompt switches the audio,
+    # but the next picker opens in the folder the user chose from.
+    new_dir = tmp_path / "other"
+    new_dir.mkdir()
+    old = tmp_path / "old.m4b"
+    state = make_state(old)
+    selections = iter([str(new_dir / "candidate.mp3"), ""])
+    starts: list[str] = []
+
+    def pick(*_args, initialdir, **_kwargs):
+        starts.append(initialdir)
+        return next(selections)
+
+    save = Mock(return_value="")
+    monkeypatch.setattr(state.prefs, "save", save)
+    monkeypatch.setattr(enhance_flow, "_ask_file_path", pick)
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "" if valid_audio else "Invalid audio")
+    monkeypatch.setattr(enhance_flow.ask, "ask_error", Mock())
+    monkeypatch.setattr(AppMetadata, "load_from_file", Mock(return_value=object()))
+    monkeypatch.setattr(enhance_flow.ask, "ask_confirm", Mock(return_value=False))
+
+    enhance_flow.select_audio(state)
+    enhance_flow.select_audio(state)
+
+    assert state.prefs.last_enhanced_dir == str(new_dir)
+    assert state.prefs.enhance_audio_path == str(old)
+    assert starts == [str(tmp_path), str(new_dir)]
+    save.assert_called_once_with()
 
 
 def test_select_audio_keeps_a_symlinked_audio_path(tmp_path: Path, monkeypatch) -> None:
@@ -182,7 +223,29 @@ def test_select_audio_save_failure_restores_previous_selection(tmp_path: Path, m
     enhance_flow.select_audio(state)
 
     assert state.prefs.enhance_audio_path == str(old)
+    assert state.prefs.last_enhanced_dir == str(tmp_path)
     assert "disk full" in errors[0]
+
+
+def test_select_text_remembers_missing_source_directory(tmp_path: Path, monkeypatch) -> None:
+    # The source directory is saved even if the typed file does not exist.
+    state, _artifacts = prepare(tmp_path)
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
+    monkeypatch.setattr(enhance_flow.hints, "show_hint_if_necessary", Mock())
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(tmp_path / "missing.txt"))
+    save = Mock(return_value="")
+    monkeypatch.setattr(state.prefs, "save", save)
+
+    def show_error(_message):
+        save.assert_called_once_with()
+        assert state.prefs.last_text_dir == str(tmp_path)
+
+    error = Mock(side_effect=show_error)
+    monkeypatch.setattr(enhance_flow.ask, "ask_error", error)
+
+    enhance_flow.select_text(state)
+
+    error.assert_called_once()
 
 
 def test_select_text_atomically_replaces_book_then_invalidates_timed_cache(tmp_path: Path, monkeypatch) -> None:
@@ -200,7 +263,8 @@ def test_select_text_atomically_replaces_book_then_invalidates_timed_cache(tmp_p
     monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(source))
     monkeypatch.setattr(enhance_flow.ask, "ask_confirm", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(enhance_flow.enhance_text, "import_source_book", lambda *_args: replacement)
-    monkeypatch.setattr(state.prefs, "save", lambda: "")
+    # Failing to save picker history must not block importing a valid source.
+    monkeypatch.setattr(state.prefs, "save", lambda: "disk full")
 
     enhance_flow.select_text(state)
 

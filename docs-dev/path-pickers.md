@@ -2,6 +2,24 @@
 
 Full-screen Textual pickers that return one file or directory path. For EPUB import, text import, opening an existing project, choosing a new project's directory (all three New Project options) and the ABR audio file to take a new project's settings from, choosing a voice sample, the speed-up tool's sound clip, the enhance-audiobook source audio and text/EPUB prompts, local model and per-voice LoRA directories, and the audio concatenation tool's source directory, **Options → Program preferences → File dialogs** chooses the Textual browser (default), the tkinter dialog (with console fallback if unavailable), or a direct console path prompt. Other call sites still use `ask.ask_file_path()` or `ask.ask_dir_path()` independently of this setting.
 
+## Remembered directories
+
+Voice samples, text/EPUB imports, Enhance audiobook inputs, and Open/New Project
+remember the parent of a returned selection before the app validates or accepts
+it. Browsing, cancellation, and choices rejected inside the picker itself don't
+change this history. If the remembered directory is usable, it takes priority
+when choosing where the next file browser opens, including over the current
+audiobook or project location for those pickers. The project pickers share one
+history entry for the folder containing the projects, not the selected project
+folder itself.
+
+Local LoRA selections also remember the selected adapter's parent before
+validation, in one app-wide `last_lora_dir` shared by all voices and models.
+The current voice's local adapter for that model takes priority if its parent
+still exists; otherwise the browser uses the remembered directory, then its
+normal default. Hugging Face selections and base model pickers don't use or
+change LoRA history.
+
 ## Layers
 
 | Layer | Where | Role |

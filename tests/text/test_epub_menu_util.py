@@ -53,19 +53,32 @@ class TestEpubMenuUtil(unittest.TestCase):
         self.assertEqual(path, "")
         ask_error.assert_called_once_with("Not a regular file")
 
-    def test_ask_epub_path_rejects_non_epub_file(self):
+    def test_ask_epub_path_remembers_directory_of_rejected_non_epub_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             text_path = os.path.join(temp_dir, "book.txt")
             with open(text_path, "w", encoding="utf-8") as file:
                 file.write("stub")
             prefs = Prefs()
 
+            def show_error(_message):
+                self.assertEqual(prefs.last_text_dir, temp_dir)
+
             with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=text_path), \
-                    patch("tts_audiobook_tool.ask.ask_error") as ask_error:
+                    patch("tts_audiobook_tool.ask.ask_error", side_effect=show_error) as ask_error:
                 path = EpubMenuUtil.ask_epub_path(prefs)
 
         self.assertEqual(path, "")
         ask_error.assert_called_once_with("Must select an .epub file")
+
+    def test_ask_epub_path_cancel_keeps_last_text_dir(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prefs = Prefs(last_text_dir=temp_dir)
+            with patch("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", return_value=""), \
+                    patch.object(prefs, "save") as save:
+                self.assertEqual(EpubMenuUtil.ask_epub_path(prefs), "")
+
+            save.assert_not_called()
+            self.assertEqual(prefs.last_text_dir, temp_dir)
 
     def test_import_epub_returns_result(self):
         expected = EpubImportResult(

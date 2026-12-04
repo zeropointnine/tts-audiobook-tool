@@ -61,6 +61,31 @@ def test_get_from_std_in_returns_empty_without_segmenting(monkeypatch) -> None:
     assert segmentation_calls == []
 
 
+@pytest.mark.parametrize("selection", ["", "missing.txt"])
+def test_get_from_text_file_remembers_explicit_path_before_validation(tmp_path, monkeypatch, selection):
+    # A missing file is rejected, but the directory is already remembered when the error is shown.
+    previous = tmp_path / "old-directory"
+    previous.mkdir()
+    prefs = Prefs(last_text_dir=str(previous))
+
+    def choose_path(*args, initialdir, **kwargs):
+        assert initialdir == str(previous)
+        return str(tmp_path / selection) if selection else ""
+
+    errors: list[str] = []
+
+    def show_error(message: str):
+        assert prefs.last_text_dir == str(tmp_path)
+        errors.append(message)
+
+    monkeypatch.setattr("tts_audiobook_tool.menus.text_menu.TextMenu.ask_import_file_path", choose_path)
+    monkeypatch.setattr(ask_phrase_groups.ask, "ask_error", show_error)
+
+    assert ask_phrase_groups.get_from_text_file(42, SegmentationStrategy.SENTENCE, "en", prefs) == ([], "", "")
+    assert prefs.last_text_dir == str(tmp_path if selection else previous)
+    assert bool(errors) == bool(selection)
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
 def test_get_from_text_file_rejects_fifo_without_opening_it(tmp_path, monkeypatch) -> None:
     # A typed (or console-entered) FIFO exists but isn't a file; opening one

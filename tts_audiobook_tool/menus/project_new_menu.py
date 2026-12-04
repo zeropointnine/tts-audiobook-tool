@@ -80,11 +80,13 @@ class ProjectNewMenu:
     @staticmethod
     def get_new_project_initialdir(state: State) -> str:
         """
-        Where the new-project directory prompt starts: the current project's
-        parent directory (where sibling projects live) if it exists, otherwise
-        the current project's directory. With no project, the user's home
-        directory (see `app_paths.get_default_dialog_dir()`).
+        Start in the last picked project's parent if it still exists. Otherwise
+        start in the current project's parent if it exists, in the project
+        directory if it doesn't, or in the user's home if no project is loaded.
         """
+        remembered = state.prefs.last_project_dir
+        if remembered and Path(remembered).is_dir():
+            return remembered
         dir_path = state.project.dir_path
         if not dir_path:
             return app_paths.get_default_dialog_dir()
@@ -170,6 +172,7 @@ class ProjectNewMenu:
 
         if not dir:
             return False
+        state.prefs.remember_picker_directory("last_project_dir", Path(dir).parent)
 
         old_project = state.project
 
@@ -244,6 +247,7 @@ class ProjectNewMenu:
             if not dest_dir:
                 did_cancel = True
                 return False
+            state.prefs.remember_picker_directory("last_project_dir", Path(dest_dir).parent)
 
             abr_path = ProjectNewMenu.ask_abr_file_path(
                 "Now enter the path to the tts-audiobook-tool ABR audio file:",
@@ -294,7 +298,7 @@ class ProjectNewMenu:
             dest_prepared = True
 
             # Build, save, and reload the new project before changing either
-            # the selected project or the persisted preference. A failed import
+            # the selected project or its persisted active-project path. A failed import
             # must not silently replace the project the user was working on.
             new_project = Project(dir_path=dest_path)
             ProjectTransferUtil.apply_project_settings(new_project, snapshot_project)

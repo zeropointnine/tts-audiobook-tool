@@ -238,9 +238,6 @@ class VoiceMenuShared:
         Returns (path, sound), or None on cancel or error (after the error
         prompt). Saves nothing to the project.
         """
-        if state.prefs.last_voice_dir and not os.path.exists(state.prefs.last_voice_dir):
-            state.prefs.last_voice_dir = ""
-            state.prefs.save()
         path = VoiceMenuShared.ask_voice_file(state.prefs, tts_type, message_override)
         if not path:
             return None
@@ -248,9 +245,6 @@ class VoiceMenuShared:
         if not os.path.exists(path) or not os.path.isfile(path):
             ask.ask_error(f"File doesn't exist: {path}")
             return None
-
-        state.prefs.last_voice_dir = str(Path(path).parent)
-        state.prefs.save()
 
         # Load sound
         sound_result = SoundFileUtil.load(path)
@@ -1506,6 +1500,7 @@ class VoiceMenuShared:
         path = VoiceMenuShared.ask_sound_file_path(prefs, console_message, requestor_title)
         if not path:
             return ""
+        prefs.remember_picker_directory("last_voice_dir", Path(path).parent)
 
         if not os.path.exists(path):
             ask.ask_error(f"File not found: {path}")
@@ -1526,7 +1521,7 @@ class VoiceMenuShared:
         and the shared sound file filters. Does not validate the file.
         Returns the normalized path, or empty string on cancel.
         """
-        initial_dir = prefs.last_voice_dir
+        initial_dir = prefs.last_voice_dir if prefs.last_voice_dir and Path(prefs.last_voice_dir).is_dir() else ""
         # The console prompts prefill a directory, not a file path
         # The hope is that this is more of a convenience than a hinderance
         match prefs.file_dialog_type:
