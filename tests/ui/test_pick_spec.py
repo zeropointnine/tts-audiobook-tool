@@ -13,6 +13,7 @@ from tts_audiobook_tool.textual.fspicker.pick_spec import (
     Reject,
     decide,
 )
+from tts_audiobook_tool.textual.fspicker import PickerScreen, picker_screen
 from tts_audiobook_tool.textual.fspicker.picker_screen import nearest_existing_directory
 
 
@@ -175,7 +176,20 @@ def test_whitespace_only_counts_as_empty(tree: Path) -> None:
 
 def test_nearest_existing_directory(tmp_path: Path, monkeypatch) -> None:
     # A stale or not-yet-created start location falls back to its nearest existing ancestor
-    monkeypatch.chdir(tmp_path)
     assert nearest_existing_directory(tmp_path / "gone" / "deeper") == tmp_path
-    assert nearest_existing_directory("") == tmp_path
     assert nearest_existing_directory(tmp_path / "notes.txt") == tmp_path
+
+
+def test_start_location_defaults_to_home(tmp_path: Path, monkeypatch) -> None:
+    # No location (eg, nothing remembered) starts at home, not cwd (the app's
+    # install directory when started by launch.py); as does a location with no
+    # existing ancestor (eg, a missing Windows drive)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+    assert nearest_existing_directory("") == home
+    assert PickerScreen(PickSpec.choose_directory())._location == home
+    monkeypatch.setattr(picker_screen, "is_dir", lambda path: path == home)
+    assert nearest_existing_directory(tmp_path / "gone") == home

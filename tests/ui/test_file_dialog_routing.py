@@ -71,3 +71,22 @@ def test_file_dialog_preference_routes_each_picker(
         typed_input.assert_not_called()
         open_file.assert_not_called()
         open_dir.assert_called_once_with(title="Select existing project directory", initialdir=str(tmp_path), mustexist=True)
+
+
+def test_system_dialogs_start_at_home_without_initialdir(monkeypatch, tmp_path: Path) -> None:
+    # With nothing remembered, the system dialogs start in the home directory,
+    # not in the cwd (the app's install directory when started by launch.py)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    open_file = Mock(return_value="")
+    open_dir = Mock(return_value="")
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(
+        filedialog=SimpleNamespace(askopenfilename=open_file, askdirectory=open_dir),
+    ))
+
+    ask.ask_file_path("console", "Select file")
+    ask.ask_dir_path("console", "Select directory")
+    assert open_file.call_args.kwargs["initialdir"] == str(home)
+    assert open_dir.call_args.kwargs["initialdir"] == str(home)

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from tts_audiobook_tool.app_support import hints
+from tts_audiobook_tool.app_support import app_paths, hints
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata
@@ -83,15 +83,11 @@ class ProjectNewMenu:
         Where the new-project directory prompt starts: the current project's
         parent directory (where sibling projects live) if it exists, otherwise
         the current project's directory. With no project, the user's home
-        directory, so every dialog type starts in the same place (an empty
-        initialdir means the cwd to some dialogs, an OS-chosen default to others).
+        directory (see `app_paths.get_default_dialog_dir()`).
         """
         dir_path = state.project.dir_path
         if not dir_path:
-            try:
-                return str(Path.home())
-            except RuntimeError:  # home directory can't be determined
-                return ""
+            return app_paths.get_default_dialog_dir()
         parent = Path(dir_path).expanduser().parent
         if parent.is_dir():
             return str(parent)
@@ -130,10 +126,7 @@ class ProjectNewMenu:
         """
         if state.project.dir_path:
             return state.project.dir_path
-        try:
-            return str(Path.home())
-        except RuntimeError:  # home directory can't be determined
-            return ""
+        return app_paths.get_default_dialog_dir()
 
     @staticmethod
     def validate_abr_file_type(path: Path) -> str | None:

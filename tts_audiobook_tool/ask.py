@@ -11,7 +11,7 @@ import re
 import sys
 from typing import Callable
 from tts_audiobook_tool import text_util
-from tts_audiobook_tool.app_support import path_norm
+from tts_audiobook_tool.app_support import app_paths, path_norm
 from tts_audiobook_tool.app_types import Saveable
 from tts_audiobook_tool.ask_advanced import AskAdvanced
 from tts_audiobook_tool.constants import *
@@ -195,7 +195,9 @@ def ask_file_path(
     try:
         from tkinter import filedialog
         printt(f"{COL_DIM_ITALICS}GUI file dialog: {COL_DEFAULT}{dialog_title.rstrip().rstrip(':')}")
-        path = filedialog.askopenfilename(title=dialog_title, filetypes=filetypes, initialdir=initialdir)
+        path = filedialog.askopenfilename(
+            title=dialog_title, filetypes=filetypes, initialdir=initialdir or app_paths.get_default_dialog_dir(),
+        )
         did_tk = True
         if isinstance(path, tuple):
             path = ""
@@ -224,7 +226,9 @@ def ask_dir_path(
     try:
         from tkinter import filedialog
         printt(f"{COL_DIM_ITALICS}GUI directory dialog: {COL_DEFAULT}{dialog_title.rstrip().rstrip(':')}")
-        path = filedialog.askdirectory(title=dialog_title, initialdir=initialdir, mustexist=mustexist)
+        path = filedialog.askdirectory(
+            title=dialog_title, initialdir=initialdir or app_paths.get_default_dialog_dir(), mustexist=mustexist,
+        )
         did_tk = True
         if isinstance(path, tuple):
             path = ""

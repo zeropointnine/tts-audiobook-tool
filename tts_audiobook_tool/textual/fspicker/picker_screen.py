@@ -98,16 +98,30 @@ class ModeUI(NamedTuple):
     placeholder: str
 
 
+def default_location() -> Path:
+    """Where a picker starts with no location given: the home directory, or
+    cwd if home can't be determined. Not cwd first: an app's cwd is often its
+    install directory, rarely where the user's files are.
+    """
+    try:
+        home = MakePath.of("~").expanduser()
+    except RuntimeError:  # home directory can't be determined
+        return MakePath.of(".").absolute()
+    return home if is_dir(home) else MakePath.of(".").absolute()
+
+
 def nearest_existing_directory(location: str | Path) -> Path:
     """The navigator can only list a directory that exists (eg, not a deleted
     project or a directory still to be created), so start from the nearest
-    existing ancestor; cwd if there is none.
+    existing ancestor; `default_location()` with no location, or no such ancestor.
     """
-    path = MakePath.of(location or ".").expanduser().absolute()
+    if not location:
+        return default_location()
+    path = MakePath.of(location).expanduser().absolute()
     for candidate in (path, *path.parents):
         if is_dir(candidate):
             return candidate
-    return MakePath.of(".").absolute()
+    return default_location()
 
 
 class PickerScreen(ModalScreen[Path | None]):
@@ -265,7 +279,7 @@ class PickerScreen(ModalScreen[Path | None]):
     def __init__(
         self,
         spec: PickSpec,
-        location: str | Path = ".",
+        location: str | Path = "",
         *,
         title: str = "",
         select_label: str = "",
@@ -277,6 +291,7 @@ class PickerScreen(ModalScreen[Path | None]):
         Args:
             spec: What to pick.
             location: Starting directory; if missing, its nearest existing ancestor.
+                Empty for `default_location()` (home).
             title: The dialog's title, shown in the header (see `set_header_text`).
             select_label: Select button label; defaults by mode (see `MODE_UI`).
             default_name: Initial text of the path input (eg, a suggested file name).

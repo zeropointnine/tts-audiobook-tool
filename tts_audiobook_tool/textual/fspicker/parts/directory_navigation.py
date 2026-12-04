@@ -329,7 +329,10 @@ class DirectoryNavigation(ReverseHighlightOptionList):
 
     def on_mount(self) -> None:
         """Populate the widget once the DOM is ready."""
-        self._location = self._initial_location
+        # Not a plain assignment: the watcher only fires on a change, and the
+        # initial location may equal the reactive's default (cwd at import time)
+        self.set_reactive(DirectoryNavigation._location, self._initial_location)
+        self._watch__location()
 
     def _settle_highlight(self) -> None:
         """Settle the highlight somewhere useful if it's not anywhere.

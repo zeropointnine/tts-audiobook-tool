@@ -301,6 +301,22 @@ def test_start_location_falls_back_to_nearest_existing_ancestor(tmp_path: Path) 
     run(exercise())
 
 
+def test_start_location_equal_to_reactive_default_is_still_listed(tmp_path: Path, monkeypatch) -> None:
+    # The location reactive defaults to cwd; starting there (eg, no remembered
+    # directory) is no change, so mounting must scan without relying on the watcher
+    monkeypatch.setattr(DirectoryNavigation._location, "_default", tmp_path)
+    (tmp_path / "x").mkdir()
+    app = _Host(PickerScreen(PickSpec.new_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            assert _names(nav) == ["..", "x"]
+
+    run(exercise())
+
+
 def test_validate_failure_shows_inline_and_keeps_picker_open(tmp_path: Path) -> None:
     (tmp_path / "full").mkdir()
     (tmp_path / "full" / "f").write_text("x")
