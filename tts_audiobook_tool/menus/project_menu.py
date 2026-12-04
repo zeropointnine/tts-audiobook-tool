@@ -10,7 +10,6 @@ from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
 from tts_audiobook_tool.model_worker import ModelWorker
 from tts_audiobook_tool.menus.project_new_menu import ProjectNewMenu
 from tts_audiobook_tool.project_support.project_load_util import ProjectLoadUtil
-from tts_audiobook_tool.system_support.platforms import open_directory
 from tts_audiobook_tool.util import *
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_ops import language_util
@@ -34,13 +33,6 @@ class ProjectMenu:
             if did:
                 print_feedback("Project directory set:", state.project.dir_path)
 
-        def on_view(_: State, __: MenuItem) -> None:
-            err = open_directory(state.project.dir_path)
-            if err:
-                ask.ask_error(err)
-            else:
-                print_feedback("Launched window")
-
         def on_clear_language(_: State, __: MenuItem) -> None:
             state.project.language_code = ""
             Whitelist().set_language_code("")
@@ -62,6 +54,10 @@ class ProjectMenu:
             if state.project.dir_path:
 
                 items.append(
+                    MenuItem("Close project", on_close_project)
+                )
+
+                items.append(
                     MenuItem(
                         lambda _: make_menu_label("Language code", state.project.language_code or "none"),
                         on_language,
@@ -73,13 +69,6 @@ class ProjectMenu:
                     items.append(
                         MenuItem("Clear language code", on_clear_language)
                     )
-
-                items.append(
-                    MenuItem(
-                        "Open project directory in system file explorer", on_view,
-                        superlabel=" ", superlabel_no_blank_line=True
-                    )
-                )
 
             return items
 
@@ -133,6 +122,13 @@ class ProjectMenu:
         return True
 
 # ---
+
+def on_close_project(state: State, __: MenuItem) -> None:
+    """Close the loaded project: forget its directory and load an empty project."""
+    if not ask.ask_confirm("Close the current project? ", echo_yes=True):
+        return
+    state.reset()
+    print_feedback("Project closed")
 
 def on_language(state: State, __: MenuItem) -> None:
 

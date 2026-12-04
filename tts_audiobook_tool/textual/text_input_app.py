@@ -21,6 +21,9 @@ from tts_audiobook_tool.textual.textual_shared import TEXTUAL_SHARED_CSS, can_te
 class TextInputTextualApp(App[str]):
     """Full-screen multiline text input which submits or discards on exit."""
 
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
+
     CSS = TEXTUAL_SHARED_CSS + """
     #text-input {
         height: 1fr;

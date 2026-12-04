@@ -20,6 +20,7 @@ from tts_audiobook_tool import text_util
 from tts_audiobook_tool.tts import Tts, TtsRuntimeMode
 from tts_audiobook_tool.tts_models.qwen3_base_model import Qwen3BaseModel
 from tts_audiobook_tool.tts_models.tts_model_type import TtsBackendKind, TtsModelType
+from tts_audiobook_tool.util import ellipsize_path_for_menu
 from tts_audiobook_tool.util import COL_DIM, COL_ERROR, ellipsize
 
 
@@ -231,18 +232,22 @@ def test_qwen_voice_design_status_counts_instructions(voices, expected):
 
 @pytest.mark.parametrize("model_id, voices, expected", [
     ("breeze_tts_2_local", [Voice(loras={"breeze_tts_2_local": VoiceLora(ModelTarget.local("/runs/fw-leda/lora/checkpoint-step-000500"))})],
-     "LoRA fw-leda-checkpoint-step-000500"),
-    ("omnivoice_local", [Voice(loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo/sub/dir"))})], "LoRA repo-dir"),
+     f"LoRA {ellipsize_path_for_menu('/runs/fw-leda/lora/checkpoint-step-000500')}"),
+    ("omnivoice_local", [Voice(loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo/sub/dir"))})],
+     f"LoRA {ellipsize_path_for_menu('owner/repo/sub/dir')}"),
     ("omnivoice_local", [Voice("first.flac"), Voice(loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo"))})],
      "first, +1 more, +LoRA"),
     ("breeze_tts_2_local", [Voice("first.flac"), Voice(loras={"other_model": VoiceLora(ModelTarget.hf("owner/repo"))})], "first, +1 more"),
-    ("vibevoice_local", [Voice(loras={"vibevoice_local": VoiceLora(ModelTarget.hf("vibevoice-community/klett"))})], "LoRA klett"),
+    ("vibevoice_local", [Voice(loras={"vibevoice_local": VoiceLora(ModelTarget.hf("vibevoice-community/klett"))})],
+     f"LoRA {ellipsize_path_for_menu('vibevoice-community/klett')}"),
     ("vibevoice_local", [Voice("first.flac"), Voice(loras={"vibevoice_local": VoiceLora(ModelTarget.hf("owner/repo"))})],
      "first, +1 more, +LoRA"),
 ])
 def test_voices_status_shows_per_voice_lora(model_id, voices, expected):
     # Breeze TTS 2, OmniVoice and VibeVoice use the same per-voice status policy: a LoRA-only
     # voice has a value; any voice's active LoRA adds a terse "+LoRA" beside samples.
+    # LoRA-only labels show the standard menu-ellipsized target path, so expected values
+    # derive from ellipsize_path_for_menu instead of hardcoded inferred names.
     from tts_audiobook_tool.menus.menu_status import _make_voices_text
 
     state = make_state(TtsModelType.require_by_id(model_id))

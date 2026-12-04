@@ -145,6 +145,9 @@ class WorkerTextualApp(WorkerSessionMixin[ResultT], App[ResultT]):
     and the app exit.
     """
 
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
+
     BINDINGS: ClassVar[list[BindingType]] = [
         # Shadow Textual's default Ctrl+C action; Escape owns interruption.
         Binding("ctrl+c", "ignore_ctrl_c", show=False, priority=True),

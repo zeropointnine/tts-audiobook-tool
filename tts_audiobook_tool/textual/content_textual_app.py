@@ -147,6 +147,9 @@ class ContentTextualApp(App[EditorClosed | EditorResultT], Generic[EditorResultT
     session-scoped per-editor store.
     """
 
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
+
     CSS = "\n".join((TEXTUAL_SHARED_CSS, CONTENT_TEXTUAL_APP_CSS))
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "quit_editor", "Quit", show=False),

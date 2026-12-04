@@ -9,8 +9,9 @@ import tts_audiobook_tool.menus.project_menu as project_menu_module
 from tts_audiobook_tool.app_types import Strictness
 from tts_audiobook_tool.constants_hints import HINT_TOLERANCE_FIRST_CLASS
 from tts_audiobook_tool.menus.menu_util import MenuItem
-from tts_audiobook_tool.menus.project_menu import ProjectMenu, on_language
+from tts_audiobook_tool.menus.project_menu import ProjectMenu, on_close_project, on_language
 from tts_audiobook_tool.prefs import Prefs
+from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 
@@ -78,6 +79,52 @@ def test_language_change_does_not_show_tolerance_hint_when_not_saved_to_en_or_es
     else:
         assert project.language_code == "de"
         assert project.save_count == 0
+
+
+def test_close_project_confirmed_resets_state(monkeypatch, tmp_path):
+    # A confirmed close forgets the remembered project dir and unloads the
+    # project, while leaving the project's files on disk untouched.
+    monkeypatch.setattr(Project, "kill", lambda _: None)
+    monkeypatch.setattr(Prefs, "save", lambda _: "")
+    monkeypatch.setattr(ask_module, "ask_confirm", lambda *_args, **_kwargs: True)
+    feedback: list[str] = []
+    monkeypatch.setattr(
+        project_menu_module, "print_feedback",
+        lambda message, *args, **kwargs: feedback.append(message),
+    )
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    state = State.for_worker(Prefs())
+    state.prefs.project_dir = str(project_dir)
+    state.project = Project(dir_path=str(project_dir))
+
+    on_close_project(state, MenuItem("Close project", lambda *_: None))
+
+    assert state.prefs.project_dir == ""
+    assert state.project.dir_path == ""
+    assert feedback == ["Project closed"]
+    assert project_dir.is_dir()
+
+
+def test_close_project_cancelled_keeps_project(monkeypatch, tmp_path):
+    # Declining the confirmation leaves the loaded project and prefs untouched.
+    monkeypatch.setattr(ask_module, "ask_confirm", lambda *_args, **_kwargs: False)
+    feedback: list[str] = []
+    monkeypatch.setattr(
+        project_menu_module, "print_feedback",
+        lambda message, *args, **kwargs: feedback.append(message),
+    )
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    state = State.for_worker(Prefs())
+    state.prefs.project_dir = str(project_dir)
+    state.project = Project(dir_path=str(project_dir))
+
+    on_close_project(state, MenuItem("Close project", lambda *_: None))
+
+    assert state.prefs.project_dir == str(project_dir)
+    assert state.project.dir_path == str(project_dir)
+    assert feedback == []
 
 
 def stub_language_prompt(

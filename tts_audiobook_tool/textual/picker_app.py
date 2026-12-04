@@ -14,6 +14,9 @@ from tts_audiobook_tool.util import printt
 class PickerApp(App[str]):
     """Full-screen host for one picker screen. Exits with the chosen path, or "" if cancelled."""
 
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
+
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+q", "ignore_ctrl_q", show=False, priority=True),
     ]

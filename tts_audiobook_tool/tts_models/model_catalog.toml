@@ -129,8 +129,8 @@ substitutions = []
 proper_name = "Breeze TTS 2"
 short_name = "Breeze TTS 2"
 instructions_message = "Enter instructions for this voice:\nWhen used without a voice sample, describe the voice (\"A warm, middle-aged male narrator with a clear voice\")\nWhen used with a voice sample, describe the delivery (\"Calm, measured narration at an unhurried pace\")\nNote that instructions can degrade voice sample likeness"
-voice_path_console = "Enter voice clone audio clip file path (transcript required): "
-voice_path_requestor = "Select voice clone audio clip (transcript required)"
+voice_path_console = "Enter voice clone audio clip file path: "
+voice_path_requestor = "Select voice clone audio clip"
 project_links = [
     "https://github.com/breezeblue-ai/breeze-tts",
     "https://huggingface.co/BreezeBlue/Breeze-TTS-2",
@@ -2195,8 +2195,8 @@ substitutions = []
 proper_name = "Breeze TTS 2"
 short_name = "Breeze TTS 2"
 instructions_message = "Enter instructions for this voice:\nWhen used without a voice sample, describe the voice (\"A warm, middle-aged male narrator with a clear voice\")\nWhen used with a voice sample, describe the delivery (\"Calm, measured narration at an unhurried pace\")\nNote that instructions can degrade voice sample likeness"
-voice_path_console = "Enter voice clone audio clip file path (transcript required): "
-voice_path_requestor = "Select voice clone audio clip (transcript required)"
+voice_path_console = "Enter voice clone audio clip file path: "
+voice_path_requestor = "Select voice clone audio clip"
 project_links = [
     "https://github.com/breezeblue-ai/breeze-tts",
     "https://huggingface.co/BreezeBlue/Breeze-TTS-2",
@@ -2658,8 +2658,8 @@ proper_name = "FireRedTTS3"
 short_name = "FireRedTTS3"
 settings_note = """
 Designed for FireRedTTS3 Base (voice cloning). Instruct also works, minus its instruct features. """
-voice_path_console = "Enter voice clone audio clip file path (transcript required): "
-voice_path_requestor = "Select voice clone audio clip (transcript required)"
+voice_path_console = "Enter voice clone audio clip file path: "
+voice_path_requestor = "Select voice clone audio clip"
 project_links = [
     "https://github.com/FireRedTeam/FireRedTTS3",
     "https://huggingface.co/FireRedTeam/FireRedTTS3",
@@ -2741,8 +2741,8 @@ proper_name = "Fish Audio Drama 3"
 short_name = "Drama 3"
 settings_note = """"""
 voice_sample_max_duration_s = 30
-voice_path_console = "Enter voice clone audio clip file path (up to 30s, transcript required): "
-voice_path_requestor = "Select voice clone audio clip (up to 30s, transcript required)"
+voice_path_console = "Enter voice clone audio clip file path (up to 30s): "
+voice_path_requestor = "Select voice clone audio clip (up to 30s)"
 project_links = [
     "https://huggingface.co/fishaudio/drama-3",
     "https://github.com/0xShug0/audio.cpp/blob/main/docs/models/fish_drama3.md",
@@ -2919,8 +2919,8 @@ substitutions = [
 [models.spec.ui]
 proper_name = "GLM-TTS"
 short_name = "GLM"
-voice_path_console = "Enter voice clone audio clip file path (transcript required): "
-voice_path_requestor = "Select voice clone audio clip (transcript required)"
+voice_path_console = "Enter voice clone audio clip file path: "
+voice_path_requestor = "Select voice clone audio clip"
 project_links = [
     "https://github.com/zai-org/GLM-TTS",
     "https://huggingface.co/zai-org/GLM-TTS",

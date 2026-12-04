@@ -154,6 +154,9 @@ RuntimeFactory = Callable[..., ConversationRuntime]
 class ConversationTextualApp(App[ConversationAppResult]):
     """Dedicated multi-turn Textual voice-chat interface."""
 
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
+
     CSS = (
         TEXTUAL_SHARED_CSS
         + CONVERSATION_CSS

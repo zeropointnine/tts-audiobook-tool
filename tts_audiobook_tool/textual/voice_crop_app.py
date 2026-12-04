@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
+from typing import ClassVar
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -218,6 +219,9 @@ class CropCenterContainer(Container):
 
 class VoiceCropApp(App[VoiceCropResult]):
     """Interactive crop editor for one voice sample."""
+
+    # Textual's default Ctrl+P command-palette overlay is not wanted here.
+    ENABLE_COMMAND_PALETTE: ClassVar[bool] = False
 
     CSS = """
     Screen {
