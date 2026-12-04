@@ -208,8 +208,13 @@ def test_enter_on_listed_file_picks_it(tmp_path: Path) -> None:
     assert app.result == (tmp_path / "clip.wav").resolve()
 
 
-def test_click_on_listed_file_only_highlights_and_double_click_picks(tmp_path: Path) -> None:
-    # A single click highlights without touching the input; a double click picks the file
+def _row_offset(nav: DirectoryNavigation, name: str) -> tuple[int, int]:
+    """A click offset (relative to `nav`) landing on the named row."""
+    return (2, nav.content_region.y - nav.region.y + _names(nav).index(name))
+
+
+def test_click_on_listed_file_fills_input_and_double_click_picks(tmp_path: Path) -> None:
+    # A single click puts the name in the input (focus stays on the list); a double click picks the file
     (tmp_path / "a.wav").write_text("x")
     (tmp_path / "clip.wav").write_text("x")
     app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
@@ -218,18 +223,147 @@ def test_click_on_listed_file_only_highlights_and_double_click_picks(tmp_path: P
         async with app.run_test() as pilot:
             nav = app.dialog.navigation
             await _loaded(pilot, nav, tmp_path)
-            index = _names(nav).index("clip.wav")
-            offset = (2, nav.content_region.y - nav.region.y + index)
+            offset = _row_offset(nav, "clip.wav")
             await pilot.click(nav, offset=offset)
-            await wait_until(pilot, lambda: nav.highlighted == index, what="highlight")
+            await wait_until(pilot, lambda: app.dialog.path_input.value == "clip.wav", what="fill")
             await pilot.pause(0.6)  # past the double-click window, so the next click isn't chained
-            assert app.dialog.path_input.value == "" and nav.has_focus
-            assert app.result is _UNSET
+            assert nav.has_focus and app.result is _UNSET
             await pilot.double_click(nav, offset=offset)
             await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
 
     run(exercise())
     assert app.result == (tmp_path / "clip.wav").resolve()
+
+
+def test_click_on_listed_file_then_open_picks_it(tmp_path: Path) -> None:
+    # The ordinary mouse flow: click a file, then the Open button
+    (tmp_path / "a.wav").write_text("x")
+    (tmp_path / "clip.wav").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.click(nav, offset=_row_offset(nav, "clip.wav"))
+            await wait_until(pilot, lambda: app.dialog.path_input.value == "clip.wav", what="fill")
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "clip.wav").resolve()
+
+
+def test_click_on_directory_or_parent_in_file_picker_leaves_input_alone(tmp_path: Path) -> None:
+    # Only pickable entries fill the input: not directories in a file picker, nor ".."
+    (tmp_path / "sub").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path, default_name="keep.txt"))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            for name in ("..", "sub"):
+                await pilot.click(nav, offset=_row_offset(nav, name))
+                await pilot.pause(0.6)
+                assert app.dialog.path_input.value == "keep.txt"
+                assert nav.location == tmp_path
+
+    run(exercise())
+
+
+def test_click_on_listed_directory_then_select_picks_it(tmp_path: Path) -> None:
+    # Directory picker: a single click names the directory, so Select picks it, not the one shown
+    (tmp_path / "proj").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.click(nav, offset=_row_offset(nav, "proj"))
+            await wait_until(pilot, lambda: app.dialog.path_input.value == "proj", what="fill")
+            assert nav.location == tmp_path
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "proj").resolve()
+
+
+def test_double_click_into_directory_clears_clicked_name(tmp_path: Path) -> None:
+    # Directory picker: the first click of a double click fills the name; opening the
+    # directory then clears it, since it named an entry of the old directory
+    (tmp_path / "a").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.double_click(nav, offset=_row_offset(nav, "a"))
+            await _loaded(pilot, nav, tmp_path / "a")
+            await pilot.pause()
+            assert app.dialog.path_input.value == ""
+
+    run(exercise())
+
+
+def test_navigating_keeps_a_clicked_name_once_edited(tmp_path: Path) -> None:
+    # Save mode: a clicked name the user then edits is theirs, and survives browsing elsewhere
+    (tmp_path / "book.m4b").write_text("x")
+    (tmp_path / "sub").mkdir()
+    app = _Host(PickerScreen(PickSpec.new_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            field = app.dialog.path_input
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.click(nav, offset=_row_offset(nav, "book.m4b"))
+            await wait_until(pilot, lambda: field.value == "book.m4b", what="fill")
+            field.value = "book2.m4b"
+            await pilot.pause(0.6)
+            await pilot.double_click(nav, offset=_row_offset(nav, "sub"))
+            await _loaded(pilot, nav, tmp_path / "sub")
+            await pilot.pause()
+            assert field.value == "book2.m4b"
+
+    run(exercise())
+
+
+def test_click_on_existing_directory_in_create_mode_leaves_input_alone(tmp_path: Path) -> None:
+    # A new-directory picker can't pick an existing directory, so clicking one is just browsing
+    (tmp_path / "old").mkdir()
+    app = _Host(PickerScreen(PickSpec.new_directory(allow_existing=False), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.click(nav, offset=_row_offset(nav, "old"))
+            await pilot.pause()
+            assert app.dialog.path_input.value == ""
+
+    run(exercise())
+
+
+def test_click_on_tilde_named_file_fills_a_path_anchored_here(tmp_path: Path) -> None:
+    # A name starting with "~" would be read as a home directory, so it's filled as "./~name"
+    (tmp_path / "~notes.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            await pilot.click(nav, offset=_row_offset(nav, "~notes.txt"))
+            await wait_until(pilot, lambda: app.dialog.path_input.value.endswith("~notes.txt"), what="fill")
+            await _press_select(pilot, app.dialog)
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "~notes.txt").resolve()
 
 
 def test_enter_on_listed_existing_file_asks_before_replacing(tmp_path: Path) -> None:

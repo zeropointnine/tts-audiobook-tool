@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -312,6 +313,8 @@ class PickerScreen(ModalScreen[Path | None]):
         )
         self._pending_overwrite: Path | None = None
         """An existing file the user has been asked to confirm replacing."""
+        self._click_filled: str | None = None
+        """The input text put there by the latest click on a list entry, cleared on navigation if unedited."""
 
     @property
     def mode_ui(self) -> ModeUI:
@@ -489,6 +492,39 @@ class PickerScreen(ModalScreen[Path | None]):
     def _forget_highlight(self) -> None:
         # The list is cleared while the new location is scanned; nothing is highlighted until it's shown
         self.highlighted_path = None
+
+    @on(DirectoryNavigation.Clicked, "#navigation")
+    def _fill_from_click(self, event: DirectoryNavigation.Clicked) -> None:
+        """Put a clicked pickable entry's name in the input, so the select button acts on it.
+
+        Focus stays on the list (eg, for the second click of a double click).
+        """
+        if not self._fills_on_click(event.path):
+            return
+        name = event.path.name
+        # A name typed with a leading "~" means a home directory, so anchor it here
+        text = f".{os.sep}{name}" if name.startswith("~") else name
+        self.path_input.value = text
+        self._click_filled = text
+
+    def _fills_on_click(self, path: Path) -> bool:
+        """Does a single click on this entry fill the input? Only for entries this picker could pick."""
+        if path.name == "..":
+            return False
+        if self.spec.picks_directories:
+            # In "create" mode an existing directory can't be picked; clicking it is just browsing
+            return is_dir(path) and self.spec.existence is not Existence.MUST_NOT_EXIST
+        return not is_dir(path)
+
+    @on(DirectoryNavigation.Changed, "#navigation")
+    def _forget_click_fill(self) -> None:
+        """Clear a clicked name, still unedited, on navigating: it would name an entry of the old directory.
+
+        Text typed (or given as `default_name`) is kept, eg a name to save under while browsing.
+        """
+        if self._click_filled is not None and self.path_input.value == self._click_filled:
+            self.path_input.value = ""
+        self._click_filled = None
 
     @on(DirectoryNavigation.Selected, "#navigation")
     def _pick_selected_file(self, event: DirectoryNavigation.Selected) -> None:

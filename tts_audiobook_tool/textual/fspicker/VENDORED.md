@@ -27,10 +27,12 @@ with upstream.
   plain strings (no format callables). See
   [docs-dev/path-pickers.md](<../../../docs-dev/path-pickers.md>).
 - Files in the list: Enter or a double click confirms the file directly
-  (same rules as Enter in the path input), leaving the input and focus alone;
-  a single click only highlights. `DirectoryNavigation.Selected` is posted for
-  Enter and double clicks only. Upstream filled the input and focused it on
-  any selection, including a single click.
+  (same rules as Enter in the path input), leaving the input and focus alone.
+  `DirectoryNavigation.Selected` is posted for Enter and double clicks only.
+  A single click that neither selects nor opens posts
+  `DirectoryNavigation.Clicked`; the screen fills the input with the entry's
+  name if the picker could pick it, leaving focus on the list. Upstream filled
+  the input and focused it on any selection.
 - `DirectoryNavigation` scanning: navigating clears the list to a disabled
   `...` placeholder until the new location's scan finishes (`is_scanning`),
   so the previous location's rows can't be picked meanwhile. A scan works on

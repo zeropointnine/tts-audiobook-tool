@@ -267,6 +267,10 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     class Selected(_PathMessage):
         """Message sent when a file is selected (Enter, or a double click)."""
 
+    class Clicked(_PathMessage):
+        """Message sent when a single click on an entry neither selects nor opens it
+        (a file, or a directory when a double click is needed to open one)."""
+
     class PermissionError(_PathMessage):
         """Message sent when there's a permission problem with a path."""
 
@@ -569,10 +573,14 @@ class DirectoryNavigation(ReverseHighlightOptionList):
                 # ...we do navigation and don't post anything from here.
                 # (".." included: the setter removes it as text, not following links)
                 self.location = event.option.location
+            else:
+                self.post_message(self.Clicked(self, event.option.location))
         elif self._select_file:
             # If it's not a directory it should be a file; that should be a
             # selection event.
             self.post_message(self.Selected(self, event.option.location))
+        else:
+            self.post_message(self.Clicked(self, event.option.location))
 
 
 ### directory_navigation.py ends here
