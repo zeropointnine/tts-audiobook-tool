@@ -74,7 +74,7 @@ def test_non_empty_directory_errors_in_dialog_then_new_name_is_returned(monkeypa
             screen = app.screen
             assert isinstance(screen, PickerScreen)
             nav = screen.query_one(DirectoryNavigation)
-            await wait_until(pilot, lambda: nav.location == tmp_path and nav.option_count > 0, what="listing")
+            await wait_until(pilot, lambda: nav.location == tmp_path and not nav.is_scanning, what="listing")
             screen.query_one("#select", Button).press()
             error = screen.query_one("#error", Static)
             await wait_until(pilot, lambda: str(error.content) == "Directory is not empty", what="error")
@@ -136,7 +136,7 @@ def test_wrong_file_type_errors_in_dialog_then_abr_file_is_returned(monkeypatch,
             screen = app.screen
             assert isinstance(screen, PickerScreen)
             nav = screen.query_one(DirectoryNavigation)
-            await wait_until(pilot, lambda: nav.location == tmp_path and nav.option_count > 0, what="listing")
+            await wait_until(pilot, lambda: nav.location == tmp_path and not nav.is_scanning, what="listing")
             screen.path_input.value = "notes.txt"
             screen.query_one("#select", Button).press()
             error = screen.query_one("#error", Static)

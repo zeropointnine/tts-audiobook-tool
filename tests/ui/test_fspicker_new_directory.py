@@ -67,7 +67,7 @@ async def _loaded(pilot, app: PickerApp, location: Path) -> PickerScreen:
     screen = app.screen
     assert isinstance(screen, PickerScreen)
     nav = screen.query_one(DirectoryNavigation)
-    await wait_until(pilot, lambda: nav.location == location and nav.option_count > 0, what="listing")
+    await wait_until(pilot, lambda: nav.location == location and not nav.is_scanning, what="listing")
     return screen
 
 

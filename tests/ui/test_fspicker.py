@@ -1,5 +1,6 @@
 """Behaviour of the vendored fspicker screen and path completion."""
 import asyncio
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static
 
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
-from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation
+from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation, directory_navigation
 from tts_audiobook_tool.textual.fspicker.picker_screen import FileFilter
 from tts_audiobook_tool.textual.fspicker.suggest_path import SuggestPath
 from textual_editor_stubs import run, wait_until
@@ -36,7 +37,7 @@ async def _loaded(pilot, nav: DirectoryNavigation, location: Path) -> None:
     # Listings load on a worker thread; wait until the wanted directory is shown
     await wait_until(
         pilot,
-        lambda: nav.location.resolve() == location.resolve() and nav.option_count > 0,
+        lambda: nav.location.resolve() == location.resolve() and not nav.is_scanning,
         what=f"listing of {location}",
     )
 
@@ -485,6 +486,95 @@ def test_subclass_adds_widgets_without_disturbing_the_base(tmp_path: Path) -> No
 
     run(exercise())
     assert app.result == (tmp_path / "a.wav").resolve()
+
+
+# --- Scanning a directory
+
+def _gate_iterdir(monkeypatch, slow: Path) -> threading.Event:
+    """Hold scans of `slow` (on the worker thread) until the returned event is set."""
+    release = threading.Event()
+    iterdir = Path.iterdir
+
+    def gated(self: Path):
+        if self == slow:
+            release.wait(5)
+        return iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", gated)
+    return release
+
+
+def test_slow_directory_shows_only_a_placeholder_until_scanned(tmp_path: Path, monkeypatch) -> None:
+    # Entering a slow directory drops the old rows at once: Down+Enter mid-scan can't
+    # pick the parent's file, which used to stay listed (and selectable) until the scan finished
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "new.txt").write_text("x")
+    (tmp_path / "old.txt").write_text("x")
+    release = _gate_iterdir(monkeypatch, tmp_path / "sub")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            try:
+                await _loaded(pilot, nav, tmp_path)
+                await _highlight(pilot, nav, "sub")
+                await pilot.press("enter")
+                await wait_until(pilot, lambda: nav.location == tmp_path / "sub", what="navigation")
+                assert nav.is_scanning
+                assert nav.option_count == 1
+                placeholder = nav.get_option_at_index(0)
+                assert placeholder.disabled and str(placeholder.prompt) == DirectoryNavigation.SCANNING_PROMPT
+                await pilot.press("down", "enter")
+                await pilot.pause()
+                assert app.result is _UNSET
+                assert nav.highlighted is None and app.dialog.highlighted_path is None
+            finally:
+                release.set()
+            await _loaded(pilot, nav, tmp_path / "sub")
+            assert _names(nav) == ["..", "new.txt"]
+
+    run(exercise())
+
+
+def test_superseded_scan_publishes_nothing(tmp_path: Path, monkeypatch) -> None:
+    # A scan still running when the user moves on (cancellation is only checked between
+    # entries) mustn't leak its entries into the new listing, re-rooted under the new location
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "o1.txt").write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "new.txt").write_text("x")
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    is_dir = directory_navigation.is_dir
+
+    def gated_is_dir(path: Path) -> bool:
+        # Park the scan of "other" inside its first entry, on the worker thread only
+        if path.parent.name == "other" and threading.current_thread() is not threading.main_thread():
+            entered.set()
+            release.wait(5)
+            finished.set()
+        return is_dir(path)
+
+    monkeypatch.setattr(directory_navigation, "is_dir", gated_is_dir)
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            try:
+                await _loaded(pilot, nav, tmp_path)
+                nav.location = tmp_path / "other"
+                await wait_until(pilot, entered.is_set, what="scan of other")
+                nav.location = tmp_path / "sub"
+                await _loaded(pilot, nav, tmp_path / "sub")
+            finally:
+                release.set()
+            await wait_until(pilot, finished.is_set, what="superseded scan")
+            await pilot.pause(0.1)
+            assert _names(nav) == ["..", "new.txt"]
+            assert [entry.location.name for entry in nav._entries] == ["new.txt"]
+
+    run(exercise())
 
 
 # --- SuggestPath

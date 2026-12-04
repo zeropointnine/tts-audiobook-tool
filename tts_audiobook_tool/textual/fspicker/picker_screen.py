@@ -470,6 +470,11 @@ class PickerScreen(ModalScreen[Path | None]):
     def _track_highlight(self, event: DirectoryNavigation.Highlighted) -> None:
         self.highlighted_path = event.path
 
+    @on(DirectoryNavigation.Changed, "#navigation")
+    def _forget_highlight(self) -> None:
+        # The list is cleared while the new location is scanned; nothing is highlighted until it's shown
+        self.highlighted_path = None
+
     @on(DirectoryNavigation.Selected, "#navigation")
     def _pick_selected_file(self, event: DirectoryNavigation.Selected) -> None:
         """Confirm a file chosen in the list (Enter or double click), leaving the input alone.

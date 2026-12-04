@@ -114,7 +114,7 @@ def _error(app: _Host) -> str:
 async def _ready(pilot, app: _Host, folder: Path) -> DirectoryNavigation:
     nav = app.dialog.navigation
     await wait_until(
-        pilot, lambda: nav.location == folder.absolute() and nav.option_count > 2, what="listing",
+        pilot, lambda: nav.location == folder.absolute() and not nav.is_scanning, what="listing",
     )
     return nav
 

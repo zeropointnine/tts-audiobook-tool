@@ -31,6 +31,12 @@ with upstream.
   a single click only highlights. `DirectoryNavigation.Selected` is posted for
   Enter and double clicks only. Upstream filled the input and focused it on
   any selection, including a single click.
+- `DirectoryNavigation` scanning: navigating clears the list to a disabled
+  `...` placeholder until the new location's scan finishes (`is_scanning`),
+  so the previous location's rows can't be picked meanwhile. A scan works on
+  its own copies (location, flags, entry list) and publishes only if no newer
+  scan has started. Upstream left the old rows actionable and let a
+  superseded scan leak entries into the new listing.
 - Typed paths aren't trimmed: spaces at either end are part of the name.
   Whitespace-only input counts as empty (the directory shown).
 - Enter on a typed directory goes there; Enter again (empty input) chooses

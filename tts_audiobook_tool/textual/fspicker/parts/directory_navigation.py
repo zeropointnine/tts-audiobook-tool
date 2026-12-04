@@ -235,6 +235,9 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     """
     """Default styling for the widget."""
 
+    SCANNING_PROMPT: ClassVar[str] = " ..."
+    """The placeholder listed while a scan is running (indented to the icon column)."""
+
     @dataclass
     class _BaseMessage(Message):
         """Base class for directory navigation messages."""
@@ -299,7 +302,11 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self.set_reactive(DirectoryNavigation.files_selectable, files_selectable)
         self.location = MakePath.of(location).expanduser().absolute()
         self._entries: list[DirectoryEntry] = []
-        """The entries in the list of directories."""
+        """The entries in the list of directories, from the latest finished scan."""
+        self._scan_generation = 0
+        """Bumped by every scan; only the latest scan may publish its results."""
+        self._scanning = False
+        """Is a scan of the current location still running? The list shows only a placeholder meanwhile."""
         self._double_click_directories = double_click_directories
         """Should the user need to double-click to select a directory with the mouse?"""
         self._open_directory = False
@@ -334,6 +341,11 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             self.highlighted = next(
                 (index for index, option in enumerate(self.options) if not option.disabled), None
             )
+
+    @property
+    def is_scanning(self) -> bool:
+        """Is the current location still being scanned (so the list isn't populated yet)?"""
+        return self._scanning
 
     @property
     def is_root(self) -> bool:
@@ -410,22 +422,42 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             return DirectoryEntryStyling(Style(), Style(), Style(), Style())
 
     def _repopulate_display(self) -> None:
-        """Repopulate the display of directories."""
+        """Repopulate the display of directories.
+
+        While a scan is running the list holds only a disabled placeholder,
+        so nothing from the previous location can be highlighted or selected.
+        """
         styles = self._styles
         with self.app.batch_update():
             self.clear_options()
-            if not self.is_root:
-                self.add_option(DirectoryEntry(self._location / "..", styles))
-            self.add_options(
-                self._sort(
-                    entry for entry in self._entries if not self.hide(entry.location)
+            if self._scanning:
+                self.add_option(Option(self.SCANNING_PROMPT, disabled=True))
+            else:
+                if not self.is_root:
+                    self.add_option(DirectoryEntry(self._location / "..", styles))
+                self.add_options(
+                    self._sort(
+                        entry for entry in self._entries if not self.hide(entry.location)
+                    )
                 )
-            )
         self._settle_highlight()
 
+    def _scan(self) -> None:
+        """Clear the list and start scanning the current location."""
+        self._scan_generation += 1
+        self._scanning = True
+        self._entries = []
+        self._repopulate_display()
+        self._load(self._location, self.files_selectable, self._scan_generation)
+
     @work(exclusive=True, thread=True)
-    def _load(self) -> None:
-        """Load the current directory data."""
+    def _load(self, location: Path, files_selectable: bool, generation: int) -> None:
+        """Scan `location` off the UI thread, then hand the result to `_publish`.
+
+        Everything the scan needs is passed in and its results are collected
+        locally: a superseded scan may still be running (cancellation is only
+        checked between entries), and must not touch the widget's state.
+        """
 
         # Because we might end up slicing and dicing the list, and there's
         # little point in reloading the data from the filesystem again if
@@ -433,35 +465,46 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         # or the sort order be changed, or something, we're going to keep a
         # parallel copy of *all* possible options for the list and then
         # populate from that.
-        self._entries = []
-
-        # Now loop over the directory, looking for directories within and
-        # streaming them into the list via the app thread.
+        entries: list[DirectoryEntry] = []
+        permission_error = False
         worker = get_current_worker()
         styles = self._styles
         try:
-            for entry in self._location.iterdir():
+            for entry in location.iterdir():
                 if worker.is_cancelled:
                     return
                 if is_dir(entry):
-                    self._entries.append(DirectoryEntry(self._location / entry.name, styles))
+                    entries.append(DirectoryEntry(location / entry.name, styles))
                 elif is_file(entry):
-                    self._entries.append(
-                        DirectoryEntry(
-                            self._location / entry.name, styles, disabled=not self.files_selectable
-                        )
+                    entries.append(
+                        DirectoryEntry(location / entry.name, styles, disabled=not files_selectable)
                     )
         except PermissionError:
-            self.post_message(self.PermissionError(self, self._location))
+            permission_error = True
 
-        # Now that we've loaded everything up, let's make the call to update
-        # the display.
-        self.app.call_from_thread(self._repopulate_display)
+        if worker.is_cancelled:
+            return
+        try:
+            self.app.call_from_thread(self._publish, generation, location, entries, permission_error)
+        except RuntimeError:
+            pass  # The app is exiting
+
+    def _publish(
+        self, generation: int, location: Path, entries: list[DirectoryEntry], permission_error: bool
+    ) -> None:
+        """Show a finished scan's results, unless a newer scan has started since."""
+        if generation != self._scan_generation:
+            return
+        self._scanning = False
+        self._entries = entries
+        if permission_error:
+            self.post_message(self.PermissionError(self, location))
+        self._repopulate_display()
 
     def _watch__location(self) -> None:
         """Reload the content if the location changes."""
         self.post_message(self.Changed(self))
-        self._load()
+        self._scan()
 
     def _watch_show_hidden(self) -> None:
         """Refresh the display if the show-hidden flag has changed."""
@@ -469,7 +512,7 @@ class DirectoryNavigation(ReverseHighlightOptionList):
 
     def _watch_files_selectable(self) -> None:
         """Reload the content if the files-selectable flag has changed."""
-        self._load()
+        self._scan()
 
     def _watch_sort_display(self) -> None:
         """Refresh the display if the sort option has been changed."""
@@ -492,8 +535,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             event: The event to handle.
         """
         event.stop()
-        if event.option is not None:
-            assert isinstance(event.option, DirectoryEntry)
+        # Not the scanning placeholder (disabled, so it shouldn't get here anyway)
+        if isinstance(event.option, DirectoryEntry):
             self.post_message(self.Highlighted(self, event.option.location))
 
     def on_click(self, event: events.Click) -> None:
@@ -513,7 +556,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
             event: The event to handle.
         """
         event.stop()
-        assert isinstance(event.option, DirectoryEntry)
+        if not isinstance(event.option, DirectoryEntry):
+            return  # The scanning placeholder
         # If the user has selected a directory...
         if is_dir(event.option.location):
             if self._open_directory:

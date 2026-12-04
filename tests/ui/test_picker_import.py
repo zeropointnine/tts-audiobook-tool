@@ -44,7 +44,7 @@ def test_lists_type_by_default_and_returns_chosen_file(
     async def exercise() -> None:
         async with app.run_test() as pilot:
             nav = app.screen.query_one(DirectoryNavigation)
-            await wait_until(pilot, lambda: nav.option_count == 2, what="initial listing")
+            await wait_until(pilot, lambda: not nav.is_scanning and nav.option_count == 2, what="initial listing")
             names = [nav.get_option_at_index(i).location.name for i in range(nav.option_count)]  # type: ignore[attr-defined]
             assert names == ["..", wanted]
             await pilot.press("down", "enter")  # list Enter fills the input...

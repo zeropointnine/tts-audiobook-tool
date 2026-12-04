@@ -37,7 +37,7 @@ def test_select_button_returns_navigated_directory(monkeypatch, tmp_path: Path) 
         async with app.run_test() as pilot:
             nav = app.screen.query_one(DirectoryNavigation)
             # Directory listings load on a worker thread
-            await wait_until(pilot, lambda: nav.option_count == 2, what="initial listing")
+            await wait_until(pilot, lambda: not nav.is_scanning and nav.option_count == 2, what="initial listing")
             await pilot.press("down", "enter")  # ".." -> "sub", then open it
             await wait_until(pilot, lambda: nav.location == tmp_path / "sub", what="entered sub")
             await pilot.click("#select")
