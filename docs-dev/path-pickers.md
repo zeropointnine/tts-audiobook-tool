@@ -25,7 +25,7 @@ No portable API says whether a name is valid: reserved characters and names diff
 
 `decide()` stays pure; the probe is an opt-in screen step, not part of the mode table. It only applies in the TUI picker: with the tkinter or console options, an uncreatable name still fails after the dialog, in the caller.
 
-**Canonical form** is the path as the filesystem records it (`Path.resolve(strict=True)`). On Linux it is the already-resolved typed path, unchanged. On Windows it can differ: the actual case of an existing directory typed in another case, and likely names without the trailing dots and spaces Windows drops. That is not a portability concern for projects: the project directory path is machine-local wherever it is stored (`Prefs.project_dir`; `project.json`'s `dir_path`, which is never trusted when read back; an ABR snapshot's display-only `source_dir_display`), and project-relative paths inside a project are unaffected.
+**Canonical form** changes only the path's last component, to its name as the filesystem records it (`probe.canonical_path`). On Linux that is the typed name, unchanged. On Windows it can differ: the actual case of an existing directory typed in another case, and likely names without the trailing dots and spaces Windows drops. Links are never followed (see [Links](#links)): the rest of the path is kept as typed, and a last component that is a symlink, junction or other reparse point is returned as is. That is not a portability concern for projects: the project directory path is machine-local wherever it is stored (`Prefs.project_dir`; `project.json`'s `dir_path`, which is never trusted when read back; an ABR snapshot's display-only `source_dir_display`), and project-relative paths inside a project are unaffected.
 
 ### "New directory" button (`offer_mkdir`)
 
@@ -66,11 +66,16 @@ Enter in the path input, or the select button, runs `decide()`. Empty (or whites
 
 - A typed directory other than the one shown is navigated to. In directory modes, the select button chooses it directly instead.
 - File modes reject a directory ("A file must be chosen"). Directory modes reject a file ("Not a directory").
+- A broken (dangling) link is rejected in every mode ("That name is a broken link"): picking it would not name an existing entry, and writing or creating through it would put the result at the link's target, somewhere else.
 - `MUST_EXIST` rejects missing paths. Other modes accept a missing path whose parent directory exists.
 - `MUST_NOT_EXIST` rejects existing paths. `new_file()` asks for a second confirmation before returning an existing file. Editing the input or navigating cancels that confirmation.
 - `default_suffix` is appended to a typed file name that has no suffix and doesn't exist.
 - Text no path can hold (eg, a pasted NUL, for which Python raises `ValueError`) is rejected in every mode ("The path contains an invalid character"), rather than raising out of the picker.
 
 A start location that doesn't exist (eg, a deleted project) falls back to its nearest existing ancestor.
+
+### Links
+
+A picked path is the path the user selected, never its symlink target. Typed paths and navigation are made absolute with `.` and `..` removed as text (`pick_spec.absolute_path`, the same shape as `path_norm.normalize_native_path` gives the tkinter and console prompts), not with `Path.resolve()`. So a file reached through a symlinked directory keeps that directory in its path, `link/..` is the directory holding the link (as with a shell's `cd`), and a link to a file is validated and used by its own name: eg, `book.m4b` linking to a suffixless file passes the ABR file type check, and the speed-up tool writes its output beside the link. A typed path naming the directory shown, in another case on Windows, picks the directory as shown. Consumers that need a link's target (eg, cache keys) canonicalize it themselves.
 
 Since the highlighted list entry never counts, which directory Select picks isn't obvious, so directory pickers show it: a dim line below the input bar (`SelectTarget`, in [select_target.py](<../tts_audiobook_tool/textual/fspicker/parts/select_target.py>), composed by `compose_footer`) reads "Selects: /path", cut from the start ("…/w/MyBook") to fit, since a path's end is the informative part. It is recomputed on every input change and navigation by calling `decide(..., from_button=True)`, the select button's own rule, so it can't drift from what Select does. It is blank where Select would show an error (eg, a half-typed path whose parent doesn't exist), so typing isn't nagged before anything is confirmed. It shows the path as `decide()` resolves it, without the probe or canonical form, so typing never creates anything. File pickers don't show it: the file typed or chosen in the list is already clear.

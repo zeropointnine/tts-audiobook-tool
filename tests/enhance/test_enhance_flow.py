@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -83,6 +84,31 @@ def test_select_audio_validates_then_saves_one_normalized_selection(tmp_path: Pa
 
     assert state.prefs.enhance_audio_path == str(normalized)
     assert saves == [str(normalized)]
+
+
+def test_select_audio_keeps_a_symlinked_audio_path(tmp_path: Path, monkeypatch) -> None:
+    # The link is validated by its own suffix and the work files and output
+    # go beside it, rather than beside its (here suffixless) target elsewhere
+    target_dir = tmp_path / "store"
+    target_dir.mkdir()
+    (target_dir / "blob").write_bytes(b"audio")
+    link = tmp_path / "novel.mp3"
+    try:
+        os.symlink(target_dir / "blob", link)
+    except (OSError, NotImplementedError) as error:  # eg, Windows without the symlink privilege
+        pytest.skip(f"can't create symlinks: {error}")
+    state = make_state()
+    validated: list[Path] = []
+    monkeypatch.setattr(enhance_flow, "run_picker", lambda _picker: str(link))
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda path: validated.append(path) or "")
+    monkeypatch.setattr(AppMetadata, "load_from_file", staticmethod(lambda _path: None))
+    monkeypatch.setattr(state.prefs, "save", lambda: "")
+
+    enhance_flow.select_audio(state)
+
+    assert validated == [link]
+    assert state.prefs.enhance_audio_path == str(link)
+    assert state.prefs.last_enhanced_dir == str(tmp_path)
 
 
 @pytest.mark.parametrize("clear_first", [False, True])

@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 
 from tts_audiobook_tool import ask, text_util
-from tts_audiobook_tool.app_support import app_hint_util, hints
+from tts_audiobook_tool.app_support import app_hint_util, hints, path_norm
 from tts_audiobook_tool.app_support.system_sleep import prevent_system_sleep
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata, AppMetadataTextSegment
 from tts_audiobook_tool.constants import ABR_VERSION, ALL_FILES_LABEL, COL_ACCENT, COL_DEFAULT, COL_DIM_ITALICS
@@ -148,7 +148,9 @@ def select_audio(state: State) -> None:
     if not selected:
         return
 
-    path = Path(selected).resolve()
+    # Not resolved: a symlinked audio file is validated by its own name, and
+    # the work files and output go beside the link, not its target
+    path = Path(path_norm.normalize_native_path(selected))
     error = _validate_audio(path)
     if error:
         ask.ask_error(error)

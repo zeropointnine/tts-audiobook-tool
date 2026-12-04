@@ -9,7 +9,7 @@ from tts_audiobook_tool.textual.fspicker import PickerScreen, PickSpec
 from tts_audiobook_tool.textual.fspicker import picker_screen, probe
 from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation
 from tts_audiobook_tool.textual.fspicker.pick_spec import Errors
-from tts_audiobook_tool.textual.fspicker.probe import make_directory, probe_create
+from tts_audiobook_tool.textual.fspicker.probe import canonical_path, make_directory, probe_create
 from tts_audiobook_tool.textual.picker_app import PickerApp
 from textual_editor_stubs import run, wait_until
 
@@ -120,3 +120,23 @@ def test_picks_are_returned_in_canonical_form(monkeypatch, tmp_path: Path) -> No
         run(exercise())
         results.append(app.return_value)
     assert results == [str(tmp_path / "Canon-existing"), str(tmp_path / "Probed-fresh")]
+
+
+# --- Canonical form never follows links
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError) as error:  # eg, Windows without the symlink privilege
+        pytest.skip(f"can't create symlinks: {error}")
+
+
+def test_canonical_path_keeps_links(tmp_path: Path) -> None:
+    # Only the last component's recorded name is taken (eg, its case on
+    # Windows): a linked directory, or one inside a linked parent, keeps the
+    # path the user picked rather than turning into the link's target
+    (tmp_path / "real" / "inner").mkdir(parents=True)
+    _symlink(tmp_path / "link", tmp_path / "real")
+    assert canonical_path(tmp_path / "link") == tmp_path / "link"
+    assert canonical_path(tmp_path / "link" / "inner") == tmp_path / "link" / "inner"
+    assert make_directory(tmp_path / "link" / "fresh") == tmp_path / "link" / "fresh"

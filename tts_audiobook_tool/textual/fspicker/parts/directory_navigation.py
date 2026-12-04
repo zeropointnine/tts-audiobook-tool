@@ -33,6 +33,7 @@ from textual.worker import get_current_worker
 from ..icons import Icons
 from ..path_filters import Filter
 from ..path_maker import MakePath
+from ..pick_spec import absolute_path
 from ..safe_tests import is_dir, is_file, is_symlink
 from .reverse_highlight_option_list import ReverseHighlightOptionList
 
@@ -300,7 +301,7 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         super().__init__()
         # Set without triggering the watcher, so the first load already applies it
         self.set_reactive(DirectoryNavigation.files_selectable, files_selectable)
-        self.location = MakePath.of(location).expanduser().absolute()
+        self.location = location
         self._entries: list[DirectoryEntry] = []
         """The entries in the list of directories, from the latest finished scan."""
         self._scan_generation = 0
@@ -321,7 +322,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
 
     @location.setter
     def location(self, new_location: Path | str) -> None:
-        new_location = MakePath.of(new_location).expanduser().absolute()
+        # Not resolved: a symlinked directory keeps its path (see `absolute_path`)
+        new_location = absolute_path(MakePath.of(new_location).expanduser())
         if self.is_mounted:
             self._location = new_location
         else:
@@ -565,7 +567,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         if is_dir(event.option.location):
             if self._open_directory:
                 # ...we do navigation and don't post anything from here.
-                self._location = event.option.location.resolve()
+                # (".." included: the setter removes it as text, not following links)
+                self.location = event.option.location
         elif self._select_file:
             # If it's not a directory it should be a file; that should be a
             # selection event.

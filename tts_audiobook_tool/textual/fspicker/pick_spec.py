@@ -67,8 +67,9 @@ class PickSpec:
     """New-directory pickers: before returning a directory that doesn't exist,
     create and remove it (see `probe.probe_create`), so a name the filesystem
     rejects is reported while the picker is open. Every pick, new or existing,
-    is returned in the filesystem's canonical form (eg, its actual case on
-    Windows), and `validate` sees that form."""
+    is returned with its last component in the filesystem's canonical form
+    (eg, its actual case on Windows; see `probe.canonical_path`), and
+    `validate` sees that form."""
     offer_mkdir: bool = False
     """Directory pickers: offer a "New directory" button (and Ctrl+N), which
     really creates the named directory in the one shown, then opens it, so the
@@ -193,6 +194,7 @@ class Errors:
     DIRECTORY_MUST_EXIST = "The directory must exist"
     DIRECTORY_EXISTS = "The directory already exists"
     PARENT_MUST_EXIST = "The parent directory must exist"
+    BROKEN_LINK = "That name is a broken link"
     INVALID_CHARACTER = "The path contains an invalid character"
     """The OS can't even be asked about it (eg, an embedded NUL)."""
     NAME_HAS_SEPARATOR = "Directory name cannot include a directory separator character"
@@ -231,20 +233,40 @@ def check_directory_name(name: str, pathmod: ModuleType = os.path) -> str | None
     return None
 
 
+def absolute_path(path: Path) -> Path:
+    """`path` made absolute, with `.` and `..` removed as text.
+
+    Links are not followed: a path through a symlink (or a Windows junction)
+    keeps naming the link, as the user selected it. So `link/..` is the
+    directory holding the link, as with a shell's `cd`.
+    """
+    return MakePath.of(os.path.normpath(path.absolute()))
+
+
+def same_location(a: Path, b: Path) -> bool:
+    """Do two absolute paths name the same entry, by the OS's path grammar (eg, ignoring case on Windows)?"""
+    return os.path.normcase(a) == os.path.normcase(b)
+
+
 def resolve_typed_path(typed: str, current: Path) -> Path:
     """Turn typed text into an absolute path; empty means the current directory.
 
     Text is used as typed (spaces at either end are part of a name), except
-    that whitespace-only counts as empty.
+    that whitespace-only counts as empty. Links are not followed (see
+    `absolute_path`).
 
     Raises `RuntimeError` (eg, `~` with no home directory), `OSError`, or
     `ValueError` (a character no path may contain, eg NUL).
     """
+    if "\x00" in typed:
+        # Nothing below asks the OS (which would raise), and pathlib's checks
+        # (eg, `is_dir()`) quietly answer False for it
+        raise ValueError("embedded null character in path")
     if not typed.strip():
-        return current.resolve()
+        return absolute_path(current)
     if typed.startswith("~"):
-        return MakePath.of(typed).expanduser().resolve()
-    return (current / typed).resolve()
+        return absolute_path(MakePath.of(typed).expanduser())
+    return absolute_path(current / typed)
 
 
 def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> Decision:
@@ -258,7 +280,7 @@ def decide(spec: PickSpec, typed: str, current: Path, *, from_button: bool) -> D
     """
     try:
         target = resolve_typed_path(typed, current)
-        current = current.resolve()
+        current = absolute_path(current)
     except ValueError:
         # Python's own message ("lstat: embedded null character in path")
         # names a syscall, not the problem
@@ -277,18 +299,25 @@ def _decide(spec: PickSpec, target: Path, current: Path, *, from_button: bool) -
     picks_directories = spec.picks_directories
 
     if target.is_dir():
-        if target != current and not (from_button and picks_directories):
+        is_current = same_location(target, current)
+        if not is_current and not (from_button and picks_directories):
             return Navigate(target)
         if not picks_directories:
             return Reject(Errors.FILE_REQUIRED)
         if spec.existence is Existence.MUST_NOT_EXIST:
             return Reject(Errors.DIRECTORY_EXISTS)
-        return Choose(target)
+        # The directory shown, typed in another case, is picked as shown
+        return Choose(current if is_current else target)
 
     if spec.default_suffix and not target.suffix and not target.exists():
         target = target.with_name(target.name + spec.default_suffix)
         if target.is_dir():
             return Reject(Errors.FILE_REQUIRED)
+
+    # A link to nothing: neither picking it nor writing through it (which
+    # would create its target, somewhere else) is what was asked for
+    if os.path.lexists(target) and not target.exists():
+        return Reject(Errors.BROKEN_LINK)
 
     if target.exists():
         if picks_directories:

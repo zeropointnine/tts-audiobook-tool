@@ -37,6 +37,10 @@ with upstream.
   its own copies (location, flags, entry list) and publishes only if no newer
   scan has started. Upstream left the old rows actionable and let a
   superseded scan leak entries into the new listing.
+- Links aren't followed: typed paths and directories opened from the list
+  are made absolute with `.`/`..` removed as text (`absolute_path` in
+  `pick_spec.py`), so a pick keeps the path the user selected. Upstream
+  called `Path.resolve()`, returning a symlink's target instead.
 - Typed paths aren't trimmed: spaces at either end are part of the name.
   Whitespace-only input counts as empty (the directory shown).
 - Enter on a typed directory goes there; Enter again (empty input) chooses

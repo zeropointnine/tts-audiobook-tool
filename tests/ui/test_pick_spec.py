@@ -1,4 +1,5 @@
 """The picker's mode table: `PickSpec` and `decide()`, without any UI."""
+import os
 import sys
 from pathlib import Path
 
@@ -193,3 +194,51 @@ def test_start_location_defaults_to_home(tmp_path: Path, monkeypatch) -> None:
     assert PickerScreen(PickSpec.choose_directory())._location == home
     monkeypatch.setattr(picker_screen, "is_dir", lambda path: path == home)
     assert nearest_existing_directory(tmp_path / "gone") == home
+
+
+# --- Links: the picked path is the one selected, not the link's target
+
+def _symlink(link: Path, target: Path, *, directory: bool = False) -> None:
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError) as error:  # eg, Windows without the symlink privilege
+        pytest.skip(f"can't create symlinks: {error}")
+
+
+def test_link_to_file_is_picked_by_its_own_name(tree: Path) -> None:
+    # A visible `book.m4b` linking to a suffixless file: validators (eg, the
+    # ABR file type check) and callers see the link's name and directory
+    (tree / "blob").write_text("x")
+    _symlink(tree / "book.m4b", tree / "blob")
+    assert _enter(PickSpec.choose_file(), "book.m4b", tree) == Choose(tree / "book.m4b")
+    assert _enter(PickSpec.new_file(), "book.m4b", tree) == ConfirmOverwrite(tree / "book.m4b")
+
+
+def test_paths_through_a_linked_directory_keep_the_link(tree: Path) -> None:
+    # `..` is removed as text, as with a shell's `cd`: `elsewhere/..` is the
+    # directory holding the link, not the parent of its target (tree/deep)
+    (tree / "deep" / "real").mkdir(parents=True)
+    (tree / "deep" / "real" / "clip.wav").write_text("x")
+    _symlink(tree / "elsewhere", tree / "deep" / "real", directory=True)
+    linked = tree / "elsewhere"
+    assert _enter(PickSpec.choose_file(), "elsewhere", tree) == Navigate(linked)
+    assert _button(PickSpec.choose_directory(), "elsewhere", tree) == Choose(linked)
+    assert _enter(PickSpec.choose_directory(), "", linked) == Choose(linked)
+    assert _enter(PickSpec.choose_file(), "elsewhere/clip.wav", tree) == Choose(linked / "clip.wav")
+    assert _enter(PickSpec.choose_file(), "../notes.txt", linked) == Choose(tree / "notes.txt")
+
+
+@pytest.mark.parametrize("spec", [
+    PickSpec.choose_file(), PickSpec.new_file(), PickSpec.new_directory(), PickSpec.new_directory(allow_existing=False),
+])
+def test_broken_link_is_rejected(tree: Path, spec: PickSpec) -> None:
+    # Choosing it, or writing or creating through it, would land on its
+    # target, somewhere other than the name picked
+    _symlink(tree / "dangling", tree / "sub" / "missing", directory=spec.picks_directories)
+    assert _button(spec, "dangling", tree) == Reject(Errors.BROKEN_LINK)
+    assert not (tree / "sub" / "missing").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs a case-insensitive filesystem")
+def test_directory_shown_typed_in_another_case_is_picked_as_shown(tree: Path) -> None:
+    assert _enter(PickSpec.choose_directory(), str(tree / "SUB"), tree / "sub") == Choose(tree / "sub")

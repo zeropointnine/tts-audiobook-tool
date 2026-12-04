@@ -10,22 +10,37 @@ so it has no net effect on disk. Both report failures in the same words.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 from .pick_spec import Errors
 
 
 def canonical_path(path: Path) -> Path:
-    """`path` as the filesystem records it, for an existing path.
+    """`path` with its last component as the filesystem records it, for an existing path.
 
     Eg, on Windows, the actual case of an existing directory typed in another
     case, or a name without the trailing dots or spaces Windows drops.
-    Unchanged if it can't be read.
+
+    Links are never followed: the rest of the path is kept as given (so a
+    symlinked parent stays the link), and a last component that is itself a
+    link (or a Windows junction or other reparse point) is returned unchanged,
+    rather than as its target. Unchanged too if it can't be read.
     """
     try:
-        return path.resolve(strict=True)
-    except (OSError, RuntimeError):
+        if _is_link(path):
+            return path
+        return path.with_name(path.resolve(strict=True).name)
+    except (OSError, RuntimeError, ValueError):  # ValueError: eg, a root, which has no name
         return path
+
+
+def _is_link(path: Path) -> bool:
+    """Is `path` itself a symlink, or (on Windows) a junction or other reparse point?"""
+    st = os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(
+        getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
 def make_directory(path: Path) -> Path | str:

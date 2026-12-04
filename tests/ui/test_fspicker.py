@@ -1,5 +1,6 @@
 """Behaviour of the vendored fspicker screen and path completion."""
 import asyncio
+import os
 import threading
 from collections.abc import Iterable
 from pathlib import Path
@@ -249,6 +250,43 @@ def test_enter_on_listed_existing_file_asks_before_replacing(tmp_path: Path) -> 
 
     run(exercise())
     assert app.result == (tmp_path / "book.m4b").resolve()
+
+
+def test_opening_a_linked_directory_from_the_list_keeps_the_link(tmp_path: Path) -> None:
+    # Opening `elsewhere` (a symlink to deep/real) shows it as tmp_path/elsewhere;
+    # its `..` leads back to tmp_path, not deep; and a file picked inside keeps the link
+    (tmp_path / "deep" / "real").mkdir(parents=True)
+    (tmp_path / "deep" / "real" / "clip.wav").write_text("x")
+    try:
+        os.symlink(tmp_path / "deep" / "real", tmp_path / "elsewhere", target_is_directory=True)
+    except (OSError, NotImplementedError) as error:  # eg, Windows without the symlink privilege
+        pytest.skip(f"can't create symlinks: {error}")
+    linked = tmp_path / "elsewhere"
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+
+            def shown(location: Path):
+                return lambda: nav.location == location and not nav.is_scanning
+
+            await _loaded(pilot, nav, tmp_path)
+            await _highlight(pilot, nav, "elsewhere")
+            await pilot.press("enter")
+            await wait_until(pilot, shown(linked), what="linked directory")
+            await _highlight(pilot, nav, "..")
+            await pilot.press("enter")
+            await wait_until(pilot, shown(tmp_path), what="back up")
+            await _highlight(pilot, nav, "elsewhere")
+            await pilot.press("enter")
+            await wait_until(pilot, shown(linked), what="linked directory again")
+            await _highlight(pilot, nav, "clip.wav")
+            await pilot.press("enter")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == linked / "clip.wav"
 
 
 # --- New file / new directory
