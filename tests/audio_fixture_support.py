@@ -50,7 +50,8 @@ def write_aac_tracks(
         streams = []
         for track in tracks:
             stream = container.add_stream("aac", rate=sample_rate, layout="stereo" if track.channels == 2 else "mono")
-            stream.disposition = Disposition.default if track.default else Disposition(0)
+            # A plain int: PyAV 16's setter rejects its (non-int) Disposition enum
+            stream.disposition = Disposition.default.value if track.default else 0
             streams.append(stream)
         for start in range(0, len(signals[0]), frame_size):
             for track, stream, signal in zip(tracks, streams, signals):

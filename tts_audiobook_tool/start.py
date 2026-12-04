@@ -295,8 +295,9 @@ class Start:
         Only for packages an existing venv may already have at an older version.
         """
         return {
-            # Pinned to 18.1.0 (16.1.x for vibevoice, capped by aiortc). 16.0 added
-            # OutputContainer.set_chapters(), which M4B export needs.
+            # Pinned to 18.1.0 (16.1.x for vibevoice, capped by aiortc); 19.x (which
+            # an older venv may have picked up through faster-whisper) also works.
+            # 16.0 added OutputContainer.set_chapters(), which M4B export needs.
             "av": "16.1",
             # 4.x ships the new/retrained models and per-language predefined
             # voices that the Pocket model and voice menus list.

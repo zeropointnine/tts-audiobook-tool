@@ -86,9 +86,7 @@ class AudioDecoder:
             raise ValueError(f"Unsupported channel count: {channels}")
         self.path = path
         try:
-            # FFmpeg can expose MP4 freeform image blobs as text metadata.
-            # Invalid UTF-8 in a tag should not prevent decoding the audio.
-            self._container: Any = av.open(path, mode="r", metadata_errors="replace")
+            self._container: Any = av.open(path, mode="r", **_open_metadata_kwargs())
         except Exception as e:
             raise AudioDecodeError(f"Couldn't open audio file: {_describe(e)}") from e
         try:
@@ -131,7 +129,10 @@ class AudioDecoder:
     @property
     def metadata(self) -> dict[str, str]:
         """Container-level tags (title, artist, ...) with FFmpeg's generic key names."""
-        return {str(key): str(value) for key, value in self._container.metadata.items()}
+        return {
+            _clean_text(key): _clean_text(value)
+            for key, value in self._container.metadata.items()
+        }
 
     def chapters(self) -> list[SourceChapter]:
         result = []
@@ -140,7 +141,7 @@ class AudioDecoder:
             time_base = chapter["time_base"]
             start = max(0.0, float(chapter["start"] * time_base) - origin)
             end = max(start, float(chapter["end"] * time_base) - origin)
-            title = str((chapter.get("metadata") or {}).get("title", ""))
+            title = _clean_text((chapter.get("metadata") or {}).get("title", ""))
             result.append(SourceChapter(start, end, title))
         return result
 
@@ -350,6 +351,44 @@ class _Converter:
 
 def _describe(error: Exception) -> str:
     return str(error) or type(error).__name__
+
+
+def _pyav_major() -> int:
+    import av
+
+    try:
+        return int(str(av.__version__).split(".")[0])
+    except ValueError:
+        return 0
+
+
+def _open_metadata_kwargs() -> dict[str, Any]:
+    """
+    FFmpeg can expose MP4 freeform image blobs as text metadata; invalid UTF-8
+    in a tag must not prevent decoding the audio. PyAV < 19 raises on it unless
+    told to replace; PyAV 19 removed `metadata_errors` (tags are always decoded
+    with surrogateescape, which never raises; `_clean_text` replaces those).
+    """
+    return {"metadata_errors": "replace"} if _pyav_major() < 19 else {}
+
+
+def _clean_text(value: Any) -> str:
+    """
+    A tag key/value as printable text: PyAV 19's surrogate escapes (invalid
+    UTF-8 bytes) become U+FFFD, as `metadata_errors="replace"` did, so the
+    text can be encoded/displayed anywhere.
+    """
+    text = str(value)
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        pass
+    try:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    except UnicodeEncodeError:
+        # A lone surrogate that isn't an escaped byte
+        return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def read_audio(

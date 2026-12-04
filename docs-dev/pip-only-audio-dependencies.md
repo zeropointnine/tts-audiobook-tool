@@ -59,6 +59,7 @@ Every requirements file pins `av==18.1.0`, matching the repo's existing exact pi
 
 - **Why pin at all.** Unpinned venvs had drifted from 16.1 to 19.0, which bundle different FFmpeg builds (libavformat 62 vs 63). Since AAC encoding and MP4 muxing now happen inside PyAV, the bundled FFmpeg *is* the export encoder. One pinned version means one tested encoder and muxer.
 - **Why 18.1.0.** av 19.x requires Python ≥ 3.12 (`cp312-abi3` wheels only), and several model venvs run Python 3.11. 18.1.0 ships one `cp311-abi3` wheel per platform, covering every supported target.
+- **The pin is about reproducible output, not compatibility.** The code runs on 16.1 and newer, including 19.x (see [PyAV version range](#pyav-version-range)). A loose range such as `av>=16.1` was considered and rejected: pip installs the highest allowed version, so fresh 3.12 venvs would get whatever major release is newest, untested and with a different encoder build from the 3.11 venvs. If a requirements file ever needs a range, use a capped one (`av>=18.1,<20`), so an untested major release can't arrive unannounced.
 - **The one exception: VibeVoice.** [requirements-vibevoice](<../requirements-vibevoice.txt>) uses `av>=16.1,<17`, because vibevoice requires aiortc, and aiortc 1.14 caps av below 17. vibevoice's own code imports neither. This venv therefore runs export and M4B chapters on PyAV 16.1, which is verified separately (see [Writers](#writers)).
 - faster-whisper only requires `av>=11`, and no other model environment constrains PyAV.
 
@@ -73,11 +74,68 @@ soundfile has a caveat: on platforms without a libsndfile-bundling wheel, pip se
 Existing venvs are not reinstalled when a user pulls, so startup checks the environment ([start.py](<../tts_audiobook_tool/start.py>)):
 
 - `av` is in the new-packages list. Apple Silicon venvs never had it, since mlx-whisper does not need it.
-- `av` has a minimum version of 16.1 (`get_minimum_package_versions`). Windows and Linux venvs already had *some* av through faster-whisper, at whatever version was current when the venv was made. A presence check alone would pass and then fail later, for example at the first chaptered M4B export (`OutputContainer.set_chapters()` arrived in PyAV 16.0). The check is a floor, not the exact pin.
+- `av` has a minimum version of 16.1 (`get_minimum_package_versions`). Windows and Linux venvs already had *some* av through faster-whisper, at whatever version was current when the venv was made. A presence check alone would pass and then fail later, for example at the first chaptered M4B export (`OutputContainer.set_chapters()` arrived in PyAV 16.0). The check is a floor, not the exact pin, and it has no upper bound: newer versions, including 19.x, are supported (see [PyAV version range](#pyav-version-range)).
 - Either failure exits with a "dependencies have changed" message naming the package, the installed version, and the `pip install -r` command for the current venv.
 - The old FFmpeg-executable check (`exit_on_missing_ffmpeg_exe`) was removed. The shared-library check survives only as the [per-model exception mechanism](#the-per-model-exception-mechanism).
 
 pip does not remove packages dropped from requirements files: ffmpeg-python, and pydub in the Higgs venv, stay installed in old venvs. Nothing imports them, so this is harmless for users. When testing a dependency removal, use a fresh venv or uninstall the package by hand.
+
+### PyAV version range
+
+The app supports **PyAV 16.1 and newer at runtime**, which is exactly what the startup floor enforces. Three versions are exercised:
+
+| Version | Where it comes from | Status |
+|---|---|---|
+| 16.1 | `venv-vv` (aiortc caps it below 17) | Decoder, writer, conversion, and export tests pass |
+| 18.1.0 | The pin, in every other requirements file | Reference version |
+| 19.x | Old Python 3.12 venvs, or a future model library that requires it | Same tests pass on 19.0.2 |
+
+**How a venv ends up on 19.** Venvs created before the pin got PyAV through faster-whisper (`av>=11`), so pip installed whatever was newest. On Python 3.12 venvs that's 19.x. A user isn't required to downgrade, because the startup check is a floor. Re-running `pip install -r` moves the venv to the pin, which is the normal "match what was tested" step.
+
+**The incident that prompted this (2026-12-04).** A Windows `venv-breeze` had PyAV 19, and every PyAV decode failed with `open() got an unexpected keyword argument 'metadata_errors'`. The visible symptom was misleading: the sound picker's P preview said "File is not playable", but the same FLAC played fine after selection. That's because `SoundFileUtil.load` reads FLAC through soundfile and never reaches PyAV, while previews always use the PyAV decoder. Every `AudioDecoder` user was broken: previews, enhancement transcription and output, both Tools commands, non-canonical voice references, and loading of formats libsndfile can't read. Writing was not affected.
+
+#### PyAV 19 changes and how the app handles them
+
+PyAV 19.0.0 is a major release with breaking changes ([changelog](https://github.com/PyAV-Org/PyAV/blob/main/CHANGELOG.rst)). The ones that touch this app:
+
+| Change in 19 | Effect | Handling |
+|---|---|---|
+| `av.open()` no longer accepts `metadata_errors`/`metadata_encoding`. Tags are always decoded as UTF-8 with `surrogateescape`, which never raises. | Passing the argument raises `TypeError` | [audio_decoder](<../tts_audiobook_tool/sound/audio_decoder.py#L365-L372>) passes `metadata_errors="replace"` only below 19 (`_open_metadata_kwargs`) |
+| Invalid tag bytes come back as lone surrogates instead of U+FFFD | Text that can't be encoded, displayed, or written to JSON | `_clean_text` turns surrogates into U+FFFD for tags and chapter titles, so the app sees what 18 returned |
+| Rational attributes (`time_base`, `rate`, …) are `AVRational`, never `None`; unset is a falsy `0/1` | Code that checks `is None` or calls `Fraction` methods behaves differently | The decoder's `x or fallback` pattern treats `None` and `0/1` alike, and its seek arithmetic produces exact `int`/`Fraction` values on both versions |
+| Closing an `OutputContainer` frees it; later reads of its streams raise | Post-close stats would break | `AacWriter.duration` comes from the writer's own sample counter |
+| `av.open()` no longer accepts `stream_options` | — | Not used. Use `options=`, which works on both |
+| Different bundled FFmpeg build | AAC/M4B output differs at the byte level between 18 and 19 | Accepted. Tests check structure, chapters, and content, not bytes. This is why the pin stays |
+
+One difference is older than 19: `Disposition` is a plain enum in 16, and an int flag in 18 and later. PyAV 16's `stream.disposition` setter rejects the enum, so the multi-track test fixture assigns `Disposition.default.value`.
+
+**faster-whisper is broken on 19 too, but not reachable.** Its `decode_audio()` calls `av.open(..., metadata_errors="ignore")`, so passing it a file path fails on 19. The app never does: `require_waveform()` in [stt](<../tts_audiobook_tool/stt.py#L32>) rejects anything but arrays before calling either STT backend. That guard now has two reasons to stay.
+
+#### Writing PyAV code that works on every supported version
+
+- **Keep PyAV calls inside** [audio_decoder](<../tts_audiobook_tool/sound/audio_decoder.py>), [audio_writers](<../tts_audiobook_tool/sound/audio_writers.py>), and [audio_convert](<../tts_audiobook_tool/sound/audio_convert.py>). Version differences then stay as small helpers there, like `_open_metadata_kwargs` and `_clean_text`.
+- **No version-only APIs without a gate.** Examples that exist only in 19: `stream.cctx`, the resampler's `threads=` argument, `probe_score`, and (from 19.1) a writable `CodecContext.initial_padding`. As long as Python 3.11 venvs exist, 16.1–18 must keep working.
+- **Normalize rationals** to `Fraction(x.numerator, x.denominator)` before doing anything beyond arithmetic: `is None` checks, `limit_denominator`, dict keys, serialization.
+- **Read output-container state before `close()`.**
+- **Pass `str` paths to `av.open()`.** From 19.1, a `Path` is always opened as a file. A `str` like `ch1:intro.m4b` is read as an FFmpeg protocol on every version, so switching to `Path` would make versions behave differently.
+
+Features likely to run into these differences:
+
+- **Tag repair for legacy encodings** (cp1251 or latin-1 ID3 tags). 18 decodes the whole container with one chosen encoding; 19 needs per-key recovery with `value.encode("utf-8", "surrogateescape").decode(...)`. Writing surrogate-escaped strings also raises on 18 but round-trips on 19.
+- **Joining AAC segments without re-encoding** (fast, gapless M4B assembly). It needs a writable `initial_padding`, which only arrives in 19.1, so 18 would need a different technique.
+- **Anything that relies on identical encoder output**, such as hash-cached encoded chapters or golden-file tests. Codec and filter options can also change between FFmpeg majors.
+- **Video output** (cover art plus audio as MP4). 19 changed `VideoFrame.reformat()` colorspace defaults.
+
+#### Testing on a version that isn't installed
+
+Put a second PyAV in a temp directory ahead of the venv's own copy. This changes nothing in the venv:
+
+```bash
+./venv-base/bin/python -m pip install --only-binary=av --no-deps --target /tmp/av19 av==19.0.2
+PYTHONPATH=/tmp/av19 ./venv-base/bin/python -m pytest -q -p no:cacheprovider tests/audio tests/enhance
+```
+
+19.x needs Python ≥ 3.12, which `venv-base` has. For the old end, run the same tests in `venv-vv` (16.1).
 
 ## App-owned audio I/O
 
@@ -286,18 +344,76 @@ The tools are described in [audio I/O](<audio-io.md#verification>). Their design
 - **Smoke script** ([no_ffmpeg_smoke](<../testx/no_ffmpeg_smoke.py>)) is the portable end-to-end check of app-owned flows: FLAC and chaptered M4B export through the real `ConcatUtil.make_file`, enhancement decode and staged output, preview range reads, both Tools commands, and startup in a child process. Every check repeats in a non-ASCII folder. After each check it verifies no guard violations, no open handles, deletable outputs, and FFmpeg libraries only from PyAV's bundle. The strict library check is valid here because the smoke process runs only app-owned I/O. `--ffmpeg-on-path DIR` reruns it in a fresh process with an FFmpeg shared build on `PATH` (and on `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`) to prove that build is ignored.
 - **No-system-FFmpeg runner** ([no_system_ffmpeg_run](<../testx/no_system_ffmpeg_run.py>), Linux) runs a venv's Python in an unprivileged user and mount namespace that bind-mounts `/dev/null` over every system FFmpeg executable and library, then maps back to the real uid/gid. It was chosen over a container because it reuses the venvs, GPU device nodes, and HF cache as-is, changes nothing on the host, and starts instantly. It verifies itself first. It needs unprivileged user namespaces (stock Ubuntu 24.04+ restricts them via AppArmor).
 - **Model clone check** ([no_ffmpeg_model_clone](<../testx/no_ffmpeg_model_clone.py>)) imports M4A and MP3 references through the app, plus a legacy raw-MP3 reference, into a temporary non-ASCII project, generates once with each, and reports loaded libraries and imported FFmpeg-capable modules. It is strict inside the runner (`NO_SYSTEM_FFMPEG_RUNNER=1`) and report-only elsewhere.
-- **Windows equivalent of the runner:** remove every `PATH` entry containing `ffmpeg.exe` or `avcodec-*.dll` for the session, confirm `Get-Command ffmpeg, ffprobe` finds nothing, then run the smoke script and the clone check directly. Conda and other apps sometimes put FFmpeg DLLs on `PATH`.
+- **Windows equivalent of the runner:** remove every `PATH` entry containing `ffmpeg.exe` or `avcodec-*.dll` for the session, then run the smoke script and the clone check directly (see [Windows validation recipe](#windows-validation-recipe)).
 - **Probes kept for upgrades:** [pyav_m4b_chapters](<../testx/pyav_m4b_chapters.py>) (chapter and fast-start structure on a given PyAV version), [export_chapters_vs_cli](<../testx/export_chapters_vs_cli.py>) (structural comparison against the legacy CLI path; uses system `ffmpeg`, developer-only), [export_long_file](<../testx/export_long_file.py>) (multi-hour streaming export: memory, duration, seekability), and [pip_only_audio_check](<../testx/pip_only_audio_check.py>) (bare-environment check, e.g. in a `python:3.11-slim` container).
 
 Long-file behavior from a 6-hour export: FLAC peak RSS growth was about 8 MB. M4B peak RSS grew linearly at about 11 MB per hour, which is FFmpeg's MP4 sample index held until `moov` is written, the same as the old `ffmpeg` subprocess.
+
+### Windows validation recipe
+
+Development happens on Linux, so Windows needs a manual pass after changes to the audio stack, a PyAV bump, or new requirements. Rerun this recipe then.
+
+**1. The upgrade path, before reinstalling anything.** A reinstall destroys the conditions under test, so do this first, in at least one existing venv:
+
+- `pip show av`. If it's below 16.1, starting the app should exit with "The following packages are missing or below the required version", showing the installed version. If every venv is new enough, make an old one in a disposable venv (`pip install --only-binary=av "av==15.1.0"`).
+- After `pip uninstall av`, the app should report `av (not installed)`, which is the Apple Silicon case.
+- After running the `pip install -r` command the message shows, `pip show av` should report the pin (16.1.x in `venv-vv`), and the app should start.
+
+Then reinstall each venv you test from its requirements file. pip must find prebuilt wheels for every venv, including an av 16.1 wheel for Python 3.11 in `venv-vv`. In `venv-h`, also `pip uninstall pydub`, because a reinstall leaves the dropped package in place and would hide a missing dependency.
+
+**2. Hide system FFmpeg for the PowerShell session.** The Linux runner doesn't exist on Windows:
+
+```powershell
+Get-Command ffmpeg, ffprobe -ErrorAction SilentlyContinue
+$env:PATH -split ';' | ? { $_ -and (Test-Path "$_\avcodec-*.dll") }
+$env:PATH = ($env:PATH -split ';' | ? { $_ -and -not (Test-Path "$_\ffmpeg.exe") -and -not (Test-Path "$_\avcodec-*.dll") }) -join ';'
+```
+
+Both checks must come back empty. Conda and other apps sometimes put FFmpeg DLLs on `PATH`.
+
+**3. Automated checks** (`venv-base`):
+
+```powershell
+.\venv-base\Scripts\python -m pytest -q -p no:cacheprovider --no-ffmpeg-exe tests\audio tests\enhance tests\workers\test_stt_waveform_only.py tests\voices\test_canonical_voice_reference.py tests\models\test_ffmpeg_libs_exception.py
+.\venv-base\Scripts\python -m testx.no_ffmpeg_smoke
+.\venv-base\Scripts\python -m testx.no_ffmpeg_smoke --ffmpeg-on-path C:\path\to\ffmpeg-full-shared\bin
+.\venv-base\Scripts\python -m testx.export_long_file --hours 3
+.\venv-base\Scripts\python -m testx.pip_only_audio_check
+```
+
+The smoke script matters most on Windows. It catches files still held open (Windows won't replace or delete them), covers non-ASCII paths, and checks that every loaded FFmpeg DLL comes from `av.libs`. The `--ffmpeg-on-path` run needs a real "full-shared" FFmpeg build (gyan.dev or BtbN).
+
+**4. Manual app checks** that automation can't cover:
+
+- **Startup** with no FFmpeg on `PATH`: no FFmpeg or package message.
+- **Export** FLAC and a chaptered M4B. Overwrite an existing export, and press Ctrl-C mid-export: you should get "Interrupted by user" and no `.partial` or broken file. Check chapter titles, times, and seeking in a real player (MPC-HC, foobar2000, VLC, or a phone audiobook app), and text highlighting in the browser player.
+- **Enhance** a real MP3 and a real M4B/M4A: progress line and ETA, Ctrl-C, writing over an existing output, and the before/after preview.
+- **Tools:** concatenate mixed WAV/FLAC/MP3/M4A into both FLAC and M4A; ABR FLAC → AAC (output named `book.m4a`, cancellable with Ctrl-C).
+- **Playback:** the sound picker's P preview, enhance previews, and line playback.
+- **Voice import** of an M4A and an MP3.
+
+**5. Per model**, with FFmpeg hidden: `.\venv-X\Scripts\python -m testx.no_ffmpeg_model_clone --out C:\tmp\clone-X`, and listen to the outputs. Outside the Linux runner the script only *reports* environment problems, so read its output for FFmpeg DLLs loaded from outside the venv. Higher-risk venvs:
+
+| Model | What to look for |
+|---|---|
+| MOSS (`venv-moss`) | torchaudio 2.9.1 + TorchCodec. If anything reaches TorchCodec, it fails *during generation*, with no startup warning |
+| GLM (`venv-g`) | TorchCodec is installed; on Windows, merely importing it without FFmpeg DLLs raises |
+| Higgs v2 (`venv-h`) | Test without pydub installed |
+| VibeVoice (`venv-vv`) | The only venv on av 16.1. Do one chaptered M4B export here |
+| IndexTTS2 (`venv-i`) | Also set an emotion reference voice, which the clone script doesn't exercise |
+| Qwen3 (`venv-q`) | Use a Base checkpoint; only that one takes a voice sample |
+
+For big models, follow a passing clone check with one short real generation and export in the app.
 
 ## Maintenance
 
 ### Bumping PyAV
 
 1. Check that the new version has `abi3` wheels for every supported platform at the lowest Python any venv uses, and for macOS 14.
-2. Rerun [pyav_m4b_chapters](<../testx/pyav_m4b_chapters.py>) on the new version, plus `tests/audio` and `tests/enhance` with `--no-ffmpeg-exe` and the smoke script.
-3. Check whether the VibeVoice range can follow (aiortc's cap), and whether the startup minimum in `get_minimum_package_versions` still matches the oldest version any requirements file allows.
+2. Read the changelog's "Major" section against the [version range notes](#pyav-version-range). The code must keep working on the oldest version still allowed anywhere (16.1 for `venv-vv`), not just on the new pin.
+3. Rerun [pyav_m4b_chapters](<../testx/pyav_m4b_chapters.py>) on the new version, plus `tests/audio` and `tests/enhance` with `--no-ffmpeg-exe` and the smoke script. Run the same tests on the oldest allowed version, and on the newest release (installed into a temp directory, as described under [Testing on a version that isn't installed](#testing-on-a-version-that-isnt-installed)).
+4. Check whether the VibeVoice range can follow (aiortc's cap), and whether the startup minimum in `get_minimum_package_versions` still matches the oldest version any requirements file allows.
+5. On Windows, run the [Windows validation recipe](#windows-validation-recipe).
 
 ### Adding a local model
 
@@ -329,6 +445,7 @@ Nothing here blocks normal use. These are gaps in validation, plus follow-ups ou
 - **Variants not run separately:** the Qwen3 Darwin fine-tune and Pocket's predefined voices. Both share a reference path with variants that passed.
 - **Passive mixed-build warning on Windows and macOS:** confirm a single-build run stays quiet and that a deliberately mixed run logs `FFMPEG_MULTIPLE_BUILDS` once with correct paths.
 - **Other installers:** whether `uv pip install -r` honors the `--only-binary` option line has not been checked.
+- **PyAV 19 on Windows:** the 19 fixes were tested on Linux only (19.0.2 installed alongside `venv-base`). Confirm in the Windows `venv-breeze` that P preview in the sound picker plays, and run step 3 of the [Windows validation recipe](#windows-validation-recipe) there.
 - **glm-tts-packaged:** drop the unused TorchCodec (and pydub, after confirming nothing imports it) from that fork's dependencies, then reinstall venv-g and rerun the runner check.
 - **Out-of-scope observation:** the Fish S1/S2 adapters run `_create_voice_clone` outside `torch.no_grad()`, so the DAC encode records autograd state. That costs VRAM headroom, not FFmpeg independence.
 
@@ -343,5 +460,6 @@ The work was done in phases and landed on 2026-11-02 and 2026-11-03, in this ord
 5. Model groundwork: canonical references, the runner, per-version torchaudio findings, the exception mechanism. Then per-model audits and runner validation, in which MOSS dropped its exception and pydub was removed from the Higgs requirements.
 6. Windows validation, which led to fixes (`55413a8`, `df9e1c5`): the startup minimum-version check for `av`, quiet aborts on PyAV 16/17, screen clearing via an escape sequence instead of `cls` (which could leave a blank, unresponsive menu after Ctrl-C), and model-worker hangs after Ctrl-C (the Intel Fortran runtime's console handler, unbounded waits on workers Windows refuses to terminate).
 7. Passive `FFMPEG_MULTIPLE_BUILDS` diagnostics and macOS dyld reporting (`6b649d0`).
+8. PyAV 19 tolerance (2026-12-04), after a Windows venv on 19 broke every decode: the version-gated `metadata_errors` argument, surrogate cleanup of tag text, and a test fixture that works on PyAV 16 (see [PyAV version range](#pyav-version-range)).
 
 Real-player checks of exported M4B and FLAC files (chapters, seeking, title, playback to the end) passed on 2026-11-02.

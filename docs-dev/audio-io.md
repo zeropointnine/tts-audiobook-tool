@@ -2,7 +2,7 @@
 
 The app's own audio file I/O — export, M4B chapters, enhancement, previews, the Tools commands, common file loading, and STT input — uses only libraries that pip installs from wheels:
 
-- **PyAV** (`av`, pinned `18.1.0`): compressed-audio decoding, resampling, AAC encoding, MP4/M4B muxing including chapters. Its wheels bundle their own FFmpeg build (`site-packages/av.libs` on Linux/Windows, `av/.dylibs` on macOS).
+- **PyAV** (`av`, pinned `18.1.0`; the code supports 16.1 and newer, including 19.x): compressed-audio decoding, resampling, AAC encoding, MP4/M4B muxing including chapters. Its wheels bundle their own FFmpeg build (`site-packages/av.libs` on Linux/Windows, `av/.dylibs` on macOS).
 - **soundfile** (bundles libsndfile): FLAC writing, and reading the formats libsndfile supports (WAV, FLAC, OGG, MP3).
 - **Mutagen**: ABR metadata and FLAC/MP4 tags.
 
@@ -30,6 +30,7 @@ Callers: export ([concat_util](<../tts_audiobook_tool/concat_util.py>)), enhance
 - Do not import torchaudio or TorchCodec from app-owned modules: importing torchaudio 2.8 loads system FFmpeg when present. Model adapters (`tts_models/`) are audited separately.
 - Close every container, soundfile handle, and decoder before replacing, deleting, or tagging a file (Windows cannot touch open files). Long-lived objects must not hold a decoder open.
 - Pass `str` paths through unchanged (non-ASCII paths must work).
+- Keep PyAV calls inside `audio_decoder`, `audio_writers`, and `audio_convert`, and keep them working on every supported PyAV version (16.1 through 19.x). Don't use version-only APIs without a gate. The [version range notes](<pip-only-audio-dependencies.md#pyav-version-range>) list what differs.
 
 Local device I/O is separate: the interactive app loads `sounddevice` (PortAudio) only when a device is queried or opened. On Linux, PortAudio is a system library (`libportaudio2`), and some ALSA plugins it loads link system FFmpeg. Neither PortAudio nor a sound device is needed for audio file I/O. On first showing the main menu, the app checks the default output without opening a stream and shows a one-time hint if playback is unavailable.
 

@@ -18,7 +18,7 @@ from audio_fixture_support import (
     write_aac_tracks,
     write_encoded,
 )
-from tts_audiobook_tool.sound.audio_decoder import AudioDecodeError, AudioDecoder, read_audio
+from tts_audiobook_tool.sound.audio_decoder import AudioDecodeError, AudioDecoder, _clean_text, read_audio
 
 pytestmark = pytest.mark.no_ffmpeg_exe
 
@@ -230,3 +230,13 @@ def test_metadata_and_chapters_are_exposed(tmp_path: Path) -> None:
         assert [chapter.title for chapter in chapters] == ["Eins", "Zwei"]
         assert chapters[1].start == pytest.approx(1.5, abs=1e-3)
         assert decoder.duration == pytest.approx(3.0, abs=0.05)
+
+
+def test_invalid_utf8_tag_text_is_replaced_not_escaped() -> None:
+    # PyAV 19 decodes tags with surrogateescape instead of honoring
+    # metadata_errors="replace"; the decoder turns the escapes into U+FFFD so
+    # tag text stays encodable, matching what PyAV < 19 returned
+    escaped = b"cover\xff\xfeblob".decode("utf-8", "surrogateescape")
+    assert _clean_text(escaped) == "cover\ufffd\ufffdblob"
+    assert _clean_text("Hörbuch") == "Hörbuch"
+    _clean_text("\ud800").encode("utf-8")  # A stray surrogate doesn't raise either
