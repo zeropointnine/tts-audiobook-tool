@@ -19,3 +19,6 @@ tts_audiobook_tool/dev_hooks.py
 
 # Disposable diagnostic scripts
 *_probe.py
+
+# Project shell the app can create at the repo root; never commit it
+/project.json
