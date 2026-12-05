@@ -270,6 +270,12 @@ Qwen3-TTS also seems most sensitive to history length. A history length around 2
 
 For MOSS, the practical value of rolling continuation is therefore less about correcting large instability and more about subtle local continuity. Because its non-continuation output is already comparatively stable, the trade-off between additional consistency and reduced variation is less obvious.
 
+### Breeze TTS 2
+
+Breeze TTS 2 was evaluated through a temporary prototype rather than an in-app implementation: [`breeze_rolling_cont_ab.py`](../testx/breeze_rolling_cont_ab.py) generated one project's stored segment range twice, interleaved and with the same per-segment seed — once with rolling continuation, once with the conventional sample-only clone. The prototype extended Breeze's in-context clone template with the previous generated (text, frames) pairs between the voice sample and the new text, captured the generated codec frames verbatim from `generate()` (`return_dict_in_generate=True`) instead of re-encoding waveforms, and pruned history against the model's 2048-position trained context with a frame-aware budget (default: two history segments). Both passes were pure voice clone (voice instructions ignored). The listening pass used voice 1 of the `jkharu` project over roughly twenty segments.
+
+Subjective impression: the continuation output lacked both the clarity and the timbral nuance of the conventional output for the same texts and seeds. This is the flattening pattern the three in-app models show, now confirmed on a fourth model — and on a high-quality generator, so the degradation is not merely a byproduct of weak base output to begin with. The immediate reaction was that rolling continuation is not worth pursuing for Breeze.
+
 ### Mitigation Strategy Notes
 
 The main audible risk is a mild or not-so-mild "xerox effect": repeated continuation through several same-paragraph sentences can flatten the performance enough that the output starts to feel copied or over-conditioned. However, adding a kludgy mitigation such as forcing a history reset after a fixed number of continuation iterations is probably not worthwhile right now. The existing paragraph, space-break, and section-break reset policy already gives natural reset points, and a hard iteration reset would add another heuristic that may be hard to tune across models and texts.
