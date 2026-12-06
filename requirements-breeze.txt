@@ -32,6 +32,7 @@ mutagen==1.48.1
 natsort==8.4.0
 num2words==0.5.14
 nvidia-ml-py
+pillow==12.1.0
 pyloudnorm==0.1.1
 psutil
 pydantic>=2.9.2,<3

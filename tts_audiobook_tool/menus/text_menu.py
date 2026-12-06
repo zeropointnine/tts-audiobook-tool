@@ -83,7 +83,7 @@ class TextMenu:
                 MenuItem("Import from text file", on_select_import, data="text"),
             )
             items.append(
-                MenuItem("Manually enter text", on_select_import, data="manual"),
+                MenuItem("Import text manually", on_select_import, data="manual"),
             )
             items.append(
                 MenuItem(
@@ -452,7 +452,7 @@ def on_select_import(state: State, item: MenuItem) -> bool:
         case "epub":
             heading = "Import from EPUB file"
         case "manual":
-            heading = "Manually enter text"
+            heading = "Import text manually"
         case _:
             raise Exception("Bad value")
     MenuUtil.print_screen_heading(state, heading)

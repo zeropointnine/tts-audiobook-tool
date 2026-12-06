@@ -59,7 +59,7 @@ described in §2.1; that is a record of what was sent, not a rewrite of any
 project or validation text.
 
 The table survives a complete replacement of the project's source text
-(**Text > Import from text file / Manually enter text / Import from EPUB file**).
+(**Text > Import from text file / Import text manually / Import from EPUB file**).
 Unlike section markers and generated sound segments, which are line-indexed and
 are cleared, substitutions are keyed by word and stay meaningful against new
 text; re-importing the same book with different segmentation settings is a

@@ -312,7 +312,7 @@ class Start:
         new_packages = [
             "audiotsm", "psutil", "num2words", "chardet", "metaphone", "whisper_normalizer",
             "pydantic", "requests", "text_to_num", "ebooklib", "bs4", "httpx", "textual",
-            "prompt_toolkit", "LavaSR", "wakepy", "av"
+            "prompt_toolkit", "LavaSR", "wakepy", "av", "PIL"
         ]
 
         # apple silicon vs not
