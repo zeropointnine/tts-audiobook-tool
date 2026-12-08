@@ -878,7 +878,8 @@ class VoiceMenuShared:
                 # Non-blocking hint (so not error-colored), eg Qwen3-TTS VoiceDesign
                 # would get an arbitrary voice
                 parts.append("no instructions set")
-        # A per-voice LoRA, unless it's already the voice's value (a voice with only a LoRA)
+        # A per-voice LoRA: its own part, or via the source label when the LoRA is
+        # the voice's resolved source (it outranks the voice's instructions)
         lora = ProjectVoiceUtil.active_voice_lora(project, voice)
         if lora is not None and source.kind != "lora":
             parts.append(f"LoRA {ProjectVoiceUtil.make_voice_lora_display_label(lora)}")

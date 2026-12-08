@@ -234,24 +234,15 @@ class ProjectNewMenu:
         dest_prepared = False
         dest_path = ""
         try:
-            dest_dir = ProjectNewMenu.ask_new_project_dir_path(
+            # The file comes first so a missing or invalid ABR snapshot is
+            # reported before the user has picked a destination.
+            abr_path = ProjectNewMenu.ask_abr_file_path(
                 (
                     "This will create a new project directory using settings from an\n"
                     "existing tts-audiobook-tool ABR audio file.\n\n"
-                    "First, enter the path to an empty directory:"
+                    "First, select ABR audio file (flac, m4a, m4b)"
                 ),
-                "Select empty directory",
-                initialdir=ProjectNewMenu.get_new_project_initialdir(state),
-                dialog_type=state.prefs.file_dialog_type,
-            )
-            if not dest_dir:
-                did_cancel = True
-                return False
-            state.prefs.remember_picker_directory("last_project_dir", Path(dest_dir).parent)
-
-            abr_path = ProjectNewMenu.ask_abr_file_path(
-                "Now enter the path to the tts-audiobook-tool ABR audio file:",
-                "Select ABR audio file",
+                "First, select ABR audio file (flac, m4a, m4b)",
                 initialdir=ProjectNewMenu.get_abr_initialdir(state),
                 dialog_type=state.prefs.file_dialog_type,
             )
@@ -289,6 +280,17 @@ class ProjectNewMenu:
                 return False
             # The new project is written with explicit target kinds
             assign_inferred_targets(snapshot_project)
+
+            dest_dir = ProjectNewMenu.ask_new_project_dir_path(
+                "Now select empty directory for the new project",
+                "Now select empty directory for the new project",
+                initialdir=ProjectNewMenu.get_new_project_initialdir(state),
+                dialog_type=state.prefs.file_dialog_type,
+            )
+            if not dest_dir:
+                did_cancel = True
+                return False
+            state.prefs.remember_picker_directory("last_project_dir", Path(dest_dir).parent)
 
             err = State.prepare_new_project_directory(dest_dir)
             if err:

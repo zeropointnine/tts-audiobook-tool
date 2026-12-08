@@ -43,10 +43,8 @@ class LevelingStats:
     unmeasured: int = 0
     clamped: int = 0
     limited: int = 0
-    max_limiter_reduction_db: float = 0.0
     # Final safety limiter on mixed output (see LoudnessLeveling.limit_mix)
     mix_limited: int = 0
-    max_mix_reduction_db: float = 0.0
 
     def add(self, result: LevelingResult) -> None:
         self.count += 1
@@ -56,24 +54,22 @@ class LevelingStats:
             self.clamped += 1
         if result.limiter_reduction_db > 0:
             self.limited += 1
-            self.max_limiter_reduction_db = max(self.max_limiter_reduction_db, result.limiter_reduction_db)
 
     def add_mix(self, reduction_db: float) -> None:
         if reduction_db > 0:
             self.mix_limited += 1
-            self.max_mix_reduction_db = max(self.max_mix_reduction_db, reduction_db)
 
     def summary(self, specs: NormalizationSpecs) -> str:
         s = f"Loudness leveling ({specs.label}, {specs.i:g} LUFS): {self.count} segments"
         details = []
         if self.limited:
-            details.append(f"peak-limited {self.limited} (max {self.max_limiter_reduction_db:.1f} dB)")
+            details.append(f"peak-limited {self.limited}")
         if self.mix_limited:
-            details.append(f"mix-limited {self.mix_limited} (max {self.max_mix_reduction_db:.2f} dB)")
+            details.append(f"mix-limited {self.mix_limited}")
         if self.clamped:
-            details.append(f"gain clamped {self.clamped}")
+            details.append(f"clamped {self.clamped}")
         if self.unmeasured:
-            details.append(f"too short to measure {self.unmeasured}")
+            details.append(f"too short {self.unmeasured}")
         return s + (", " + ", ".join(details) if details else "")
 
 

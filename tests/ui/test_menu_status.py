@@ -235,17 +235,23 @@ def test_qwen_voice_design_status_counts_instructions(voices, expected):
      f"LoRA {ellipsize_path_for_menu('/runs/fw-leda/lora/checkpoint-step-000500')}"),
     ("omnivoice_local", [Voice(loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo/sub/dir"))})],
      f"LoRA {ellipsize_path_for_menu('owner/repo/sub/dir')}"),
+    # A LoRA outranks the voice's instructions (Breeze/OmniVoice take both)
+    ("omnivoice_local", [Voice(instructions={"omnivoice_local": "calm"},
+                               loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo"))})],
+     f"LoRA {ellipsize_path_for_menu('owner/repo')}"),
     ("omnivoice_local", [Voice("first.flac"), Voice(loras={"omnivoice_local": VoiceLora(ModelTarget.hf("owner/repo"))})],
-     "first, +1 more, +LoRA"),
+     "first, +1 more"),
     ("breeze_tts_2_local", [Voice("first.flac"), Voice(loras={"other_model": VoiceLora(ModelTarget.hf("owner/repo"))})], "first, +1 more"),
     ("vibevoice_local", [Voice(loras={"vibevoice_local": VoiceLora(ModelTarget.hf("vibevoice-community/klett"))})],
      f"LoRA {ellipsize_path_for_menu('vibevoice-community/klett')}"),
     ("vibevoice_local", [Voice("first.flac"), Voice(loras={"vibevoice_local": VoiceLora(ModelTarget.hf("owner/repo"))})],
-     "first, +1 more, +LoRA"),
+     "first, +1 more"),
 ])
 def test_voices_status_shows_per_voice_lora(model_id, voices, expected):
-    # Breeze TTS 2, OmniVoice and VibeVoice use the same per-voice status policy: a LoRA-only
-    # voice has a value; any voice's active LoRA adds a terse "+LoRA" beside samples.
+    # Breeze TTS 2, OmniVoice and VibeVoice use the same per-voice status policy: a
+    # LoRA-only voice has a value and shows as "LoRA <name>"; another voice's active
+    # LoRA leaves the line unchanged (no aggregate hint). A LoRA outranks the voice's
+    # own instructions (source precedence: preset > sample > LoRA > instructions).
     # LoRA-only labels show the standard menu-ellipsized target path, so expected values
     # derive from ellipsize_path_for_menu instead of hardcoded inferred names.
     from tts_audiobook_tool.menus.menu_status import _make_voices_text

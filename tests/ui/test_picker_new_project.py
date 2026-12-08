@@ -101,7 +101,7 @@ def _built_abr_picker(monkeypatch, initialdir: str) -> PickerScreen:
         project_new_menu, "run_picker", lambda picker: captured.append(picker) or "",
     )
     ProjectNewMenu.ask_abr_file_path(
-        "console", "Select ABR audio file", initialdir, dialog_type=FileDialogType.TUI,
+        "console", "Select ABR audio file (flac, m4a, m4b)", initialdir, dialog_type=FileDialogType.TUI,
     )
     return captured[0]
 
@@ -114,7 +114,7 @@ def test_builds_abr_sound_picker(monkeypatch, tmp_path: Path) -> None:
     assert picker.spec == PickSpec.choose_file(
         filters=project_new_menu.ABR_FILTERS, validate=ProjectNewMenu.validate_abr_file_type,
     )
-    assert picker.dialog_title == "Select ABR audio file"
+    assert picker.dialog_title == "Select ABR audio file (flac, m4a, m4b)"
     # ABR files first (the default), then the conventional catch-all
     assert [name for name, _ in project_new_menu.ABR_FILTERS.selections] == ["ABR audio files", ALL_FILES_LABEL]
     assert [name for name, _ in project_new_menu.ABR_FILETYPES] == ["ABR audio files", ALL_FILES_LABEL]

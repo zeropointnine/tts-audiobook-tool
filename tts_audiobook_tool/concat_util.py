@@ -475,8 +475,8 @@ class ConcatUtil:
             L.w(f"Skipped images without Pillow WebP support: {abr_images.no_webp_file_names}")
         if abr_images.blobs:
             printt(
-                f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} image(s) for the browser player. "
-                "This increases the exported file size."
+                f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} "
+                f"{make_noun('image', 'images', len(abr_images.blobs))}"
             )
         app_meta = AppMetadata(
             timed_phrases=timed_phrases,

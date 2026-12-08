@@ -194,23 +194,18 @@ def ask_file_path(
     """
     try:
         from tkinter import filedialog
-        printt(f"{COL_DIM_ITALICS}GUI file dialog: {COL_DEFAULT}{dialog_title.rstrip().rstrip(':')}")
         path = filedialog.askopenfilename(
             title=dialog_title, filetypes=filetypes, initialdir=initialdir or app_paths.get_default_dialog_dir(),
         )
-        did_tk = True
         if isinstance(path, tuple):
             path = ""
     except Exception:
         path = ask_path_input(console_message, prefill=prefill)
-        did_tk = False
 
     if not path:
         return ""
     path = _normalize_entered_path(path)
 
-    if did_tk:
-        printt(path)
     printt()
     return path
 
@@ -225,23 +220,18 @@ def ask_dir_path(
     """
     try:
         from tkinter import filedialog
-        printt(f"{COL_DIM_ITALICS}GUI directory dialog: {COL_DEFAULT}{dialog_title.rstrip().rstrip(':')}")
         path = filedialog.askdirectory(
             title=dialog_title, initialdir=initialdir or app_paths.get_default_dialog_dir(), mustexist=mustexist,
         )
-        did_tk = True
         if isinstance(path, tuple):
             path = ""
     except Exception:
         path = ask_path_input(console_message)
-        did_tk = False
 
     if not path:
         return ""
     path = _normalize_entered_path(path)
 
-    if did_tk:
-        printt(path)
     printt()
     return path
 

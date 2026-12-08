@@ -54,8 +54,8 @@ class VoiceSource:
     `kind`:
         "preset"        an active preset voice id (eg a Pocket predefined voice)
         "sample"        a voice clone sample
-        "instructions"  free-text voice instructions (eg AuK's voice description)
-        "lora"          no sample or instructions, but a LoRA that fixes the speaker
+        "lora"          no preset or sample, but a LoRA that fixes the speaker
+        "instructions"  free-text voice instructions (eg AuK's voice description), with no active LoRA
         "builtin"       no value; the model falls back to its built-in voice
         "missing"       no value, but the model requires one (sample or preset)
 
@@ -842,10 +842,6 @@ class ProjectVoiceUtil:
         return lora if Tts.get_model_support(project).voice_lora_mode(project) != "none" else None
 
     @staticmethod
-    def has_any_active_voice_lora(project: Project) -> bool:
-        return any(ProjectVoiceUtil.active_voice_lora(project, voice) for voice in project.voice_references)
-
-    @staticmethod
     def set_voice_lora_at_index_and_save(
             project: Project, index: int, model_id: str, lora: VoiceLora | None,
     ) -> str:
@@ -882,9 +878,9 @@ class ProjectVoiceUtil:
         voice pre-flight (`VoiceMenuShared.validate_voices`).
 
         Precedence: an active preset, then the sample (when the model can clone
-        under the current settings), then the instructions (when the model uses
-        them and does not require a sample), then an active LoRA (which fixes the
-        speaker; see `active_voice_lora`). A model that requires a preset
+        under the current settings), then an active LoRA (which fixes the speaker;
+        see `active_voice_lora`), then the instructions (when the model uses them
+        and does not require a sample). A model that requires a preset
         (eg Qwen3-TTS CustomVoice) accepts nothing else.
 
         The catalog's `requires_voice` is model-wide; a sample is required only
@@ -906,12 +902,12 @@ class ProjectVoiceUtil:
                     and can_clone):
                 label = ProjectVoiceUtil.make_voice_sample_display_label(project, voice.file_name, model_type.value)
                 return VoiceSource("sample", label)
-            instructions = voice.instructions.get(model_type.id, "")
-            if instructions.strip() and not requires_sample and support.can_instructions(project):
-                return VoiceSource("instructions", ProjectVoiceUtil.make_instructions_preview(instructions))
             lora = ProjectVoiceUtil.active_voice_lora(project, voice)
             if lora is not None and not requires_sample:
                 return VoiceSource("lora", f"LoRA {ProjectVoiceUtil.make_voice_lora_display_label(lora)}")
+            instructions = voice.instructions.get(model_type.id, "")
+            if instructions.strip() and not requires_sample and support.can_instructions(project):
+                return VoiceSource("instructions", ProjectVoiceUtil.make_instructions_preview(instructions))
         if requires_preset or requires_sample:
             return VoiceSource("missing")
         return VoiceSource("builtin")

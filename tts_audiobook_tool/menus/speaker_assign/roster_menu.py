@@ -154,11 +154,17 @@ class RosterDependents:
 
 # ---
 
-def format_output_usage(result: LlmRequestResult) -> str:
-    """Prefer reported tokens; clearly mark estimates for missing metadata."""
+def format_output_usage(result: LlmRequestResult, *, elapsed: float | None = None) -> str:
+    """Prefer reported tokens; clearly mark estimates for missing metadata.
+    With elapsed, also appends the generation rate (eg ", 252 t/s")."""
     usage = OutputUsage()
     usage.add(result)
-    return usage.format()
+    text = usage.format()
+    if elapsed is not None:
+        rate = usage.format_rate(elapsed)
+        if rate:
+            text += f", {rate}"
+    return text
 
 
 def create_roster(state: State) -> bool:
@@ -238,7 +244,7 @@ def create_roster(state: State) -> bool:
         fail(LlmRequestUtil.describe_error(result.error, prefs))
         return False
 
-    printt(f"{COL_DEFAULT}Done: {COL_DIM}{format_output_usage(result)}, "
+    printt(f"{COL_DEFAULT}Done: {COL_DIM}{format_output_usage(result, elapsed=result.elapsed)}, "
            f"elapsed: {duration_string(result.elapsed)}")
     if result.reasoning:
         path = save_temp_text(REASONING_FILE_NAME, result.reasoning)

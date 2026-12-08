@@ -156,6 +156,7 @@ def test_open_existing_project_keeps_project_menu_open(monkeypatch, did_open):
     state = cast(State, SimpleNamespace(project=SimpleNamespace(dir_path="")))
     captured = []
     feedback = []
+    continues = []
 
     def open_project(current):
         assert current is state
@@ -173,6 +174,10 @@ def test_open_existing_project_keeps_project_menu_open(monkeypatch, did_open):
     monkeypatch.setattr(
         project_menu_module, "print_feedback", lambda *args: feedback.append(args),
     )
+    # Like the New project flows, opening a project ends with a press-enter wait
+    monkeypatch.setattr(
+        project_menu_module.ask, "ask_enter_to_continue", lambda *_args, **_kwargs: continues.append(1),
+    )
 
     project_menu_module.ProjectMenu.menu(state)
     item = next(item for item in captured if item.label == "Open existing project")
@@ -180,6 +185,7 @@ def test_open_existing_project_keeps_project_menu_open(monkeypatch, did_open):
     # MenuUtil exits only when a handler returns True.
     assert item.handler(state, item) is None
     assert feedback == ([("Project directory set:", "opened-project")] if did_open else [])
+    assert len(continues) == (1 if did_open else 0)
 
 
 def test_open_project_remembers_rejected_selection_before_validation(monkeypatch, tmp_path, prefs_path):

@@ -154,36 +154,69 @@ def test_make_new_project_using_abr_reports_file_path_instead_of_errno(monkeypat
 
 # --- Cancellation of the path prompts ---
 
-def test_abr_flow_reports_cancelled_when_the_abr_prompt_is_cancelled(monkeypatch, tmp_path, prefs_path):
+def test_abr_flow_reports_cancelled_when_the_abr_prompt_is_cancelled(monkeypatch, tmp_path):
     state = _make_state()
     dest_dir = tmp_path / "dest"
     dest_dir.mkdir()
     _, continues = _collect_exits(monkeypatch)
     feedback = _collect_feedback(monkeypatch)
     _stub_prompt(monkeypatch, str(dest_dir))
-
-    # Canceling the second picker doesn't undo the destination picker's history.
-    def cancel_abr(*_args, **_kwargs):
-        assert json.loads(prefs_path.read_text(encoding="utf-8"))["last_project_dir"] == str(tmp_path)
-        return ""
-
-    monkeypatch.setattr(ProjectNewMenu, "ask_abr_file_path", cancel_abr)
+    # The file prompt is asked first; canceling it records no picker history.
+    _stub_abr_prompt(monkeypatch, "")
 
     assert ProjectNewMenu.make_new_project_using_abr(state) is False
     assert feedback == ["\nCancelled"]
     assert continues == []
+    assert state.prefs.last_project_dir == ""
     assert list(dest_dir.iterdir()) == []
 
 
-def test_abr_flow_reports_cancelled_when_the_directory_prompt_is_cancelled(monkeypatch):
+def test_abr_flow_reports_cancelled_when_the_directory_prompt_is_cancelled(monkeypatch, tmp_path):
     state = _make_state()
     _, continues = _collect_exits(monkeypatch)
     feedback = _collect_feedback(monkeypatch)
+    # The file prompt passes validation first, so the flow reaches the
+    # directory prompt; canceling that records no picker history.
+    _stub_abr_prompt(monkeypatch, str(tmp_path / "book.abr.flac"))
+    monkeypatch.setattr(
+        project_new_menu_module.AppMetadata,
+        "load_from_file",
+        staticmethod(lambda _path: SimpleNamespace(project_snapshot={"version": 2, "max_words": 50})),
+    )
     _stub_prompt(monkeypatch, "")
 
     assert ProjectNewMenu.make_new_project_using_abr(state) is False
     assert feedback == ["\nCancelled"]
     assert continues == []
+    assert state.prefs.last_project_dir == ""
+
+
+def test_abr_flow_asks_for_the_abr_file_before_the_directory(monkeypatch, tmp_path):
+    # The file prompt comes first, so a missing or invalid ABR snapshot is
+    # reported before the user has picked a destination.
+    state = _make_state()
+    order: list[str] = []
+
+    def ask_abr(*_args, **_kwargs):
+        order.append("abr")
+        return str(tmp_path / "book.abr.flac")
+
+    def ask_dir(*_args, **_kwargs):
+        order.append("dir")
+        return ""
+
+    monkeypatch.setattr(ProjectNewMenu, "ask_abr_file_path", staticmethod(ask_abr))
+    monkeypatch.setattr(ProjectNewMenu, "ask_new_project_dir_path", staticmethod(ask_dir))
+    monkeypatch.setattr(
+        project_new_menu_module.AppMetadata,
+        "load_from_file",
+        staticmethod(lambda _path: SimpleNamespace(project_snapshot={"version": 2, "max_words": 50})),
+    )
+    errors, _ = _collect_exits(monkeypatch)
+
+    assert ProjectNewMenu.make_new_project_using_abr(state) is False
+    assert order == ["abr", "dir"]  # cancelled at the directory prompt
+    assert not errors
 
 
 def test_abr_flow_does_not_add_a_second_enter_prompt_after_a_validation_error(monkeypatch, tmp_path):

@@ -214,6 +214,19 @@ def test_a_voice_with_only_a_lora_has_a_value():
     assert ProjectVoiceUtil.resolve_voice_source(project, sampled).kind == "sample"
 
 
+def test_a_lora_outranks_the_voices_instructions():
+    # Source precedence is preset > sample > LoRA > instructions: with a LoRA and
+    # instructions (Breeze takes both), the LoRA is the voice's source; the
+    # instructions only become it when no LoRA is set.
+    project = Project(tts_model_type=BREEZE, voice_references=[
+        Voice("a.flac", "Hi.", instructions={BREEZE: "Calm."}, loras={BREEZE: VoiceLora(TARGET)}),
+        Voice(instructions={BREEZE: "Calm."}, loras={BREEZE: VoiceLora(TARGET)}),
+        Voice(instructions={BREEZE: "Calm."}),
+    ])
+    kinds = [ProjectVoiceUtil.resolve_voice_source(project, voice).kind for voice in project.voice_references]
+    assert kinds == ["sample", "lora", "instructions"]
+
+
 @pytest.mark.parametrize("target", [
     ModelTarget.local("/runs/alice/checkpoint-3000/lora"),
     ModelTarget.local("/mnt/x/w/_loras/brina palencia - spice and wolf/vol 14/lora/checkpoint-1000"),

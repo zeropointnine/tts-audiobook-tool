@@ -55,3 +55,20 @@ def test_mixed_reasoning_usage_retains_reported_and_estimated_counts():
     assert usage.format() == "~0.1K output tokens (~0.1K reasoning)"
     assert usage.output_tokens == 115
     assert usage.reasoning_tokens == 86
+
+
+@pytest.mark.parametrize("output_tokens, reasoning, elapsed, expected", [
+    (12_345, "", 49.0, "252 t/s"),         # reported tokens; whole-number rate
+    (12_345, "", 2.5, "4938 t/s"),         # fast rates stay whole
+    (24, "", 10.0, "2.4 t/s"),             # sub-10 rates keep one decimal
+    (24, "r" * 40, 10.0, "2.4 t/s"),       # reasoning text doesn't affect the rate
+    (0, "", 10.0, ""),                     # no output tokens: no rate
+    (12_345, "", 0, ""),                   # nonpositive elapsed: no rate
+    (None, "a" * 4000, 20.0, "~50 t/s"),   # estimated tokens get the tilde
+])
+def test_format_rate(output_tokens, reasoning, elapsed, expected):
+    # The rate follows the same reported/estimated convention as the counts.
+    usage = OutputUsage()
+    usage.add(LlmRequestResult(reply="", reasoning=reasoning, elapsed=elapsed,
+                               output_tokens=output_tokens))
+    assert usage.format_rate(elapsed) == expected

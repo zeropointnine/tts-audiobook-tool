@@ -40,22 +40,14 @@ def _use_stub_app(monkeypatch, result: str | None, exception: Exception | None =
     monkeypatch.setattr(picker_app, "PickerApp", _StubApp)
 
 
-def test_chosen_path_is_normalized_and_echoed(monkeypatch, tmp_path: Path, capsys) -> None:
-    # Like ask_file_path's GUI branch, the chosen path is echoed into the terminal flow
+def test_chosen_path_is_normalized_and_not_echoed(monkeypatch, tmp_path: Path, capsys) -> None:
+    # The picker runs full-screen in the terminal; nothing wraps it in output
     _use_stub_app(monkeypatch, str(tmp_path / "x" / ".." / "book.epub"))
 
     path = run_picker(PickerScreen(PickSpec.choose_file(), tmp_path, title="Select EPUB file:"))
 
     assert path == str(tmp_path / "book.epub")
-    # The trailing ":" of the title is dropped after the picker's name
-    out = strip_ansi_codes(capsys.readouterr().out)
-    assert out == f"File picker: Select EPUB file\n{tmp_path / 'book.epub'}\n\n"
-
-
-def test_directory_picker_is_named_as_such(monkeypatch, tmp_path: Path, capsys) -> None:
-    _use_stub_app(monkeypatch, "")
-    run_picker(PickerScreen(PickSpec.choose_directory(), tmp_path, title="Select project"))
-    assert "Directory picker: " in capsys.readouterr().out
+    assert strip_ansi_codes(capsys.readouterr().out) == ""
 
 
 def test_cancel_returns_empty_string(monkeypatch, tmp_path: Path) -> None:

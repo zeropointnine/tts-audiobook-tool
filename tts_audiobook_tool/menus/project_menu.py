@@ -32,6 +32,7 @@ class ProjectMenu:
             did = ProjectMenu.ask_and_set_existing_project(state)
             if did:
                 print_feedback("Project directory set:", state.project.dir_path)
+                ask.ask_enter_to_continue()
 
         def on_clear_language(_: State, __: MenuItem) -> None:
             state.project.language_code = ""

@@ -405,31 +405,23 @@ def _make_voices_text(state: State) -> str:
     other voice. With no such voice, error-colored "required" when the model
     requires a value, else (non-blocking, so not error-colored) what the voices
     lack, eg "no sample set"; see `ProjectVoiceUtil.make_no_voice_value_text`.
-    With per-voice LoRAs (Breeze TTS 2, OmniVoice, VibeVoice), ", +LoRA" is appended
-    when any voice has one; a voice with only a LoRA shows as "LoRA <name>"."""
+    A voice whose resolved source is a LoRA shows as "LoRA <name>"."""
     project = state.project
     from tts_audiobook_tool.tts import Tts
     if Tts.is_remote_mode() and project.get_tts_model_type().value.backend_kind is TtsBackendKind.LOCAL:
         count = len(project.voice_references)
         return f"{count} saved {'voice' if count == 1 else 'voices'}"
-    lora_suffix = ", +LoRA" if ProjectVoiceUtil.has_any_active_voice_lora(project) else ""
     voices = project.voice_references
     sources = [ProjectVoiceUtil.resolve_voice_source(project, voice) for voice in voices]
     first = next((source for source in sources if source.has_value), None)
     if first is None:
         if any(source.kind == "missing" for source in sources):
-            text = COL_ERROR + "required"
-            if lora_suffix:
-                text += VALUE_COLOR + lora_suffix
-            return text
+            return COL_ERROR + "required"
         return ProjectVoiceUtil.make_no_voice_value_text(project)
     value = first.label
     if len(voices) > 1:
         value += f", +{len(voices) - 1} more"
-    elif first.kind == "lora":
-        # The label already says LoRA
-        return value
-    return value + lora_suffix
+    return value
 
 
 def _make_text_text(state: State) -> str:

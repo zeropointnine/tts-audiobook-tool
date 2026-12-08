@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from no_ffmpeg_guard import no_ffmpeg_exe
+from tts_audiobook_tool import concat_util
 from tts_audiobook_tool.app_types import HighShelfEq, Sound
 from tts_audiobook_tool.app_types.phrase import Phrase
 from tts_audiobook_tool.concat_util import ConcatUtil
@@ -34,6 +35,9 @@ class RecordingWriter:
         self.open_kwargs = open_kwargs
         self.chapters: list[Chapter] = []
         self.state = "open"
+        # Frame count like AudioWriter's; the concat flow reads it to pad an
+        # empty render under the dev-only audio-less bypass
+        self.num_samples = 0
 
     def _require_open(self) -> None:
         if self.state != "open":
@@ -42,6 +46,7 @@ class RecordingWriter:
     def write(self, data: np.ndarray) -> None:
         self._require_open()
         self.streamed.append(np.array(data, copy=True))
+        self.num_samples += len(data)
 
     def set_chapters(self, chapters: Sequence[Chapter]) -> None:
         self._require_open()
@@ -71,6 +76,7 @@ def concatenate(
         writers: list[RecordingWriter] | None = None,
         real_writer: bool = False,
         pseudo_silence_compensation: bool | None = False,
+        allow_concat_without_audio: bool | None = False,
         **kwargs: Any,
 ) -> Any:
     """Runs concatenate_sound_segments() with rendering stubbed.
@@ -84,6 +90,8 @@ def concatenate(
     writers: when given, receives every RecordingWriter created.
     real_writer: use the real output writers (pass dest_path in kwargs).
     pseudo_silence_compensation: value to patch in, or None to leave it as configured.
+    allow_concat_without_audio: value to patch in, or None to leave it as
+        configured (default False, so TTS_AUDIOBOOK_TOOL_DEV can't change the flow).
     kwargs: override or extend the concatenate_sound_segments() arguments.
     """
     render_patch = (
@@ -119,6 +127,10 @@ def concatenate(
         if pseudo_silence_compensation is not None:
             stack.enter_context(
                 patch.object(ConcatUtil, "PSEUDO_SILENCE_COMPENSATION_ENABLED", pseudo_silence_compensation)
+            )
+        if allow_concat_without_audio is not None:
+            stack.enter_context(
+                patch.object(concat_util, "ALLOW_CONCAT_WITHOUT_AUDIO", allow_concat_without_audio)
             )
         stack.enter_context(patch.object(SoundPipeline, "make_concat_rendered_sound_segment", **render_patch))
         stack.enter_context(patch.object(SoundPipeline, "append_pause_or_section_effect", side_effect=append))

@@ -125,6 +125,16 @@ class OutputUsage:
             output += f" ({'~' if self.estimated_reasoning else ''}{format_token_count(self.reasoning_tokens)} reasoning)"
         return output
 
+    def format_rate(self, elapsed: float) -> str:
+        """Output tokens per second over the request; ~ marks estimates like
+        format(). Empty when not computable (no output tokens or elapsed)."""
+        if elapsed <= 0 or self.output_tokens <= 0:
+            return ""
+        rate = self.output_tokens / elapsed
+        # Sub-10 rates keep one decimal so a slow stream never shows "0 t/s"
+        number = f"{rate:.0f}" if rate >= 10 else f"{rate:.1f}"
+        return f"{'~' if self.estimated_output else ''}{number} t/s"
+
 
 def format_token_count(tokens: int, *, realtime: bool = False) -> str:
     """Always use K; round summaries over 10K to whole K (halfway rounds up)."""

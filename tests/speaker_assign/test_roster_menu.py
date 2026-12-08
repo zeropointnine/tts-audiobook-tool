@@ -199,7 +199,7 @@ def test_create_roster_outcome_sound(monkeypatch, tmp_path, outcome, expected):
     assert played == expected
     # Only a saved roster reports success (which exits the step's menu)
     assert saved == (outcome == "success")
-    summary = f"{COL_DEFAULT}Done: {COL_DIM}12K output tokens, elapsed: 1s"
+    summary = f"{COL_DEFAULT}Done: {COL_DIM}12K output tokens, 12345 t/s, elapsed: 1s"
     assert (summary in printed) == (outcome in ("success", "bad_reply"))
 
 
@@ -225,6 +225,14 @@ def test_format_output_usage(reasoning, output_tokens, reasoning_tokens, expecte
         output_tokens=output_tokens, reasoning_tokens=reasoning_tokens,
     )
     assert roster_menu_module.format_output_usage(result) == expected
+
+
+def test_format_output_usage_appends_rate_when_elapsed_given():
+    # The Done line shows generation rate next to the token counts; without
+    # elapsed the output is unchanged (the rate needs a positive duration).
+    result = LlmRequestResult(reply="", reasoning="", elapsed=49, output_tokens=12_345)
+    assert roster_menu_module.format_output_usage(result, elapsed=49) == "12K output tokens, 252 t/s"
+    assert roster_menu_module.format_output_usage(result) == "12K output tokens"
 
 
 @pytest.mark.parametrize("confirmed", [False, True])

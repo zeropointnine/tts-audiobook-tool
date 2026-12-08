@@ -244,7 +244,8 @@ def run_assign(state: State, start_over: bool = False) -> bool:
         if not result.cancelled and result.error is None:
             request_usage = RunUsageTotals()
             request_usage.add(result, answer_chars=answer_chars, reasoning_chars=reasoning_chars)
-            printt(f"{COL_DEFAULT}Done: {COL_DIM}{request_usage.format()}, {duration_string(result.elapsed)}")
+            printt(f"{COL_DEFAULT}Done: {COL_DIM}{request_usage.format(elapsed=result.elapsed)}, "
+                   f"{duration_string(result.elapsed)}")
         return result
 
     runner = AttributionRunner(
@@ -334,7 +335,7 @@ class RunUsageTotals:
             self.input_tokens += result.input_tokens
         self.output_usage.add(result, answer_chars=answer_chars, reasoning_chars=reasoning_chars)
 
-    def format(self) -> str:
+    def format(self, *, elapsed: float | None = None) -> str:
         def tokens(count: int, missing: int, label: str) -> str:
             if missing and missing == self.requests:
                 return f"{label} tokens unavailable"
@@ -344,7 +345,12 @@ class RunUsageTotals:
             return text
 
         input_part = tokens(self.input_tokens, self.missing_input, "input")
-        return f"{input_part}, {self.output_usage.format()}"
+        text = f"{input_part}, {self.output_usage.format()}"
+        if elapsed is not None:
+            rate = self.output_usage.format_rate(elapsed)
+            if rate:
+                text += f", {rate}"
+        return text
 
 
 class StopWatcher:

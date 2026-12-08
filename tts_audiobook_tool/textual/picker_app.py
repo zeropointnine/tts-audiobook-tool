@@ -6,9 +6,7 @@ from textual.binding import Binding, BindingType
 
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_support import path_norm
-from tts_audiobook_tool.constants import COL_DEFAULT, COL_DIM_ITALICS
 from tts_audiobook_tool.textual.fspicker import PickerScreen
-from tts_audiobook_tool.util import printt
 
 
 class PickerApp(App[str]):
@@ -38,14 +36,8 @@ class PickerApp(App[str]):
 
 def run_picker(picker: PickerScreen) -> str:
     """
-    Runs the picker full-screen, in the manner of `ask.ask_file_path()` / `ask.ask_dir_path()`:
-    prints a line naming the picker beforehand and echoes the chosen path afterward,
-    so the terminal history reads the same as with the other path prompts.
-    Returns the normalized path, or "" on cancel or error.
+    Runs the picker full-screen. Returns the normalized path, or "" on cancel or error.
     """
-    kind = "Directory picker" if picker.spec.picks_directories else "File picker"
-    printt(f"{COL_DIM_ITALICS}{kind}: {COL_DEFAULT}{picker.dialog_title.rstrip().rstrip(':')}")
-
     app = PickerApp(picker)
     try:
         path = app.run(inline=False)
@@ -58,7 +50,4 @@ def run_picker(picker: PickerScreen) -> str:
 
     if not path:
         return ""
-    path = path_norm.normalize_native_path(path)
-    printt(path)
-    printt()
-    return path
+    return path_norm.normalize_native_path(path)

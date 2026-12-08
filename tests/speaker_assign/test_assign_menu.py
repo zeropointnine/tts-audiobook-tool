@@ -125,6 +125,16 @@ def test_run_usage_totals_accumulate_reasoning(reasoning_tokens, expected):
     assert totals.format() == expected
 
 
+def test_run_usage_totals_append_rate_when_elapsed_given():
+    # The per-chunk Done line shows the rate next to this request's counts;
+    # without elapsed the format is unchanged.
+    totals = assign_menu.RunUsageTotals()
+    totals.add(LlmRequestResult(reply="", reasoning="", elapsed=49,
+                                input_tokens=1_500, output_tokens=12_345))
+    assert totals.format(elapsed=49) == "1.5K input tokens, 12K output tokens, 252 t/s"
+    assert totals.format() == "1.5K input tokens, 12K output tokens"
+
+
 def test_run_usage_totals_mark_partial_metadata_and_count_observed_output():
     # A stopped stream may not return its partial reply; observed characters still count.
     totals = assign_menu.RunUsageTotals()
@@ -225,10 +235,10 @@ def test_run_summary_prints_usage_and_starts_after_blank_line(
     assert f"last chunk\n\n{label}:" in output
     if request_kind == "estimated":
         assert "Totals: input tokens unavailable, ~20K output tokens (~20K reasoning)\n" in output
-        done = "Done: input tokens unavailable, ~10K output tokens (~10.0K reasoning), 1m25s\n"
+        done = "Done: input tokens unavailable, ~10K output tokens (~10.0K reasoning), ~119 t/s, 1m25s\n"
     else:
         assert "Totals: 66K input tokens, 41K output tokens (35K reasoning)\n" in output
-        done = "Done: 33K input tokens, 21K output tokens (17K reasoning), 1m25s\n"
+        done = "Done: 33K input tokens, 21K output tokens (17K reasoning), 242 t/s, 1m25s\n"
     if request_kind in ("reported", "estimated"):
         assert output.count(done) == 2
         # Each request summary replaces (rather than follows) its live progress line.
