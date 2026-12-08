@@ -6,7 +6,7 @@ import soundfile
 
 from tts_audiobook_tool.app_types import Sound
 from tts_audiobook_tool.sound.audio_convert import describe_error, transcode_to_aac
-from tts_audiobook_tool.sound.audio_decoder import AudioDecodeError, read_audio
+from tts_audiobook_tool.sound.audio_decoder import AudioDecodeError, AudioDecoder, read_audio
 from tts_audiobook_tool.constants import *
 from tts_audiobook_tool.util import *
 
@@ -33,6 +33,23 @@ class SoundFileUtil:
         if not len(data):
             return "No audio was found in the selected interval"
         return Sound(data, sr)
+
+    @staticmethod
+    def get_duration(path: str) -> float | None:
+        """
+        Nominal duration of a file in seconds, or None if unknown.
+
+        Header-only: opens the container through the PyAV decoder without
+        decoding any audio, so it works for every format the app can decode.
+        """
+        try:
+            with AudioDecoder(path) as decoder:
+                duration = decoder.duration
+        except Exception:
+            return None
+        if duration is None or not math.isfinite(duration) or duration < 0:
+            return None
+        return float(duration)
 
     @staticmethod
     def load(path: str, target_sr: int=0) -> Sound | str:

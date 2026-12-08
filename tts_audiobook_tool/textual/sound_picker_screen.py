@@ -1,7 +1,9 @@
-"""A file picker for sound files, with P to preview the highlighted file."""
+"""A file picker for sound files, with P to preview the highlighted file and S to stop playback."""
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar
@@ -30,15 +32,31 @@ SOUND_FILTERS = Filters(
 
 NOT_PLAYABLE = "File is not playable"
 HINT_PLAY = "[P] Preview audio"
-HINT_STOP = "[P] Stop audio"
+HINT_STOP = "[S] Stop"
+
+# Past this duration the hint labels it ">60s" instead of whole seconds. It matches
+# `SoundFileUtil.MAX_PREVIEW_SECONDS`, so the label also says the preview is truncated.
+DURATION_LABEL_MAX_SECONDS = 60.0
+
+_KEY_HINT_PATTERN = re.compile(r"\[(.)\]")
 
 
 def make_hint_text(hint: str) -> Text:
-    """The hint with its key ("P" in "[P]") in the accent color."""
+    """The hint with each key ("P" or "S" in "[P]"/"[S]") in the accent color."""
     text = Text(hint)
-    if hint.startswith("[P]"):
-        text.stylize(STYLE_ACCENT, 1, 2)
+    for match in _KEY_HINT_PATTERN.finditer(hint):
+        text.stylize(STYLE_ACCENT, match.start() + 1, match.start() + 2)
     return text
+
+
+def duration_suffix(duration: float | None) -> str:
+    """The highlighted file's duration for the hint: " (12s)" rounded to the second,
+    " (>60s)" past the label cap, or "" when the duration is unknown."""
+    if duration is None or not math.isfinite(duration) or duration <= 0:
+        return ""
+    if duration > DURATION_LABEL_MAX_SECONDS:
+        return " (>60s)"
+    return f" ({math.floor(duration + 0.5)}s)"
 
 # How often the hint follows playback that ends by itself
 _HINT_POLL_SECONDS = 0.25
@@ -48,16 +66,26 @@ class SoundPickerScreen(PickerScreen):
     """A `PickerScreen` that previews sound files.
 
     P plays the highlighted file (raw, its first `SoundFileUtil.MAX_PREVIEW_SECONDS`),
-    or stops it when it's the one playing; on anything but a file, P stops any playback. The key
-    hint is on its own line in the header, below the title and right-aligned under the Escape
-    hint (with room for more about the highlighted file). Play errors show in `#error` and clear when the highlight, the listing or
-    the path input changes.
+    replaying it if it's the one playing; S stops any playback. The preview hint is below
+    the title on the header's left: "[P] Preview audio" with the highlighted file's
+    duration (probed off-thread and cached); while anything plays, "[S] Stop" shows
+    right-aligned under the Escape hint on the same line. Play errors show in `#error`
+    and clear when the highlight, the listing or the path input changes.
     """
 
     DEFAULT_CSS = """
     /* Always one row (blank when there's no hint), so the header never changes height.
-       Right-aligned under the Escape hint, like every `#header-extras` line */
+       Left-aligned below the title, in `#header-main` */
     SoundPickerScreen #play-hint {
+        height: 1;
+        padding: 0 1;
+        color: #888888;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    /* Right-aligned under the Escape hint, like every `#header-extras` line;
+       always one row (blank when nothing plays), so the header never changes height */
+    SoundPickerScreen #stop-hint {
         height: 1;
         padding: 0 1;
         color: #888888;
@@ -66,6 +94,7 @@ class SoundPickerScreen(PickerScreen):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("p,P", "play", show=False),
+        Binding("s,S", "stop", show=False),
     ]
 
     def __init__(self, *args, **kwargs) -> None:
@@ -77,17 +106,26 @@ class SoundPickerScreen(PickerScreen):
         """Set once the current preview has started playing."""
         self._play_error_shown = False
         self._hint = ""
+        self._stop_hint = ""
+        self._durations: dict[Path, float | None] = {}
+        """Probed durations by path, so re-highlighting a file doesn't re-probe it."""
 
     # --- Layout
 
-    def compose_header_extras(self) -> Iterable[Widget]:
-        # Below the Escape hint, right-aligned like it
-        yield from super().compose_header_extras()
+    def compose_header(self) -> Iterable[Widget]:
+        # Below the title, left-aligned: the preview hint
+        yield from super().compose_header()
         yield Static("", id="play-hint", markup=False)
+
+    def compose_header_extras(self) -> Iterable[Widget]:
+        # Below the Escape hint, right-aligned like it: the stop hint
+        yield from super().compose_header_extras()
+        yield Static("", id="stop-hint", markup=False)
 
     def on_mount(self) -> None:
         # The base's on_mount runs too (Textual dispatches along the MRO)
         self._refresh_play_hint()
+        self._probe_highlighted_duration()
         self.set_interval(_HINT_POLL_SECONDS, self._refresh_play_hint)
 
     def on_unmount(self) -> None:
@@ -106,26 +144,34 @@ class SoundPickerScreen(PickerScreen):
     def _is_loading(self) -> bool:
         return self._request is not None and not self._sound_id
 
-    def _is_previewing(self, path: Path) -> bool:
-        """Whether `path` is the preview being loaded or played."""
-        if self._preview_path != path:
-            return False
-        return self._is_loading() or (
-            bool(self._sound_id) and PlaySoundUtil.current_sound_id() == self._sound_id
-        )
-
     def _anything_playing(self) -> bool:
         return self._is_loading() or bool(PlaySoundUtil.current_sound_id())
 
     def _refresh_play_hint(self) -> None:
         path = self._highlighted_file()
-        if path is not None:
-            hint = HINT_STOP if self._is_previewing(path) else HINT_PLAY
-        else:
-            hint = HINT_STOP if self._anything_playing() else ""
-        if hint != self._hint:
-            self._hint = hint
-            self.query_one("#play-hint", Static).update(make_hint_text(hint))
+        play_hint = (HINT_PLAY + duration_suffix(self._durations.get(path))) if path is not None else ""
+        stop_hint = HINT_STOP if self._anything_playing() else ""
+        if play_hint != self._hint:
+            self._hint = play_hint
+            self.query_one("#play-hint", Static).update(make_hint_text(play_hint))
+        if stop_hint != self._stop_hint:
+            self._stop_hint = stop_hint
+            self.query_one("#stop-hint", Static).update(make_hint_text(stop_hint))
+
+    def _probe_highlighted_duration(self) -> None:
+        """Make sure the highlighted file's duration is cached, probing off the UI thread."""
+        path = self._highlighted_file()
+        if path is not None and path not in self._durations:
+            self._probe_duration(path)
+
+    @work(thread=True, exclusive=True, group="sound-duration")
+    def _probe_duration(self, path: Path) -> None:
+        duration = SoundFileUtil.get_duration(str(path))
+        self._durations[path] = duration
+        try:
+            self.app.call_from_thread(self._refresh_play_hint)
+        except RuntimeError:
+            pass  # The app is exiting
 
     def _reset_preview(self) -> None:
         self._request = None
@@ -152,10 +198,12 @@ class SoundPickerScreen(PickerScreen):
         if self.is_mounted:
             self._clear_play_error()
             self._refresh_play_hint()
+            self._probe_highlighted_duration()
 
     @on(DirectoryNavigation.Changed, "#navigation")
     def _refresh_hint_on_navigate(self) -> None:
         self._refresh_play_hint()
+        self._probe_highlighted_duration()
 
     @on(Select.Changed, "#file-filter")
     def _clear_play_error_on_filter(self) -> None:
@@ -168,15 +216,18 @@ class SoundPickerScreen(PickerScreen):
     # --- Playback
 
     def action_play(self) -> None:
-        """Play the highlighted file, or stop it if it's the one playing.
-        Anything but a file stops any playback."""
-        self._clear_play_error()
+        """Play or replay the highlighted file, replacing any current playback.
+        Off a file, it does nothing; S stops."""
         path = self._highlighted_file()
-        if path is None or self._is_previewing(path):
-            if self._anything_playing():
-                self._stop_preview()
-        else:
-            self._start_preview(path)
+        if path is None:
+            return
+        self._clear_play_error()
+        self._start_preview(path)
+        self._refresh_play_hint()
+
+    def action_stop(self) -> None:
+        """Stop the current audio, whatever is playing and whatever is highlighted."""
+        self._stop_preview()
         self._refresh_play_hint()
 
     def _stop_preview(self) -> None:

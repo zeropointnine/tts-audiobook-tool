@@ -1,4 +1,4 @@
-"""The sound picker: P previews the highlighted file, with a header key hint."""
+"""The sound picker: P previews the highlighted file, S stops, with a header key hint."""
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,7 +41,7 @@ class _Host(App[None]):
 
 
 class _FakePlayer:
-    """Stands in for PlaySoundUtil (one clip at a time) and SoundFileUtil.load_range; plays are recorded by file name."""
+    """Stands in for PlaySoundUtil (one clip at a time), SoundFileUtil.load_range and SoundFileUtil.get_duration; plays are recorded by file name."""
 
     def __init__(self) -> None:
         self.current = ""
@@ -52,6 +52,8 @@ class _FakePlayer:
         self.names: dict[int, str] = {}
         self.ranges: list[tuple[float, float]] = []
         """File name of each loaded sound, by its data's id."""
+        self.durations: dict[str, float] = {}
+        """Duration in seconds by file name; files absent from it probe as None."""
         self._count = 0
 
     def load_range(self, path: str, start: float, end: float) -> Sound | str:
@@ -63,14 +65,23 @@ class _FakePlayer:
         self.names[id(sound.data)] = name
         return sound
 
+    def get_duration(self, path: str) -> float | None:
+        return self.durations.get(Path(path).name)
+
     def play_sound_async(self, sound: Sound, *, on_error=None) -> tuple[str, str]:
         if self.start_error:
             return "", self.start_error
         self._count += 1
         self.current = f"id{self._count}"
         self.played.append(self.names[id(sound.data)])
-        self.on_errors.append(on_error)
+        # As the real monitor does, a failure clears the current id before reporting
+        self.on_errors.append(lambda error: self._fail(error, on_error))
         return self.current, ""
+
+    def _fail(self, error: str, on_error) -> None:
+        self.current = ""
+        if on_error is not None:
+            on_error(error)
 
     def current_sound_id(self) -> str:
         return self.current
@@ -86,7 +97,10 @@ class _FakePlayer:
 def player(monkeypatch) -> _FakePlayer:
     fake = _FakePlayer()
     monkeypatch.setattr(sound_picker_screen, "PlaySoundUtil", fake)
-    monkeypatch.setattr(sound_picker_screen, "SoundFileUtil", SimpleNamespace(load_range=fake.load_range, MAX_PREVIEW_SECONDS=60.0))
+    monkeypatch.setattr(
+        sound_picker_screen, "SoundFileUtil",
+        SimpleNamespace(load_range=fake.load_range, MAX_PREVIEW_SECONDS=60.0, get_duration=fake.get_duration),
+    )
     return fake
 
 
@@ -105,6 +119,10 @@ def _host(folder: Path) -> _Host:
 
 def _hint(app: _Host) -> str:
     return str(app.dialog.query_one("#play-hint", Static).content)
+
+
+def _stop_hint(app: _Host) -> str:
+    return str(app.dialog.query_one("#stop-hint", Static).content)
 
 
 def _error(app: _Host) -> str:
@@ -130,6 +148,11 @@ async def _play(pilot) -> None:
     await pilot.pause()
 
 
+async def _stop(pilot) -> None:
+    await pilot.press("s")
+    await pilot.pause()
+
+
 def test_hint_shows_only_for_files(player: _FakePlayer, folder: Path) -> None:
     app = _host(folder)
 
@@ -138,10 +161,12 @@ def test_hint_shows_only_for_files(player: _FakePlayer, folder: Path) -> None:
             nav = await _ready(pilot, app, folder)
             await _highlight(pilot, nav, "..")
             assert _hint(app) == ""
+            assert _stop_hint(app) == ""
             await _highlight(pilot, nav, "sub")
             assert _hint(app) == ""
             await _highlight(pilot, nav, "a.wav")
             assert _hint(app) == HINT_PLAY
+            assert _stop_hint(app) == ""  # Nothing plays yet
             # Only the key, "P" in "[P]", is accent-colored
             content = app.dialog.query_one("#play-hint", Static).content
             assert isinstance(content, Text)
@@ -150,8 +175,38 @@ def test_hint_shows_only_for_files(player: _FakePlayer, folder: Path) -> None:
     run(exercise())
 
 
-def test_p_toggles_the_highlighted_file(player: _FakePlayer, folder: Path) -> None:
-    # P plays the file and the hint becomes Stop; P again on the same file stops it
+@pytest.mark.parametrize("duration, expected", [
+    (None, ""),
+    (12.4, " (12s)"),
+    (59.6, " (60s)"),
+    (60.0, " (60s)"),
+    (60.1, " (>60s)"),
+    (95.0, " (>60s)"),
+])
+def test_duration_suffix(duration: float | None, expected: str) -> None:
+    # Whole seconds rounded half-up, capped at the preview length (MAX_PREVIEW_SECONDS)
+    assert sound_picker_screen.duration_suffix(duration) == expected
+
+
+def test_hint_shows_the_clip_duration(player: _FakePlayer, folder: Path) -> None:
+    # The duration is probed off-thread when a file is highlighted and appended to the hint
+    player.durations["a.wav"] = 12.4
+    player.durations["b.wav"] = 75.0
+    app = _host(folder)
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = await _ready(pilot, app, folder)
+            await _highlight(pilot, nav, "a.wav")
+            await wait_until(pilot, lambda: _hint(app) == f"{HINT_PLAY} (12s)", what="duration")
+            await _highlight(pilot, nav, "b.wav")
+            await wait_until(pilot, lambda: _hint(app) == f"{HINT_PLAY} (>60s)", what="cap")
+
+    run(exercise())
+
+
+def test_p_plays_and_s_stops(player: _FakePlayer, folder: Path) -> None:
+    # P plays the file and the Stop label appears right-aligned; S stops it and the label goes
     app = _host(folder)
 
     async def exercise() -> None:
@@ -161,10 +216,27 @@ def test_p_toggles_the_highlighted_file(player: _FakePlayer, folder: Path) -> No
             await _play(pilot)
             await wait_until(pilot, lambda: player.played == ["a.wav"], what="play")
             assert player.ranges == [(0.0, 60.0)]  # Only the first minute is decoded
-            await wait_until(pilot, lambda: _hint(app) == HINT_STOP, what="stop hint")
-            await _play(pilot)
+            await wait_until(pilot, lambda: _stop_hint(app) == HINT_STOP, what="stop label")
+            await _stop(pilot)
             assert player.current == ""
-            assert _hint(app) == HINT_PLAY
+            await wait_until(pilot, lambda: _stop_hint(app) == "", what="stop label gone")
+
+    run(exercise())
+
+
+def test_p_replays_the_playing_clip(player: _FakePlayer, folder: Path) -> None:
+    # P always plays: pressing it on the playing clip restarts it instead of stopping it
+    app = _host(folder)
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = await _ready(pilot, app, folder)
+            await _highlight(pilot, nav, "a.wav")
+            await _play(pilot)
+            await wait_until(pilot, lambda: player.played == ["a.wav"], what="play")
+            await _play(pilot)
+            await wait_until(pilot, lambda: player.played == ["a.wav", "a.wav"], what="replay")
+            assert player.current != ""  # Still playing after the replay
 
     run(exercise())
 
@@ -179,17 +251,17 @@ def test_p_on_another_file_replaces_playback(player: _FakePlayer, folder: Path) 
             await _play(pilot)
             await wait_until(pilot, lambda: player.played == ["a.wav"], what="play a")
             await _highlight(pilot, nav, "b.wav")
-            assert _hint(app) == HINT_PLAY  # b isn't the one playing
+            # While anything plays, the Stop label shows on the right regardless of the highlight
+            await wait_until(pilot, lambda: _stop_hint(app) == HINT_STOP, what="stop label")
             await _play(pilot)
             await wait_until(pilot, lambda: player.played == ["a.wav", "b.wav"], what="play b")
-            await wait_until(pilot, lambda: _hint(app) == HINT_STOP, what="stop hint")
+            await wait_until(pilot, lambda: _stop_hint(app) == HINT_STOP, what="still showing")
 
     run(exercise())
 
 
-def test_p_on_a_directory_stops_any_playback(player: _FakePlayer, folder: Path) -> None:
-    # Off a file, the hint offers Stop only while something plays, including a clip
-    # the picker didn't start; with nothing playing, P does nothing
+def test_s_stops_any_playback_and_p_ignores_directories(player: _FakePlayer, folder: Path) -> None:
+    # S stops whatever plays, including a clip the picker didn't start; off a file, P does nothing
     player.current = "elsewhere"
     app = _host(folder)
 
@@ -197,14 +269,17 @@ def test_p_on_a_directory_stops_any_playback(player: _FakePlayer, folder: Path) 
         async with app.run_test() as pilot:
             nav = await _ready(pilot, app, folder)
             await _highlight(pilot, nav, "sub")
-            assert _hint(app) == HINT_STOP
-            await _play(pilot)
-            assert player.current == ""
             assert _hint(app) == ""
+            assert _stop_hint(app) == HINT_STOP  # Off a file, only Stop shows while something plays
+            await _play(pilot)
+            assert player.current == "elsewhere"  # P on a directory does nothing
             stops = player.stops
             await _play(pilot)
             assert player.stops == stops
             assert player.played == []
+            await _stop(pilot)
+            assert player.current == ""
+            await wait_until(pilot, lambda: _stop_hint(app) == "", what="stop label gone")
 
     run(exercise())
 
@@ -302,9 +377,9 @@ def test_hint_reverts_when_playback_ends(player: _FakePlayer, folder: Path) -> N
             nav = await _ready(pilot, app, folder)
             await _highlight(pilot, nav, "a.wav")
             await _play(pilot)
-            await wait_until(pilot, lambda: _hint(app) == HINT_STOP, what="stop hint")
+            await wait_until(pilot, lambda: _stop_hint(app) == HINT_STOP, what="stop label")
             player.current = ""  # The clip finished by itself
-            await wait_until(pilot, lambda: _hint(app) == HINT_PLAY, what="play hint")
+            await wait_until(pilot, lambda: _stop_hint(app) == "", what="stop label gone")
 
     run(exercise())
 
@@ -331,9 +406,9 @@ def test_closing_stops_only_its_own_preview(player: _FakePlayer, folder: Path, o
 
 
 def test_play_hint_has_its_own_header_line(player: _FakePlayer, folder: Path) -> None:
-    # The play hint sits on a line of its own below the title row (room for
-    # more about the file later), right-aligned under the Escape hint; the
-    # line is kept while blank, so the header never changes height
+    # The preview hint sits below the title, left-aligned with it; the stop hint sits on
+    # the same line right-aligned under the Escape hint. Both lines are kept while blank,
+    # so the header never changes height
     app = _Host(SoundPickerScreen(PickSpec.choose_file(), folder, title="Select clip"))
 
     async def exercise() -> None:
@@ -341,16 +416,20 @@ def test_play_hint_has_its_own_header_line(player: _FakePlayer, folder: Path) ->
             nav = await _ready(pilot, app, folder)
             header = app.dialog.query_one("#header")
             title = app.dialog.query_one("#header-text").region
-            right = header.content_region.right
             blank_height = header.region.height
             assert _hint(app) == ""
+            assert _stop_hint(app) == ""
             await _highlight(pilot, nav, "a.wav")
             await wait_until(pilot, lambda: _hint(app) == HINT_PLAY, what="hint")
             await pilot.pause()
             escape = app.dialog.query_one("#escape-hint").region
             hint = app.dialog.query_one("#play-hint").region
-            assert (escape.y, escape.right) == (title.y, right)
-            assert (hint.y, hint.right) == (title.y + 1, right)
+            stop = app.dialog.query_one("#stop-hint").region
+            assert (escape.y, escape.right) == (title.y, header.content_region.right)
+            assert hint.y == title.y + 1
+            assert hint.x == title.x
+            assert stop.y == hint.y
+            assert stop.right == header.content_region.right
             assert header.region.height == blank_height
 
     run(exercise())
