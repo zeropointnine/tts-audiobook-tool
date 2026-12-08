@@ -83,7 +83,7 @@ def test_switching_manual_types_redraws_controls_without_losing_voice_data(monke
         for prefix, visible in [
             ("Voice sample", sample), ("Clear voice sample", sample), ("Trim or play", sample),
             ("Transcription", transcript), ("Speaker", speaker), ("Clear speaker", speaker),
-            ("Instructions/", instructions), ("Clear instructions", instructions),
+            ("Instructions/", instructions),
         ]:
             assert any(value.startswith(prefix) for value in current) is visible, (model_type, prefix)
         assert Tts.requires_reference_transcript(project) is transcript

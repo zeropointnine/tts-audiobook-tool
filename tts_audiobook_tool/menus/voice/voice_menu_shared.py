@@ -57,7 +57,6 @@ LABEL_MOVE_VOICE_SAMPLE = "Move in list"
 LABEL_CROP_VOICE_SAMPLE = "Trim or play"
 LABEL_EDIT_VOICE_TRANSCRIPTION = "Transcription"
 LABEL_SET_INSTRUCTIONS = "Instructions"
-LABEL_CLEAR_INSTRUCTIONS = "Clear instructions"
 SUBLABEL_INSTRUCTIONS_UNUSED_WITH_SAMPLE = "Not used while this voice has a voice sample"
 # Per-voice preset (`Voice.presets`); the item label is the model's `preset_label`
 DEFAULT_PRESET_LABEL = "Preset"
@@ -78,6 +77,18 @@ def format_instructions_message(message: str) -> str:
     """Dims the hint lines (everything after the first line) of a catalog `instructions_message`."""
     first, *hints = message.split("\n")
     return "\n".join([first, *(f"{COL_DIM}{line}{COL_DEFAULT}" for line in hints)])
+
+
+def with_clear_hint(message: str) -> str:
+    """Adds the app's standard clear copy to the prompt line (the first line) of an
+    instructions message, before its colon, so "/clear" is offered without every
+    catalog `instructions_message` repeating it."""
+    first, *rest = message.split("\n")
+    if first.endswith(":"):
+        first = f"{first[:-1]} (or \"/clear\" to clear):"
+    else:
+        first = f"{first} (or \"/clear\" to clear)"
+    return "\n".join([first, *rest])
 
 # Voices listed per page, both in the Voices menu and in the character voice
 # picker (speaker_assign/voices_menu.py), so page boundaries match. Fixed
@@ -826,6 +837,8 @@ class VoiceMenuShared:
         'Voice 1: no instructions set' (non-blocking hint) when the model expects them, or
         'Voice 1: anna' for an active preset (eg a Pocket predefined voice), which
         takes precedence over (and so replaces) any sample details.
+        The parts are ordered sample (or preset), then a per-voice LoRA, then the
+        instructions preview.
         Sample details are omitted when the model can't clone under the current
         settings (`can_voice_clone`).
         """
@@ -865,6 +878,13 @@ class VoiceMenuShared:
             parts.append(f"{COL_ERROR}{required_label}{COL_DEFAULT}")
         if not preset and source.kind == "missing" and support.requires_voice_preset(project):
             parts.append(f"no {preset_label} {COL_DIM}({COL_ERROR}required{COL_DIM}){COL_DEFAULT}")
+        # A per-voice LoRA: its own part, or via the source label when the LoRA is
+        # the voice's resolved source (it outranks the voice's instructions)
+        lora = ProjectVoiceUtil.active_voice_lora(project, voice)
+        if lora is not None and source.kind != "lora":
+            parts.append(f"LoRA {ProjectVoiceUtil.make_voice_lora_display_label(lora)}")
+        elif source.kind == "lora":
+            parts.append(source.label)
         # Same runtime gate as the submenu's Instructions item (eg CosyVoice3's Mode)
         instructions = voice.instructions.get(tts_type.value.id, "")
         can_instructions = support.can_instructions(project)
@@ -878,13 +898,6 @@ class VoiceMenuShared:
                 # Non-blocking hint (so not error-colored), eg Qwen3-TTS VoiceDesign
                 # would get an arbitrary voice
                 parts.append("no instructions set")
-        # A per-voice LoRA: its own part, or via the source label when the LoRA is
-        # the voice's resolved source (it outranks the voice's instructions)
-        lora = ProjectVoiceUtil.active_voice_lora(project, voice)
-        if lora is not None and source.kind != "lora":
-            parts.append(f"LoRA {ProjectVoiceUtil.make_voice_lora_display_label(lora)}")
-        elif source.kind == "lora":
-            parts.append(source.label)
         if not parts:
             # Eg Qwen3-TTS CustomVoice without instructions: the speaker's default delivery
             parts.append(f"{COL_DIM}{ProjectVoiceUtil.make_no_voice_value_text(project)}{COL_DEFAULT}")
@@ -967,14 +980,6 @@ class VoiceMenuShared:
 
         def on_set_instructions(s: State, _: MenuItem) -> None:
             VoiceMenuShared.ask_voice_instructions(s, tts_type, current[0])
-
-        def on_clear_instructions(s: State, _: MenuItem) -> None:
-            error = ProjectVoiceUtil.set_voice_instructions_at_index_and_save(
-                s.project, current[0], tts_type.id, "")
-            if error:
-                ask.ask_error(error)
-            else:
-                print_feedback("Instructions cleared")
 
         def on_set_preset(s: State, _: MenuItem) -> None:
             if preset_choices is not None:
@@ -1063,19 +1068,25 @@ class VoiceMenuShared:
             if support.can_instructions(s.project):
                 instructions = voice.instructions.get(tts_type.id, "")
                 preview = " ".join(instructions.split())
-                value = ProjectVoiceUtil.make_instructions_preview(preview) if preview else "none"
                 label_text = tts_type.value.ui.get("instructions_label", LABEL_SET_INSTRUCTIONS)
                 label = f"{label_text}/{tts_type.value.ui['short_name']}"
+                if preview:
+                    item_label = make_menu_label(label, ProjectVoiceUtil.make_instructions_preview(preview))
+                elif support.expects_voice_instructions(s.project):
+                    # Not optional under these settings (eg Qwen3-TTS VoiceDesign,
+                    # CosyVoice3 instruct): keep the current-value style
+                    item_label = make_menu_label(label, "none")
+                else:
+                    # The app's optional-item convention (eg the model picker's)
+                    item_label = make_menu_label_optional(label)
                 # Still editable (eg to prepare a voice before clearing its sample);
                 # the proviso only matters once there is a value to ignore.
                 unused = (bool(preview) and can_clone and voice.has_sample
                           and not support.uses_instructions_with_sample(s.project))
                 items.append(MenuItem(
-                    make_menu_label(label, value), on_set_instructions,
+                    item_label, on_set_instructions,
                     sublabel=SUBLABEL_INSTRUCTIONS_UNUSED_WITH_SAMPLE if unused else None,
                 ))
-                if instructions:
-                    items.append(MenuItem(LABEL_CLEAR_INSTRUCTIONS, on_clear_instructions))
             if voice_extra_items is not None:
                 items.extend(voice_extra_items(s, i))
             if len(s.project.voice_references) > 1:
@@ -1194,11 +1205,24 @@ class VoiceMenuShared:
 
     @staticmethod
     def ask_voice_instructions(state: State, tts_type: TtsModelType, index: int) -> None:
-        """Edit this voice's instructions; blank/cancel leaves them unchanged."""
+        """Edit this voice's instructions; blank/cancel leaves them unchanged
+        and "/clear" removes them."""
         current = state.project.voice_references[index].instructions.get(tts_type.id, "")
-        printt(format_instructions_message(tts_type.value.ui.get("instructions_message", DEFAULT_INSTRUCTIONS_MESSAGE)))
+        message = tts_type.value.ui.get("instructions_message", DEFAULT_INSTRUCTIONS_MESSAGE)
+        printt(format_instructions_message(with_clear_hint(message)))
         value = ask.ask_input(lower=False, prefill=current).strip()
         if not value or value == current:
+            return
+        if value == "/clear":
+            # Nothing stored means nothing to clear (and no save)
+            if not current:
+                return
+            error = ProjectVoiceUtil.set_voice_instructions_at_index_and_save(
+                state.project, index, tts_type.id, "")
+            if error:
+                ask.ask_error(error)
+            else:
+                print_feedback("Instructions cleared")
             return
         if len(value) > INSTRUCTIONS_MAX_LENGTH:
             ask.ask_error(f"Instructions must be at most {INSTRUCTIONS_MAX_LENGTH} characters")

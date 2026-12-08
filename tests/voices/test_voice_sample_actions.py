@@ -236,7 +236,7 @@ def test_submenu_items_for_one_and_multiple_samples(monkeypatch, count):
         menu.LABEL_CLEAR_VOICE_SAMPLE,
         menu.make_menu_label(menu.LABEL_CROP_VOICE_SAMPLE, "4.0s"),
         menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPTION, '"text 0"'),
-        menu.make_menu_label("Voice design/OmniVoice", "none"),
+        menu.make_menu_label_optional("Voice design/OmniVoice"),
     ]
     if count > 1:
         expected.extend([menu.LABEL_MOVE_VOICE_SAMPLE, menu.LABEL_REMOVE_VOICE_SAMPLE])
@@ -327,7 +327,7 @@ def test_submenu_for_sample_less_voice_hides_sample_items(monkeypatch):
     assert labels[0] == menu.make_menu_label_optional(menu.LABEL_VOICE_NAME)
     assert labels[1] == menu.make_menu_label(menu.LABEL_SET_VOICE_SAMPLE, "none")
     assert labels[2:] == [
-        menu.make_menu_label("Voice design/OmniVoice", "none"),
+        menu.make_menu_label_optional("Voice design/OmniVoice"),
         menu.LABEL_RESET_VOICE_SAMPLE,
         menu.make_menu_label(menu.LABEL_STEREO_POSITION, "Center", "Center"),
         menu.make_menu_label(menu.LABEL_VOLUME, "100%", "100%"),

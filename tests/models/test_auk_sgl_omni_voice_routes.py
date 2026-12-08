@@ -263,8 +263,12 @@ def test_instructions_item_is_always_editable_and_marked_unused_only_when_set(
     project = _project(tmp_path, AUK, Voice("a.flac" if has_sample else "", "words",
                                             instructions={AUK: instructions}))
     state, item = _submenu_instructions_item(monkeypatch, project)
-    value = f'"{instructions}"' if instructions.strip() else "none"
-    assert _plain(state, item.label) == f"Instructions/AuK (currently: {value})"
+    if instructions.strip():
+        assert _plain(state, item.label) == f'Instructions/AuK (currently: "{instructions}")'
+    else:
+        # AuK's instructions are optional, so an empty one uses the app's
+        # optional-item convention instead of the "currently: none" value style
+        assert _plain(state, item.label) == "Instructions/AuK (optional)"
     # The proviso only applies to a value that a voice sample overrides
     if has_sample and instructions.strip():
         assert item.sublabel == menu.SUBLABEL_INSTRUCTIONS_UNUSED_WITH_SAMPLE

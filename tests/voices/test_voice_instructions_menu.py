@@ -77,7 +77,8 @@ def test_controls_use_real_model_capability(monkeypatch, model_id, setting, supp
     ui = project.get_tts_model_type().value.ui
     expected_label = f"{ui.get('instructions_label', 'Instructions')}/{ui['short_name']} (currently: "
     assert any(value.startswith(expected_label) for value in current_labels) is supported
-    assert ("Clear instructions" in current_labels) is supported
+    # Clearing moved into the editor prompt ("/clear"), so there is no menu item
+    assert not any(value.startswith("Clear instructions") for value in current_labels)
     assert project.voice_references[0].instructions == {model_id: "Keep my instructions"}
 
 
@@ -115,14 +116,20 @@ def test_instruction_controls_have_current_label_and_expected_position(monkeypat
     ])
     state, submenu = open_submenu(monkeypatch, project)
     current_labels = labels(state, submenu)
-    expected_value = f'"{instructions}"' if instructions else "none"
-    set_index = current_labels.index(f"Instructions/Breeze TTS 2 (currently: {expected_value})")
+    # Breeze's instructions are optional, so an empty one uses the app's
+    # optional-item convention instead of the "currently: none" value style
+    expected_label = (
+        f'Instructions/Breeze TTS 2 (currently: "{instructions}")' if instructions
+        else "Instructions/Breeze TTS 2 (optional)"
+    )
+    set_index = current_labels.index(expected_label)
     previous = "Transcription" if sample else "Voice sample"
     assert current_labels[set_index - 1].startswith(previous)
-    following = ["Clear instructions"] if instructions else []
-    following += [menu.LABEL_MOVE_VOICE_SAMPLE, menu.LABEL_REMOVE_VOICE_SAMPLE]
+    # The instructions item is followed directly by the list controls: clearing is
+    # typed into the editor prompt ("/clear"), not a separate menu item
+    following = [menu.LABEL_MOVE_VOICE_SAMPLE, menu.LABEL_REMOVE_VOICE_SAMPLE]
     assert current_labels[set_index + 1:set_index + 1 + len(following)] == following
-    assert ("Clear instructions" in current_labels) is bool(instructions)
+    assert not any(value.startswith("Clear instructions") for value in current_labels)
 
 
 @pytest.mark.parametrize("length", [40, 41])
@@ -151,12 +158,32 @@ def test_instruction_label_and_prompt_use_catalog_override_or_default(monkeypatc
     monkeypatch.setattr(menu, "printt", printed.append)
     monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "")
 
-    assert label(state, item_named(state, submenu, expected_label)) == f"{expected_label} (currently: none)"
+    # None of these models expect instructions, so an empty one shows the optional convention
+    assert label(state, item_named(state, submenu, expected_label)) == f"{expected_label} (optional)"
     select(state, submenu, expected_label)
 
     ui = project.get_tts_model_type().value.ui
     assert ("instructions_message" in ui) is has_override
-    assert printed == [menu.format_instructions_message(ui.get("instructions_message", menu.DEFAULT_INSTRUCTIONS_MESSAGE))]
+    # The "/clear" copy is added to the prompt line whatever the message source
+    expected_message = menu.with_clear_hint(ui.get("instructions_message", menu.DEFAULT_INSTRUCTIONS_MESSAGE))
+    assert printed == [menu.format_instructions_message(expected_message)]
+    assert '(or "/clear" to clear):' in printed[0]
+
+
+@pytest.mark.parametrize("model_id,setting_name,setting_value", [
+    ("qwen3tts_local", "model_type", "voice_design"),
+    ("cosyvoice3_audiocpp", "template_name", "instruct"),
+])
+def test_expected_instructions_keep_the_current_value_label(monkeypatch, model_id, setting_name, setting_value):
+    # Qwen3-TTS VoiceDesign and CosyVoice3 instruct expect voice instructions, so the
+    # item keeps "(currently: none)" rather than the optional-item convention.
+    project = Project(tts_model_type=model_id)
+    project.set_model_setting(model_id, setting_name, setting_value)
+    state, submenu = open_submenu(monkeypatch, project)
+
+    ui = project.get_tts_model_type().value.ui
+    expected_label = f"{ui.get('instructions_label', 'Instructions')}/{ui['short_name']}"
+    assert label(state, item_named(state, submenu, expected_label)) == f"{expected_label} (currently: none)"
 
 
 def test_instructions_message_dims_lines_after_first():
@@ -165,6 +192,16 @@ def test_instructions_message_dims_lines_after_first():
     assert menu.format_instructions_message("Enter:\n(hint one)\nhint two") == (
         f"Enter:\n{menu.COL_DIM}(hint one){menu.COL_DEFAULT}\n{menu.COL_DIM}hint two{menu.COL_DEFAULT}"
     )
+
+
+def test_with_clear_hint_adds_copy_before_the_first_line_colon():
+    # Catalog messages keep their hint lines; only the prompt line gains the copy
+    assert menu.with_clear_hint("Enter instructions:") == 'Enter instructions (or "/clear" to clear):'
+    assert menu.with_clear_hint('Enter:\n(hint one)\n(hint two)') == (
+        'Enter (or "/clear" to clear):\n(hint one)\n(hint two)'
+    )
+    # Without a trailing colon the copy still lands on the prompt line
+    assert menu.with_clear_hint("Enter") == 'Enter (or "/clear" to clear)'
 
 
 def install_fake_omnivoice_resolver(monkeypatch):
@@ -280,6 +317,45 @@ def test_empty_cancelled_or_unchanged_input_does_not_save(monkeypatch, answer):
     assert project.voice_references == [original]
 
 
+def test_clear_command_removes_only_this_models_instructions_and_saves(monkeypatch):
+    original = Voice(instructions={BREEZE: "Dramatic", "other": "Retained"})
+    project = Project(tts_model_type=BREEZE, voice_references=[original])
+    state, submenu = open_submenu(monkeypatch, project)
+    saved = []
+    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "/clear")
+    monkeypatch.setattr(Project, "save", lambda self: saved.append(
+        ProjectSerializationUtil.to_project_json_dict(self)) or "")
+
+    select(state, submenu, "Instructions")
+
+    assert project.voice_references == [replace(original, instructions={"other": "Retained"})]
+    assert len(saved) == 1
+    assert Project.model_validate(saved[0]).voice_references[0].instructions == {"other": "Retained"}
+
+
+def test_clear_command_with_nothing_stored_is_a_noop(monkeypatch):
+    # The autouse fixture fails any unexpected save, so reaching one fails the test
+    original = Voice(instructions={"other": "Retained"})
+    project = Project(tts_model_type=BREEZE, voice_references=[original])
+    state, submenu = open_submenu(monkeypatch, project)
+    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "/clear")
+
+    select(state, submenu, "Instructions")
+
+    assert project.voice_references == [original]
+
+
+def test_clear_command_bypasses_omnivoice_validation(monkeypatch):
+    # "/clear" is a command, not instruction text: it must never reach the resolver
+    calls = install_fake_omnivoice_resolver(monkeypatch)
+    project, _, saved, errors = edit_omnivoice_local_instructions(monkeypatch, "/clear")
+
+    assert calls == []
+    assert errors == []
+    assert project.voice_references[0].instructions == {"other": "Retained"}
+    assert len(saved) == 1
+
+
 @pytest.mark.parametrize("length", [4000, 4001])
 def test_instruction_length_limit_rejects_without_truncating(monkeypatch, length):
     original = Voice(instructions={BREEZE: "Original"})
@@ -330,24 +406,25 @@ def test_storage_set_and_clear_preserve_other_namespaces_fields_and_voices(monke
     assert len(snapshots) == 2
 
 
-@pytest.mark.parametrize("action", ["Instructions", "Clear instructions"])
-def test_save_error_is_reported_and_rolls_back_the_voice_list(monkeypatch, action):
+@pytest.mark.parametrize("answer,expected", [
+    ("Replacement", {"other": "Retain", BREEZE: "Replacement"}),
+    # "/clear" takes the clear path through the same editor prompt
+    ("/clear", {"other": "Retain"}),
+])
+def test_save_error_is_reported_and_rolls_back_the_voice_list(monkeypatch, answer, expected):
     project = Project(tts_model_type=BREEZE, voice_references=[
         Voice(instructions={BREEZE: "Original", "other": "Retain"}), Voice(),
     ])
     original_list = project.voice_references
     state, submenu = open_submenu(monkeypatch, project)
     errors, attempted = [], []
-    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "Replacement")
+    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: answer)
     monkeypatch.setattr(menu.ask, "ask_error", errors.append)
     monkeypatch.setattr(Project, "save", lambda self: attempted.append(
         dict(self.voice_references[0].instructions)) or "disk full")
 
-    select(state, submenu, action)
+    select(state, submenu, "Instructions")
 
-    expected = {"other": "Retain"}
-    if action == "Instructions":
-        expected[BREEZE] = "Replacement"
     assert attempted == [expected]
     assert errors == ["disk full"]
     assert project.voice_references is original_list
@@ -360,7 +437,6 @@ def test_set_and_clear_handlers_follow_voice_after_submenu_move(monkeypatch):
     project = Project(tts_model_type=BREEZE, voice_references=[moved, untouched])
     state, submenu = open_submenu(monkeypatch, project)
     set_item = item_named(state, submenu, "Instructions")
-    clear_item = item_named(state, submenu, "Clear instructions")
     monkeypatch.setattr(Project, "save", lambda _: "")
     monkeypatch.setattr(menu.VoiceMenuShared, "ask_voice_sample_position", lambda *_: 1)
     monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "Moved and updated")
@@ -371,9 +447,13 @@ def test_set_and_clear_handlers_follow_voice_after_submenu_move(monkeypatch):
     assert project.voice_references == [untouched, replace(moved, instructions={
         BREEZE: "Moved and updated", "other": "Retain",
     })]
-    clear_item.handler(state, clear_item)
+    # Clearing goes through the same item: "/clear" typed into the prompt
+    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "/clear")
+    set_item.handler(state, set_item)
     assert project.voice_references == [untouched, replace(moved, instructions={"other": "Retain"})]
-    assert "Clear instructions" not in labels(state, submenu)
+    assert label(state, item_named(state, submenu, "Instructions")) == (
+        "Instructions/Breeze TTS 2 (optional)"
+    )
 
 
 def test_cosy_runtime_mode_hides_and_restores_both_controls_without_clearing_data(monkeypatch):
@@ -389,7 +469,7 @@ def test_cosy_runtime_mode_hides_and_restores_both_controls_without_clearing_dat
         ui = project.get_tts_model_type().value.ui
         expected_label = f"{ui.get('instructions_label', 'Instructions')}/{ui['short_name']} (currently: "
         assert any(value.startswith(expected_label) for value in current_labels) is supported
-        assert ("Clear instructions" in current_labels) is supported
+        assert not any(value.startswith("Clear instructions") for value in current_labels)
         assert project.voice_references == [original]
 
 
@@ -409,16 +489,17 @@ def test_breeze_ui_set_and_clear_reach_real_adapter_and_persist(monkeypatch):
         ProjectSerializationUtil.to_project_json_dict(self)) or "")
 
     select(state, submenu, "Instructions")
-    assert "Clear instructions" in labels(state, submenu)
+    assert not any(value.startswith("Clear instructions") for value in labels(state, submenu))
     assert not isinstance(adapter.generate_using_project(project, ["Hello"], voice_selection_index=1), str)
     assert sent[-1]["options"]["instruction"] == "Speak With Warmth"
     assert Project.model_validate(snapshots[-1]).voice_references[1].instructions == {
         BREEZE: "Speak With Warmth", "other": "Not a Breeze instruction",
     }
 
-    select(state, submenu, "Clear instructions")
-    assert "Clear instructions" not in labels(state, submenu)
-    assert label(state, item_named(state, submenu, "Instructions")) == "Instructions/Breeze TTS 2 (currently: none)"
+    # Clearing via the editor prompt's "/clear" command
+    monkeypatch.setattr(menu.ask, "ask_input", lambda **_: "/clear")
+    select(state, submenu, "Instructions")
+    assert label(state, item_named(state, submenu, "Instructions")) == "Instructions/Breeze TTS 2 (optional)"
     assert not isinstance(adapter.generate_using_project(project, ["Hello"], voice_selection_index=1), str)
     assert "instruction" not in sent[-1]["options"]
     reloaded = Project.model_validate(snapshots[-1])

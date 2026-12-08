@@ -27,6 +27,26 @@ def lora_picker_state(voice, prefs):
     return cast(State, SimpleNamespace(project=project, prefs=prefs))
 
 
+def test_lora_menu_item_uses_the_optional_convention_when_unset():
+    # The submenu's LoRA item shows "LoRA (optional)" with no LoRA set, instead of the
+    # "currently: none" value style; with one set it keeps the current-value label.
+    from tts_audiobook_tool.menus.voice.voice_lora_items import make_voice_lora_items
+    from tts_audiobook_tool.text_util import strip_ansi_codes
+    from tts_audiobook_tool.util import COL_DIM
+
+    spec = VoiceLoraMenuSpec(BREEZE, model_menu_shared.TargetPromptSpec("LoRA"), Mock())
+
+    state = lora_picker_state(Voice(), Prefs())
+    items = make_voice_lora_items(state, spec, 0)
+    assert len(items) == 1  # Strength appears only with a LoRA
+    assert items[0].label == f"LoRA {COL_DIM}(optional{COL_DIM})"
+
+    state = lora_picker_state(Voice(loras={BREEZE: VoiceLora(TARGET)}), Prefs())
+    items = make_voice_lora_items(state, spec, 0)
+    assert len(items) == 2
+    assert "currently" in strip_ansi_codes(items[0].label)
+
+
 @pytest.mark.parametrize("current_kind, expected", [
     ("local", "current"), ("missing-parent", "remembered"), ("hf", "remembered"),
     ("unset", "remembered"), ("stale-history", "default"),
