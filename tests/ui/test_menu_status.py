@@ -412,6 +412,57 @@ def test_server_status_mismatched_remote_backend_never_appears_active(monkeypatc
     assert "\x1b]8;;" not in output
 
 
+@pytest.mark.parametrize("issue", [
+    # A 2xx reply with a payload discovery cannot use collapses to one status
+    # phrase; the granular reason stays in the options-menu/model-select dialogs.
+    RemoteTtsIssue("invalid_response", "Remote TTS server returned invalid JSON"),
+    RemoteTtsIssue("invalid_health", "Server health response is not an object."),
+    RemoteTtsIssue("unrecognized_server", "Server health response does not identify a supported TTS backend."),
+    RemoteTtsIssue("invalid_models", "Server model list must contain a data array"),
+])
+def test_server_status_unexpected_response_collapses_granular_issue(monkeypatch, issue):
+    from tts_audiobook_tool.menus.menu_status import _make_server_tts_text
+
+    monkeypatch.setattr(Tts, "_backend_mode", TtsRuntimeMode.REMOTE_CLIENT)
+    RemoteTtsDiscovery.set_base_url("http://example.test")
+    monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot(issue=issue))
+
+    output = _make_server_tts_text(make_state(TtsModelType.require_by_id("chatterbox_audiocpp")))
+
+    assert text_util.strip_ansi_codes(output) == "None active (remote mode; unexpected response from server)"
+
+
+def test_server_status_no_models_shares_the_no_supported_models_reason(monkeypatch):
+    # An empty but validated model list is the same user-facing situation as
+    # catalog-mismatched models: the server is fine, it simply offers nothing.
+    from tts_audiobook_tool.menus.menu_status import _make_server_tts_text
+
+    monkeypatch.setattr(Tts, "_backend_mode", TtsRuntimeMode.REMOTE_CLIENT)
+    RemoteTtsDiscovery.set_base_url("http://example.test")
+    monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot(
+        backend_kind=TtsBackendKind.AUDIO_CPP,
+        issue=RemoteTtsIssue("no_models", "Remote TTS server has no configured models")))
+
+    output = _make_server_tts_text(make_state(TtsModelType.require_by_id("chatterbox_audiocpp")))
+
+    assert text_util.strip_ansi_codes(output) == "None active (remote mode; no supported models)"
+
+
+def test_server_status_http_error_keeps_its_diagnostic_message(monkeypatch):
+    # http_error stays out of the collapse: status code + path are diagnostic.
+    from tts_audiobook_tool.menus.menu_status import _make_server_tts_text
+
+    monkeypatch.setattr(Tts, "_backend_mode", TtsRuntimeMode.REMOTE_CLIENT)
+    RemoteTtsDiscovery.set_base_url("http://example.test")
+    monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot(
+        issue=RemoteTtsIssue("http_error", "Remote TTS server returned HTTP 404 for /health")))
+
+    output = _make_server_tts_text(make_state(TtsModelType.require_by_id("chatterbox_audiocpp")))
+
+    assert text_util.strip_ansi_codes(output) == (
+        "None active (remote mode; Remote TTS server returned HTTP 404 for /health)")
+
+
 @pytest.mark.parametrize("model_id,models_path", [
     ("chatterbox_audiocpp", "/v1/models?include_session_options=true"),
     ("auk_sglomni", "/v1/models"),

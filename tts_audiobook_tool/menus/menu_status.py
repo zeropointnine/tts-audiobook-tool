@@ -353,6 +353,17 @@ def _make_inactive_tts_text(mode: str, reason: str) -> str:
     return f"{COL_ERROR}None active {QUALIFIER_COLOR}({mode} mode; {COL_ERROR}{reason}{QUALIFIER_COLOR})"
 
 
+# Status-row reason buckets for discovery issues. Codes outside these sets keep
+# their granular message: http_error is diagnostic as-is (status code + path),
+# and the config-ish codes (invalid_url, not_configured, not_probed) are rare.
+_NO_SUPPORTED_MODEL_CODES = frozenset({"no_models", "no_supported_models"})
+# The server answered 2xx with a structurally wrong or unrecognizable payload;
+# the granular reason stays available in the options-menu/model-select dialogs.
+_UNEXPECTED_RESPONSE_CODES = frozenset({
+    "invalid_response", "invalid_health", "unrecognized_server", "invalid_models",
+})
+
+
 def _make_server_tts_text(state: State) -> str:
     from tts_audiobook_tool.tts import Tts
 
@@ -361,7 +372,8 @@ def _make_server_tts_text(state: State) -> str:
     if not _has_bound_model(state):
         if snapshot.issue is not None:
             reason = ("server unreachable" if snapshot.issue.code in {"unavailable", "timeout"} else
-                      "no supported models" if snapshot.issue.code == "no_supported_models" else
+                      "no supported models" if snapshot.issue.code in _NO_SUPPORTED_MODEL_CODES else
+                      "unexpected response from server" if snapshot.issue.code in _UNEXPECTED_RESPONSE_CODES else
                       snapshot.issue.message)
         elif selected.value.backend_kind is TtsBackendKind.LOCAL:
             reason = "local model unavailable"
