@@ -31,6 +31,15 @@
     color: var(--color-text-dim);
 }
 
+/* Header heading: ellipsize after 2 lines when showing a book title */
+#headerTitle {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
 .titleText {
     font-size: 24px;
     font-family: sans-serif;
@@ -192,7 +201,7 @@ html, body {
     text-align: center;
 }
 
-.loadPrompt {
+#loadPrompt {
     font-size: 16px;
     font-family: sans-serif;
 
@@ -201,9 +210,20 @@ html, body {
     margin-bottom: 12px;
 }
 @media (max-width: 600px) {
-    .loadPrompt {
+    #loadPrompt {
         font-size: 14px;
     }
+}
+
+/* Loaded state: the prompt is hidden (visibility, so the header layout
+   keeps its space) with an explicit, compact vertical footprint - 18px
+   total (line box only, no margins), at both breakpoints. Driven entirely
+   by the data-book-loaded root attribute. */
+[data-book-loaded] #loadPrompt {
+    visibility: hidden;
+    margin-top: 0;
+    margin-bottom: 0;
+    line-height: 18px;
 }
 
 .loadButtonsLine {
@@ -337,8 +357,7 @@ html, body {
 }
 
 
-#currentFileName,
-#currentTitle {
+#currentFileName {
     margin-left: 36px;
     width: calc(100% - 72px);
     font-family: sans-serif;
@@ -347,21 +366,11 @@ html, body {
     text-align: center;
     overflow-wrap: break-word;
     word-break: break-word; /* Safari fallback */
-}
-
-#currentFileName {
-    margin-bottom: 18px;
-}
-
-#currentTitle {
-    display: none;
-    font-weight: bold;
     margin-bottom: 18px;
 }
 
 @media (max-width: 600px) {
-    #currentFileName,
-    #currentTitle {
+    #currentFileName {
         font-size: 12px;
         margin-left: 18px;
         width: calc(100% - 36px);

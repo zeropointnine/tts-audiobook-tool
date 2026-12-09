@@ -12,7 +12,6 @@ class App {
     playerHolder;
     audio;
     loadingOverlay;
-    currentTitle;
     currentFileName;
 
     // Widgets and controllers
@@ -52,7 +51,6 @@ class App {
         this.audio = document.getElementById("audio");
         this.loadingOverlay = document.getElementById("loadingOverlay");
         this.currentFileName = document.getElementById("currentFileName");
-        this.currentTitle = document.getElementById("currentTitle");
 
         // Controllers
         this.storageController = new StorageController();
@@ -196,6 +194,7 @@ class App {
         this.lastStorePositionTime = 0;
 
         this.rootAttributer.set("data-player-status", "none");
+        this.rootAttributer.set("data-book-loaded", null);
 
         if (document.activeElement && document.activeElement.blur) {
             document.activeElement.blur();
@@ -210,7 +209,7 @@ class App {
         }
 
         this.bookText.hideFileName();
-        this.updateCurrentTitle(null);
+        this.header.setHeaderTitle(null);
         this.bookText.clear();
         // Revokes the previous file's image object URLs
         this.imageLoader.reset();
@@ -328,6 +327,7 @@ class App {
 
         this.header.hideLastFileName();
         this.header.githubButton.style.display = "none";
+        this.rootAttributer.set("data-book-loaded", "true");
 
         // Init book text (heavy operation)
         const addSectionDividers = (appMetadata.hasBreakAudio === true);
@@ -346,7 +346,10 @@ class App {
             images,
         );
         this.bookText.showFileName(fileName)
-        this.updateCurrentTitle(appMetadata.title);
+        // Fall back to the file name when the abr has no explicit title.
+        // Trim first so a whitespace-only title also triggers the fallback.
+        const explicitTitle = typeof appMetadata.title === "string" ? appMetadata.title.trim() : "";
+        this.header.setHeaderTitle(explicitTitle || this.titleFallbackFor(file, url));
 
         // Init bookmark-related
         this.metaBookmarkIndices = appMetadata.bookmarks || [];
@@ -579,18 +582,32 @@ class App {
         window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
     }
 
-    updateCurrentTitle(title) {
-        const normalizedTitle = typeof title === "string" ? title.trim() : "";
-        if (!normalizedTitle) {
-            this.currentTitle.textContent = "";
-            this.currentTitle.style.display = "none";
-            this.currentFileName.style.marginBottom = "18px";
-            return;
+    /**
+     * Derive a title fallback for a loaded file:
+     * - local file: its name
+     * - URL: the final path segment, or the URL itself if there is none
+     * - otherwise: empty string (Header.setHeaderTitle applies its default)
+     * @param {File|null} file
+     * @param {string|null} url
+     * @returns {string}
+     */
+    titleFallbackFor(file, url) {
+        if (file) {
+            return file.name || "";
         }
-
-        this.currentTitle.textContent = normalizedTitle;
-        this.currentTitle.style.display = "block";
-        this.currentFileName.style.marginBottom = "4px";
+        if (!url) {
+            return "";
+        }
+        try {
+            const parsedUrl = new URL(url, window.location.href);
+            const segments = parsedUrl.pathname.split("/").filter(Boolean);
+            if (segments.length > 0) {
+                return decodeURIComponent(segments[segments.length - 1]);
+            }
+        } catch (_) {
+            // Unparseable URL: fall through to using it as-is.
+        }
+        return url;
     }
 
     storePosition(value) {

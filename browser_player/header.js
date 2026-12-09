@@ -1,10 +1,36 @@
 "use strict";
 
 /**
- * Manages the header / top-of-page elements.
- * Namely: "load file" and "load url" inputs, plus.
+ * Manages the header / top-of-page elements: the heading, "load file"
+ * and "load url" inputs, last-file-name display, and help text.
+ * (The load prompt is styled state-driven via the data-book-loaded
+ * root attribute; this class does not touch it.)
  */
 class Header {
+
+    /**
+     * App name used for the document.title suffix in loaded states.
+     * Distinct from the default heading text (captured from the markup),
+     * which includes the "player" qualifier.
+     */
+    static APP_NAME = "tts-audiobook-tool";
+
+    /**
+     * Single source of truth for the DOM elements this class manages:
+     * property name -> selector (within mainEl). Both the assignments
+     * and the fail-fast validation are derived from this map.
+     */
+    static ELEMENT_SELECTORS = {
+        fileInput: "#loadFileInput",
+        loadLocalButtonLabel: "#loadLocalButtonLabel",
+        urlInput: "#loadUrlInput",
+        loadUrlIcon: "#loadUrlIcon",
+        lastFileNameLabel: "#lastFileNameLabel",
+        lastFileNameText: "#lastFileNameText",
+        githubButton: "#githubCorner",
+        helpHolder: "#helpHolder",
+        headerTitle: "#headerTitle",
+    };
 
     /**
      * @param {Object} config - Configuration object
@@ -23,25 +49,21 @@ class Header {
 
         this.mainEl = config.mainEl;
 
-        this.fileInput = this.mainEl.querySelector("#loadFileInput");
-        this.loadLocalButtonLabel = this.mainEl.querySelector("#loadLocalButtonLabel");
-        this.urlInput = this.mainEl.querySelector("#loadUrlInput");
-        this.loadUrlIcon = this.mainEl.querySelector("#loadUrlIcon");
-        this.lastFileNameLabel = this.mainEl.querySelector("#lastFileNameLabel");
-        this.lastFileNameText = this.mainEl.querySelector("#lastFileNameText");
-        this.githubButton = this.mainEl.querySelector("#githubCorner");
-        this.helpHolder = this.mainEl.querySelector("#helpHolder");
-        
-        const els = [this.fileInput, this.loadLocalButtonLabel, this.urlInput, this.loadUrlIcon, this.lastFileNameLabel, this.lastFileNameText, this.githubButton, this.helpHolder];
-        for (const el of els) {
-            if (!el) {
-                throw new Error("Missing html element");
+        for (const [name, selector] of Object.entries(Header.ELEMENT_SELECTORS)) {
+            this[name] = this.mainEl.querySelector(selector);
+            if (!this[name]) {
+                throw new Error(`Missing html element: ${selector}`);
             }
         }
         
         this.helpTemplate = config.helpTemplate;
         this.onUrlSubmit = config.onUrlSubmit;
         this.onFileChange = config.onFileChange;
+
+        // Captured from the markup so the defaults can be applied
+        // programmatically (e.g., in App.reset()) while the HTML keeps
+        // them for SEO etc.
+        this.defaultHeaderTitle = this.headerTitle.textContent;
 
         this.urlInput.addEventListener('keydown', this._onLoadUrlKeyDown.bind(this));
         this.urlInput.addEventListener('blur', this._onLoadUrlBlur.bind(this));
@@ -67,6 +89,27 @@ class Header {
         }
     }
     
+    // ========================================
+    // Header Title Display
+    // ========================================
+
+    /**
+     * Set the header heading to the given title, or restore the default
+     * heading text when the title is missing/empty. Also mirrors the title
+     * into the page's metadata title. Also used to revert the header to its
+     * default state (e.g., on load failure).
+     * @param {string|null} title
+     */
+    setHeaderTitle(title) {
+        const normalizedTitle = typeof title === "string" ? title.trim() : "";
+        const text = normalizedTitle || this.defaultHeaderTitle;
+        this.headerTitle.textContent = text;
+        // Suffix the app name unless the title already is the default text.
+        document.title = (text === this.defaultHeaderTitle)
+            ? text
+            : `${text} (${Header.APP_NAME})`;
+    }
+
     // ========================================
     // Private Methods
     // ========================================
