@@ -285,11 +285,21 @@ class App {
                 URL.revokeObjectURL(preparedAudioSrc);
             }
             const errorMessage = appMetadata || "No tts-audiobook-tool metadata found";
-            // Return the page to a fresh-load "inert" state (no poll loop,
-            // cleared audio/book text/overlays) before surfacing the error.
-            this.reset();
+            // Keep any already-loaded session intact: the failed load never
+            // started its own poll loop, and for file loads the early reset()
+            // above already retired the previous session.
+            if (this.isStarted) {
+                // Undo the up-front player hide; the address bar still
+                // mirrors the displayed book.
+                this.restorePlayerVisibility();
+            } else {
+                // Match the fresh-load inert state (file loads reset without
+                // help), and clear the address bar so a refresh doesn't retry
+                // the broken URL.
+                this.header.showHelpIfKeyboard();
+                this.syncAddressBar(null);
+            }
             alert(errorMessage);
-            this.syncAddressBar(null);
             return;
         }
 
@@ -573,6 +583,17 @@ class App {
             url.searchParams.set('url', audioFileUrl);
         }
         window.history.replaceState(null, '', url.toString());
+    }
+
+    /**
+     * Re-show the player where the visibility controller expects it to be
+     * showing (touch/pinned, or mouse already over the player), since its
+     * poll-driven updates only react to hover changes.
+     */
+    restorePlayerVisibility() {
+        if (Util.isTouchDevice() || this.player.isPinned() || this.playerVisibility.isInPlayerState()) {
+            this.playerVisibility.show();
+        }
     }
 
     doScrollTop() {
