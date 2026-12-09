@@ -82,7 +82,7 @@ def test_switching_manual_types_redraws_controls_without_losing_voice_data(monke
         assert not any("clone mode" in value.lower() for value in current)
         for prefix, visible in [
             ("Voice sample", sample), ("Clear voice sample", sample), ("Trim or play", sample),
-            ("Transcription", transcript), ("Speaker", speaker), ("Clear speaker", speaker),
+            ("Transcript", transcript), ("Speaker", speaker), ("Clear speaker", speaker),
             ("Instructions/", instructions),
         ]:
             assert any(value.startswith(prefix) for value in current) is visible, (model_type, prefix)

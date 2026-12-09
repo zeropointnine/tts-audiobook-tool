@@ -138,7 +138,7 @@ def test_transcript_editing_is_available_without_changing_transcripts(monkeypatc
     for item in items[:voice_count]:
         item.handler(state, item)  # opens that sample's submenu
         labels = [get_string_from(state, sub.label) for sub in menus[-1]["items"](state)]
-        assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION) for label in labels)
+        assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
     assert len(menus) == voice_count
     assert all(entry.transcript == "Retained reference text" for entry in project.voice_references)
 
@@ -159,7 +159,7 @@ def test_remote_transcript_editing_is_available_on_redraw(monkeypatch):
         voice_item = make_main_items(state)[0]
         voice_item.handler(state, voice_item)
         labels = [get_string_from(state, item.label) for item in menus[-1]["items"](state)]
-        assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION) for label in labels)
+        assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
         assert project.voice_references[0].transcript == "Retained reference text"
 
 
@@ -209,7 +209,7 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     assert get_string_from(state, set_item.label).startswith(voice_menu_shared.LABEL_SET_VOICE_SAMPLE)
     labels = [get_string_from(state, item.label) for item in sub_items]
     assert not any(label.startswith(voice_menu_shared.LABEL_CROP_VOICE_SAMPLE) for label in labels)
-    assert not any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION) for label in labels)
+    assert not any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
     set_item.handler(state, set_item)
     assert events == ["before", "set 0", "after"]
     items = main["items"](state)
@@ -1285,7 +1285,7 @@ class TestCropVoiceSampleMenu:
         assert voice_menu_shared.LABEL_CROP_VOICE_SAMPLE == "Trim or play"
         crop_label = voice_menu_shared.make_menu_label(voice_menu_shared.LABEL_CROP_VOICE_SAMPLE, "3.0s")
         assert crop_label in labels
-        edit_label = voice_menu_shared.make_menu_label(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION, '"t"')
+        edit_label = voice_menu_shared.make_menu_label(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT, '"t"')
         assert labels.index(crop_label) < labels.index(edit_label)
 
     @pytest.mark.parametrize("duration, warned", [(15.0, False), (15.3, True)])

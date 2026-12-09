@@ -55,7 +55,7 @@ LABEL_REMOVE_VOICE_SAMPLE = "Remove"
 LABEL_RESET_VOICE_SAMPLE = "Remove (reset to default)"  # The only voice
 LABEL_MOVE_VOICE_SAMPLE = "Move in list"
 LABEL_CROP_VOICE_SAMPLE = "Trim or play"
-LABEL_EDIT_VOICE_TRANSCRIPTION = "Transcription"
+LABEL_EDIT_VOICE_TRANSCRIPT = "Transcript"
 LABEL_SET_INSTRUCTIONS = "Instructions"
 SUBLABEL_INSTRUCTIONS_UNUSED_WITH_SAMPLE = "Not used while this voice has a voice sample"
 # Per-voice preset (`Voice.presets`); the item label is the model's `preset_label`
@@ -1051,7 +1051,7 @@ class VoiceMenuShared:
                     if VoiceMenuShared.is_voice_transcript_missing(s.project, tts_type, i) else COL_ACCENT
                 )
                 items.append(MenuItem(
-                    make_menu_label(LABEL_EDIT_VOICE_TRANSCRIPTION, transcript_preview, color_code=transcript_color),
+                    make_menu_label(LABEL_EDIT_VOICE_TRANSCRIPT, transcript_preview, color_code=transcript_color),
                     lambda s2, _: VoiceMenuShared.edit_voice_sample_transcript(s2, i),
                 ))
             if uses_presets:
@@ -1440,9 +1440,17 @@ class VoiceMenuShared:
         effective_name, current = ProjectVoiceUtil.effective_voice_reference(state.project, model_type, index)
         is_cropped = index < len(voices) and effective_name != voices[index]
         scope_note = " (trimmed span)" if is_cropped else ""
-        printt(f'Enter voice sample transcript{scope_note} (or "/clear" to clear):')
+        printt(f'{COL_DEFAULT}Enter voice sample transcript{scope_note} (or "/clear" to clear):')
+        description = (
+            "The transcript is the spoken text of this voice sample. Cloning models use it\n"
+            "to match the speaker's delivery and pronunciation, so keep it accurate."
+        )
         if not Tts.requires_reference_transcript(state.project):
-            printt(f"{COL_DIM}(Note that the current TTS model does not utilize the transcript value)")
+            description += (
+                "\n(The current TTS model doesn't use transcripts, but this text stays with the "
+                "sample for models that do.)"
+            )
+        printt(f"{COL_DIM}{description}")
         # ask_input (not raw AskAdvanced.ask): the app-standard helper adds
         # the input color/reset, clears stale buffered input, strips escape
         # sequences, and catches terminals prompt_toolkit cannot drive.

@@ -157,7 +157,7 @@ def test_transcription_edits_selected_pair(monkeypatch, text, expected):
     saved = Mock(return_value="")
     monkeypatch.setattr(Project, "save", saved)
     items = open_submenu(monkeypatch, state, 1)["items"](state)
-    edit = find_item(state, items, menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPTION, '"text 1"'))
+    edit = find_item(state, items, menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPT, '"text 1"'))
     edit.handler(state, edit)
     assert [v.transcript for v in state.project.voice_references] == ["text 0", expected, "text 2"]
     assert state.project.voice_references[1].file_name == "1.flac"
@@ -183,9 +183,19 @@ def test_transcription_prompt_is_on_its_own_line_with_unused_note(monkeypatch, u
     _, prompts, _ = capture(monkeypatch, ["updated"])
     monkeypatch.setattr(menu.Tts, "requires_reference_transcript", lambda _: uses_transcript)
     menu.VoiceMenuShared.edit_voice_sample_transcript(state, 0)
-    expected = ['Enter voice sample transcript (or "/clear" to clear):']
+    description = (
+        "The transcript is the spoken text of this voice sample. Cloning models use it\n"
+        "to match the speaker's delivery and pronunciation, so keep it accurate."
+    )
     if not uses_transcript:
-        expected.append(f"{menu.COL_DIM}(Note that the current TTS model does not utilize the transcript value)")
+        description += (
+            "\n(The current TTS model doesn't use transcripts, but this text stays with the "
+            "sample for models that do.)"
+        )
+    expected = [
+        f'{menu.COL_DEFAULT}Enter voice sample transcript (or "/clear" to clear):',
+        f"{menu.COL_DIM}{description}",
+    ]
     assert prompts == expected
 
 
@@ -235,7 +245,7 @@ def test_submenu_items_for_one_and_multiple_samples(monkeypatch, count):
         menu.make_menu_label(menu.LABEL_SET_VOICE_SAMPLE, "0"),
         menu.LABEL_CLEAR_VOICE_SAMPLE,
         menu.make_menu_label(menu.LABEL_CROP_VOICE_SAMPLE, "4.0s"),
-        menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPTION, '"text 0"'),
+        menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPT, '"text 0"'),
         menu.make_menu_label_optional("Voice design/OmniVoice"),
     ]
     if count > 1:
@@ -362,7 +372,7 @@ def test_clear_sample_keeps_voice_and_submenu_open(monkeypatch, model_id, count)
     labels = [get_string_from(state, item.label) for item in captured["items"](state)]
     assert "currently:" in labels[1] and "none" in labels[1]
     assert not any(label.startswith(menu.LABEL_CROP_VOICE_SAMPLE) for label in labels)
-    assert not any(label.startswith(menu.LABEL_EDIT_VOICE_TRANSCRIPTION) for label in labels)
+    assert not any(label.startswith(menu.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
     assert menu.LABEL_CLEAR_VOICE_SAMPLE not in labels
     assert menu.VoiceMenuShared.get_voice_sample_required_label(state.project, 0) == (
         "required" if model_id == "glm_local" else ""
@@ -401,7 +411,7 @@ def test_submenu_follows_moved_sample(monkeypatch):
     assert get_string_from(state, captured["heading"]) == "Voice 3"
     assert get_string_from(state, captured["breadcrumb"]) == "Voice 3"
     edit_label = get_string_from(state, captured["items"](state)[4].label)
-    assert edit_label == menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPTION, '"text 0"')
+    assert edit_label == menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPT, '"text 0"')
     clear = find_item(state, captured["items"](state), menu.LABEL_CLEAR_VOICE_SAMPLE)
     assert clear.handler(state, clear) is None
     assert [v.file_name for v in state.project.voice_references] == ["1.flac", "2.flac", ""]
@@ -432,7 +442,7 @@ def test_transcript_preview_marks_missing_transcript(monkeypatch, uses_transcrip
     ) == "missing"
     state = cast(State, SimpleNamespace(project=project))
     items = open_submenu(monkeypatch, state, 0)["items"](state)
-    expected = menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPTION, "missing", color_code=color)
+    expected = menu.make_menu_label(menu.LABEL_EDIT_VOICE_TRANSCRIPT, "missing", color_code=color)
     assert find_item(state, items, expected)
 
 

@@ -163,7 +163,7 @@ def test_all_local_models_route_settings_without_sample_controls(monkeypatch, mo
                                      voice_menu_shared.LABEL_REMOVE_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_MOVE_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_CROP_VOICE_SAMPLE,
-                                     voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION,
+                                     voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT,
                                      "Add/remove voice samples",
                                      voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)) for label in labels)
     if model_id == "indextts2_local":

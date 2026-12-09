@@ -84,7 +84,7 @@ def test_controls_use_real_model_capability(monkeypatch, model_id, setting, supp
 
 SAMPLE_ITEM_PREFIXES = (
     menu.LABEL_SET_VOICE_SAMPLE, menu.LABEL_CLEAR_VOICE_SAMPLE,
-    menu.LABEL_CROP_VOICE_SAMPLE, menu.LABEL_EDIT_VOICE_TRANSCRIPTION,
+    menu.LABEL_CROP_VOICE_SAMPLE, menu.LABEL_EDIT_VOICE_TRANSCRIPT,
 )
 
 
@@ -123,7 +123,7 @@ def test_instruction_controls_have_current_label_and_expected_position(monkeypat
         else "Instructions/Breeze TTS 2 (optional)"
     )
     set_index = current_labels.index(expected_label)
-    previous = "Transcription" if sample else "Voice sample"
+    previous = "Transcript" if sample else "Voice sample"
     assert current_labels[set_index - 1].startswith(previous)
     # The instructions item is followed directly by the list controls: clearing is
     # typed into the editor prompt ("/clear"), not a separate menu item
