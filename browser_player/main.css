@@ -358,6 +358,7 @@ html, body {
 
 
 #currentFileName {
+    display: none;
     margin-left: 36px;
     width: calc(100% - 72px);
     font-family: sans-serif;
@@ -367,6 +368,10 @@ html, body {
     overflow-wrap: break-word;
     word-break: break-word; /* Safari fallback */
     margin-bottom: 18px;
+}
+
+[data-book-loaded] #currentFileName {
+    display: block;
 }
 
 @media (max-width: 600px) {
@@ -1040,6 +1045,9 @@ span.bookmark.highlight::before {
     opacity:0.66;
     cursor:pointer;
     z-index: 999;
+}
+[data-book-loaded] #githubCorner {
+    display: none;
 }
 #githubCorner svg {
     fill: var(--color-text-dim);

@@ -201,14 +201,12 @@ class App {
         }
 
         this.header.clearHelp();
-        this.header.githubButton.style.display = "block";
         const lastFileName = this.storageController.loadLastOpened();
         this.header.showLastFileName(lastFileName);
         if (!dontAddHelp) {
             this.header.showHelpIfKeyboard();
         }
 
-        this.bookText.hideFileName();
         this.header.setHeaderTitle(null);
         this.bookText.clear();
         // Revokes the previous file's image object URLs
@@ -326,7 +324,6 @@ class App {
         this.syncAddressBar(url);
 
         this.header.hideLastFileName();
-        this.header.githubButton.style.display = "none";
         this.rootAttributer.set("data-book-loaded", "true");
 
         // Init book text (heavy operation)

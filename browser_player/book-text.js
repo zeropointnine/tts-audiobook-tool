@@ -491,12 +491,8 @@ class BookText {
     }
 
     showFileName(fileName) {
-        this.fileNameLabel.style.display = "block";
+        // Visibility is state-driven via the data-book-loaded root attribute.
         this.fileNameLabel.textContent = fileName;
-    }
-
-    hideFileName() {
-        this.fileNameLabel.style.display = "none";
     }
 
     // ========================================
