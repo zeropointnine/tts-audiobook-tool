@@ -17,6 +17,7 @@ from tts_audiobook_tool.app_support import app_text
 from tts_audiobook_tool.app_types.phrase import PhraseGroup, Reason
 from tts_audiobook_tool.constants import COL_ACCENT, COL_DIM, COL_ERROR
 from tts_audiobook_tool.project import Project
+from tts_audiobook_tool.textual.space_button import SpaceButton
 
 
 def make_blank_line_marker_indices(
@@ -150,8 +151,8 @@ class SectionMarkersDialog(
             Static("", id="section-markers-error", markup=False),
             Static("", id="section-markers-status", markup=False),
             Horizontal(
-                Button(Content.from_text("[Y]es", markup=False), id="yes"),
-                Button(Content.from_text("[N]o", markup=False), id="no"),
+                SpaceButton(Content.from_text("[Y]es", markup=False), id="yes"),
+                SpaceButton(Content.from_text("[N]o", markup=False), id="no"),
                 id="section-markers-buttons",
             ),
             id="section-markers-dialog",

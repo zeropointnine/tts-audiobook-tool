@@ -9,6 +9,8 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
+from tts_audiobook_tool.textual.space_button import SpaceButton
+
 class ExitDecision(Enum):
     CONFIRM = "save"
     DISCARD = "discard"
@@ -110,12 +112,12 @@ class SaveChangesDialog(ModalScreen[ExitDecision]):
                 for index, copy_line in enumerate(self.copy_lines)
             ),
             Horizontal(
-                Button(
+                SpaceButton(
                     Content.from_text("[Y]es", markup=False),
                     id="yes",
                     disabled=not self.confirmation_enabled,
                 ),
-                Button(Content.from_text("[N]o", markup=False), id="no"),
+                SpaceButton(Content.from_text("[N]o", markup=False), id="no"),
                 id="save-changes-buttons",
             ),
             id="save-changes-dialog",

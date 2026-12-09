@@ -45,6 +45,8 @@ from .probe import canonical_path, make_directory, probe_create
 from .safe_tests import is_dir
 from .suggest_path import SuggestPath
 
+from tts_audiobook_tool.textual.space_button import SpaceButton
+
 
 class Dialog(Vertical):
     """The main dialog area. Fills the screen, without a border."""
@@ -412,8 +414,8 @@ class PickerScreen(ModalScreen[Path | None]):
 
     def compose_buttons(self) -> Iterable[Widget]:
         if self.spec.offer_mkdir:
-            yield Button("New directory", id="new-directory")
-        yield Button(self._select_label, id="select")
+            yield SpaceButton("New directory", id="new-directory")
+        yield SpaceButton(self._select_label, id="select")
 
     def compose_footer(self) -> Iterable[Widget]:
         """Below the input bar. In directory pickers, the line naming what Select would pick."""

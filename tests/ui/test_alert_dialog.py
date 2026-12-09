@@ -58,3 +58,19 @@ def test_alert_dialog_escape_dismisses() -> None:
             assert not isinstance(app.screen, AlertDialog)
 
     run(exercise())
+
+
+def test_alert_dialog_space_presses_focused_ok() -> None:
+    # Space activates the focused button (SpaceButton), as Enter and Textual's
+    # other choice widgets do; AUTO_FOCUS puts the OK button there on mount
+    app = App[None]()
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            app.push_screen(AlertDialog())
+            await pilot.pause()
+            assert app.screen.focused is app.screen.query_one("#ok", Button)
+            await pilot.press("space")
+            assert not isinstance(app.screen, AlertDialog)
+
+    run(exercise())

@@ -107,6 +107,24 @@ def test_select_button_chooses_typed_directory_without_navigating(tmp_path: Path
     assert app.result == (tmp_path / "proj").resolve()
 
 
+def test_space_on_focused_select_button_chooses_typed_directory(tmp_path: Path) -> None:
+    # Space activates the focused select button (SpaceButton), like Enter and
+    # like Textual's other choice widgets; the path input keeps typing spaces
+    (tmp_path / "proj").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            app.dialog.path_input.value = "proj"
+            app.dialog.query_one("#select", Button).focus()
+            await pilot.press("space")
+            await wait_until(pilot, lambda: app.result is not _UNSET, what="dismiss")
+
+    run(exercise())
+    assert app.result == (tmp_path / "proj").resolve()
+
+
 def test_typed_file_or_missing_path_shows_error(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("x")
     app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))

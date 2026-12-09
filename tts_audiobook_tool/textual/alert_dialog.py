@@ -9,6 +9,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from tts_audiobook_tool.constants import COL_ERROR
+from tts_audiobook_tool.textual.space_button import SpaceButton
 
 
 class AlertDialog(ModalScreen[None]):
@@ -98,7 +99,7 @@ class AlertDialog(ModalScreen[None]):
             )
         content.append(
             Vertical(
-                Button(Content.from_text("[OK]", markup=False), id="ok"),
+                SpaceButton(Content.from_text("[OK]", markup=False), id="ok"),
                 id="alert-ok",
             )
         )
