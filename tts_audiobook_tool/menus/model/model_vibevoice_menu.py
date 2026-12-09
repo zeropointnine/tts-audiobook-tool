@@ -19,31 +19,30 @@ class ModelVibeVoiceMenu:
 
         def make_model_target_label(_) -> str:
             return ModelMenuShared.make_target_label(
-                label_prefix="Select model",
+                label_prefix="VibeVoice model",
                 target=project.get_model_target('vibevoice_local'),
                 default_target=VibeVoiceBaseModel.DEFAULT_TARGET,
             )
 
         def make_items(_: State) -> list[MenuItem]:
 
-            items = []
-
             # Model
-            items.append(
+            high_level = [
                 MenuItem(
                     make_model_target_label,
                     lambda _, __: target_submenu(state),
                 )
-            )
+            ]
 
             # Other config
-            items.append(ModelCatalogMenu.make_local_parameter_item(state, "vibevoice_local", "cfg", "CFG"))
-            items.append(ModelCatalogMenu.make_local_parameter_item(state, "vibevoice_local", "steps", "Steps"))
+            advanced = []
+            advanced.append(ModelCatalogMenu.make_local_parameter_item(state, "vibevoice_local", "cfg", "CFG"))
+            advanced.append(ModelCatalogMenu.make_local_parameter_item(state, "vibevoice_local", "steps", "Steps"))
 
-            items.append(
+            advanced.append(
                 ModelMenuShared.make_seed_item(state, SettingRef("vibevoice_local", "seed"))
             )
-            return items
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
@@ -52,7 +51,7 @@ class ModelVibeVoiceMenu:
 def target_submenu(state: State) -> None:
     ModelMenuShared.target_submenu(
         state=state,
-        heading="Select VibeVoice model",
+        heading="VibeVoice model",
         preset_targets=VibeVoiceBaseModel.PRESET_TARGETS,
         current_target=state.project.get_model_target('vibevoice_local'),
         default_target=VibeVoiceBaseModel.DEFAULT_TARGET,
@@ -72,7 +71,7 @@ def ask_model_target(state: State) -> None:
         callback=lambda _, target: apply_model_and_validate(state, target),
         on_clear=lambda: clear_custom_model(state),
         preset_targets=VibeVoiceBaseModel.PRESET_TARGETS,
-        # The "Select ... model" menu just above already names it
+        # The "VibeVoice model" item just above already names it
         show_subject=False,
     )
 

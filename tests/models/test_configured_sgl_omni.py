@@ -304,4 +304,6 @@ def test_configured_readiness_and_menu(configured, monkeypatch, tmp_path):
     assert "Temperature" in items[0].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
     assert "Top-P" in items[1].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
     assert "Top-K" in items[2].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
-    assert all(not item.superlabel for item in items)
+    # No high-level controls, yet the divider still heads the knob settings.
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
+    assert [item.superlabel for item in items] == [MODEL_ADVANCED_SUPERLABEL, "", ""]

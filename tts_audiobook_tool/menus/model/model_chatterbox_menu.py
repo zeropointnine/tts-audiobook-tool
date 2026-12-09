@@ -21,25 +21,25 @@ class ModelChatterboxMenu:
             def item(name: str, label: str) -> MenuItem:
                 return ModelCatalogMenu.make_local_parameter_item(state, "chatterbox_local", name, label)
 
-            items = [MenuItem(make_model_type_label, lambda _, __: ask_type(state))]
-            items.append(item("temperature", "Temperature"))
+            high_level = [MenuItem(make_model_type_label, lambda _, __: ask_type(state))]
+            advanced = [item("temperature", "Temperature")]
             if model_type.is_multilingual:
-                items.append(item("exaggeration", "Exaggeration"))
-                items.append(item("cfg", "CFG/pace"))
-            items.append(item("top_p", "Top-P"))
+                advanced.append(item("exaggeration", "Exaggeration"))
+                advanced.append(item("cfg", "CFG/pace"))
+            advanced.append(item("top_p", "Top-P"))
             if model_type == ChatterboxType.TURBO:
-                items.append(item("turbo_top_k", "Top-K"))
+                advanced.append(item("turbo_top_k", "Top-K"))
             # Each variant has its own repetition penalty
             qualifier = model_type.label.removeprefix("Chatterbox-") if model_type.is_multilingual else "Turbo"
-            items.append(item(
+            advanced.append(item(
                 ChatterboxBaseModel.repetition_penalty_setting(model_type), f"Repetition penalty ({qualifier})"))
-            items.append(ModelMenuShared.make_seed_item(state, SettingRef("chatterbox_local", "seed")))
-            return items
+            advanced.append(ModelMenuShared.make_seed_item(state, SettingRef("chatterbox_local", "seed")))
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
 def make_model_type_label(state: State) -> str:
-    return make_menu_label("Select model", state.project.get_model_setting('chatterbox_local', 'type').label)
+    return make_menu_label("Chatterbox model", state.project.get_model_setting('chatterbox_local', 'type').label)
 
 def ask_type(state: State) -> None:
 

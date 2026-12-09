@@ -27,20 +27,19 @@ class ModelOmniVoiceMenu:
             return f"Custom model {label}"
 
         def make_items(_: State) -> list[MenuItem]:
-            items = []
-
-            items.append(
+            high_level = [
                 MenuItem(make_target_label, lambda _, __: ask_target(state))
-            )
+            ]
 
+            advanced = []
             for name, label in (("num_step", "Steps"), ("speed", "Speed"), ("cfg", "CFG")):
-                items.append(ModelCatalogMenu.make_local_parameter_item(state, "omnivoice_local", name, label))
+                advanced.append(ModelCatalogMenu.make_local_parameter_item(state, "omnivoice_local", name, label))
 
-            items.append(
+            advanced.append(
                 ModelMenuShared.make_seed_item(state, SettingRef("omnivoice_local", "seed"))
             )
 
-            return items
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 

@@ -28,23 +28,23 @@ def test_unselected_project_model_label_requires_selection_with_multiple_types(m
     monkeypatch.setattr(select_menu_module.Tts, "get_available_tts_models", lambda: models[:available_count])
 
     value = ModelSelectMenu.make_model_label(state)
-    label = make_menu_label("TTS model", value)
+    label = make_menu_label("Select TTS model", value)
     if available_count >= 2:
         assert value == f"{COL_ERROR}requires selection"
-        assert strip_ansi_codes(label) == "TTS model (currently: requires selection)"
+        assert strip_ansi_codes(label) == "Select TTS model (currently: requires selection)"
         assert f"{COL_ERROR}requires selection{COL_DIM})" in label
     else:
         assert value == "None (unselected)"
-        assert strip_ansi_codes(label) == "TTS model (currently: None (unselected))"
+        assert strip_ansi_codes(label) == "Select TTS model (currently: None (unselected))"
 
 
 @pytest.mark.parametrize(
     ("available_count", "expected"),
     [
-        (0, "TTS model (currently: None (unselected))"),
-        (1, "TTS model (currently: None (unselected))"),
-        (2, "TTS model (2 available) (currently: requires selection)"),
-        (3, "TTS model (3 available) (currently: requires selection)"),
+        (0, "Select TTS model (currently: None (unselected))"),
+        (1, "Select TTS model (currently: None (unselected))"),
+        (2, "Select TTS model (2 available) (currently: requires selection)"),
+        (3, "Select TTS model (3 available) (currently: requires selection)"),
     ],
 )
 def test_tts_model_menu_label_shows_available_count_only_when_choosing(
@@ -375,6 +375,6 @@ def test_same_type_audio_entries_count_as_multiple_picker_choices(monkeypatch, s
     assert ModelSelectMenu.is_selection_required(state)
     assert ModelSelectMenu.has_multiple_choices()
     label = strip_ansi_codes(ModelSelectMenu.make_menu_label(state))
-    assert "TTS model (2 available)" in label
+    assert "Select TTS model (2 available)" in label
     if selected_id == "none":
         assert "currently: requires selection" in label

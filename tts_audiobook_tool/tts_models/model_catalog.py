@@ -163,10 +163,10 @@ def _parse_audio_cpp_parameters(value: Any, where: str) -> dict[str, dict[str, A
     return parameters
 
 
-def _parse_audio_cpp_menu(value: Any, parameters: dict[str, dict[str, Any]], where: str) -> list[dict[str, str]]:
+def _parse_audio_cpp_menu(value: Any, parameters: dict[str, dict[str, Any]], where: str) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         _fail(where, "expected a list")
-    menu: list[dict[str, str]] = []
+    menu: list[dict[str, Any]] = []
     for index, item in enumerate(value):
         item_where = f"{where}[{index}]"
         if not isinstance(item, dict):
@@ -179,11 +179,11 @@ def _parse_audio_cpp_menu(value: Any, parameters: dict[str, dict[str, Any]], whe
         if kind == "seed":
             control = _object(item, item_where, {"kind", "target_menu"})
         elif kind == "choice":
-            control = _object(item, item_where, {"kind", "parameter", "label", "target_menu", "subheading"})
+            control = _object(item, item_where, {"kind", "parameter", "label", "target_menu", "subheading", "is_high_level"})
             if "subheading" in control:
                 _field(control, "subheading", item_where, str)
         elif "kind" not in item:
-            control = _object(item, item_where, {"parameter", "label", "target_menu"})
+            control = _object(item, item_where, {"parameter", "label", "target_menu", "is_high_level"})
         elif kind == "parameter":
             _fail(f"{item_where}.kind", "numeric controls omit `kind`")
         else:
@@ -191,6 +191,11 @@ def _parse_audio_cpp_menu(value: Any, parameters: dict[str, dict[str, Any]], whe
         target_menu = _field(control, "target_menu", item_where, str)
         if target_menu not in ("model", "voice"):
             _fail(f"{item_where}.target_menu", "expected model or voice")
+        is_high_level = control.get("is_high_level", False)
+        if type(is_high_level) is not bool:
+            _fail(f"{item_where}.is_high_level", "expected a boolean")
+        if is_high_level and target_menu == "voice":
+            _fail(f"{item_where}.is_high_level", "only model controls can be high level")
         if kind == "seed":
             menu.append({"kind": kind, "target_menu": target_menu})
             continue
@@ -206,7 +211,7 @@ def _parse_audio_cpp_menu(value: Any, parameters: dict[str, dict[str, Any]], whe
         if not label:
             _fail(f"{item_where}.{name}.label", "must not be empty")
         menu.append({"kind": "choice" if kind == "choice" else "parameter", "parameter": name, "label": label,
-                     "target_menu": target_menu})
+                     "target_menu": target_menu, "is_high_level": is_high_level})
         if kind == "choice":
             menu[-1]["subheading"] = control.get("subheading", "")
     if (sorted(item["parameter"] for item in menu if item["kind"] in ("parameter", "choice"))
@@ -466,7 +471,7 @@ def _parse_local_menu(value: Any, parameters: dict[str, dict[str, Any]], where: 
             _fail(f"{item_where}.kind", "numeric controls omit `kind`")
         if kind not in ("parameter", "choice", "rolling_continuation"):
             _fail(item_where, "invalid control")
-        control = _object(item, item_where, {"kind", "parameter", "label", "subheading"})
+        control = _object(item, item_where, {"kind", "parameter", "label", "subheading", "is_high_level"})
         name = _field(control, "parameter", item_where, str)
         if name not in parameters:
             _fail(f"{item_where}.{name}", "unknown parameter")
@@ -488,7 +493,11 @@ def _parse_local_menu(value: Any, parameters: dict[str, dict[str, Any]], where: 
             _fail(f"{item_where}.subheading", "expected a string")
         if subheading and kind == "parameter":
             _fail(f"{item_where}.subheading", "only supported for choice and rolling continuation controls")
-        menu.append({"kind": kind, "parameter": name, "label": label, "subheading": subheading})
+        is_high_level = control.get("is_high_level", False)
+        if type(is_high_level) is not bool:
+            _fail(f"{item_where}.is_high_level", "expected a boolean")
+        menu.append({"kind": kind, "parameter": name, "label": label, "subheading": subheading,
+                     "is_high_level": is_high_level})
     named = [item["parameter"] for item in menu if item["kind"] != "seed"]
     if len(named) != len(set(named)):
         _fail(where, "expected each parameter at most once")

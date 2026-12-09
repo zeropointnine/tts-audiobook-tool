@@ -25,6 +25,11 @@ from tts_audiobook_tool.tts_models.model_spec import TtsBackendKind
 from tts_audiobook_tool.util import *
 
 
+# Header printed above the less important "knob" settings in Model menus
+# (see ModelMenuShared.make_grouped_items).
+MODEL_ADVANCED_SUPERLABEL = "Advanced"
+
+
 @dataclass(frozen=True)
 class TargetPromptSpec:
     """What `ModelMenuShared.ask_target` shows for one kind of target."""
@@ -139,6 +144,9 @@ class ModelMenuShared:
         else:
             settings = []
         if items and settings:
+            # One blank line separates the picker from the settings; when the first
+            # setting carries the divider, its own blank line is already suppressed
+            # (make_grouped_items), so this stays the only separator.
             settings[0].blank_line_before = True
         return items + settings
 
@@ -152,6 +160,26 @@ class ModelMenuShared:
             return []
         from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
         return ModelCatalogMenu.make_items(state, definition)
+
+    @staticmethod
+    def make_grouped_items(high_level: list[MenuItem], advanced: list[MenuItem]) -> list[MenuItem]:
+        """High-level settings above an "Advanced" divider; each list stays in display order.
+
+        The divider (a blank line plus the `MODEL_ADVANCED_SUPERLABEL` header) is stamped
+        on the first advanced item whenever any advanced item exists, even when no
+        high-level settings are present, so every menu with knob settings carries the
+        same section header; a menu whose items are all high-level gets no empty section.
+        When the stamped item is the menu's first, the header suppresses its own blank
+        line (`superlabel_no_blank_line`): the screen heading — or, behind a remote
+        picker, `make_remote_items`'s separating `blank_line_before` — already provides
+        the one separator. Catalog menus reach this through `ModelCatalogMenu.make_items`;
+        hand-written menus call it directly.
+        """
+        if advanced:
+            advanced[0].superlabel = MODEL_ADVANCED_SUPERLABEL
+            if not high_level:
+                advanced[0].superlabel_no_blank_line = True
+        return high_level + advanced
 
     @staticmethod
     def menu_wrapper(

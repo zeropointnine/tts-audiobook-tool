@@ -21,7 +21,7 @@ class ModelMossMenu:
 
         def make_target_label(_) -> str:
             return ModelMenuShared.make_target_label(
-                label_prefix="Select MOSS-TTS model",
+                label_prefix="MOSS-TTS model",
                 target=state.project.get_model_target('moss_local'),
                 default_target=MossConfigs.get_default_target(),
                 remove_prefixes=["OpenMOSS-Team/"],
@@ -29,14 +29,14 @@ class ModelMossMenu:
 
         def make_items(_: State) -> list[MenuItem]:
 
-            items = []
-
-            items.append(
+            high_level = [
                 MenuItem(
                     make_target_label, 
                     lambda _, __: target_submenu(state), 
                 )
-            )
+            ]
+
+            advanced = []
 
             item = MenuItem(
                 ModelMenuShared.make_rolling_continuation_label(state.project.get_model_setting('moss_local', 'rolling_cont')),
@@ -47,20 +47,20 @@ class ModelMossMenu:
                     qualifier_line="MOSS-TTS rolling continuation requires batch size 1."
                 )
             )
-            items.append(item)
+            advanced.append(item)
 
             config = MossConfigs.get_by_target(state.project.get_model_target('moss_local'))
 
-            items.append(ModelMossShared.make_temperature_item(state, config))
+            advanced.append(ModelMossShared.make_temperature_item(state, config))
 
-            items.append(ModelMossShared.make_audio_top_p_item(state, config))
+            advanced.append(ModelMossShared.make_audio_top_p_item(state, config))
 
-            items.append(ModelMossShared.make_audio_top_k_item(state, config))
+            advanced.append(ModelMossShared.make_audio_top_k_item(state, config))
 
             item = ModelMenuShared.make_seed_item(state, ModelMossShared.get_seed_ref(config), add_batch_warning=True)
-            items.append(item)
+            advanced.append(item)
 
-            return items
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
@@ -73,7 +73,7 @@ def target_submenu(state: State) -> None:
     configs = list(MossConfigs)
     ModelMenuShared.target_submenu(
         state=state,
-        heading="Select MOSS-TTS model",
+        heading="MOSS-TTS model",
         preset_targets=get_preset_targets(),
         current_target=state.project.get_model_target('moss_local'),
         default_target=MossConfigs.get_default_target(),
@@ -94,7 +94,7 @@ def ask_target(state: State) -> None:
         callback=lambda _, target: apply_model_and_validate(state, target),
         on_clear=lambda: on_clear_model_target(state),
         preset_targets=get_preset_targets(),
-        # The "Select ... model" menu just above already names it
+        # The "MOSS-TTS model" item just above already names it
         show_subject=False,
     )
 

@@ -25,7 +25,7 @@ class VoiceIndexTts2Menu:
                 currently = make_currently_string(value)
             else:
                 currently = f"{COL_DIM}(optional){COL_DEFAULT}"
-            return f"Select emotion voice sample {currently}"
+            return f"Emotion voice sample {currently}"
 
         def on_emo_voice(_: State, __: MenuItem) -> None:
             # TODO: disallow emo voice file == voice file (bc is default behavior anyway)

@@ -21,23 +21,22 @@ class ModelPocketMenu:
 
         def make_items(_: State) -> list[MenuItem]:
 
-            items = []
-
-            items.append(
+            high_level = [
                 MenuItem(
                     make_language_label, 
                     lambda _, __: ask_language(state),
                 )
-            )
+            ]
 
-            items.append(ModelCatalogMenu.make_local_parameter_item(
+            advanced = []
+            advanced.append(ModelCatalogMenu.make_local_parameter_item(
                 state, "pocket_local", "temperature", "Temperature"))
 
-            items.append(
+            advanced.append(
                 ModelMenuShared.make_seed_item(state, SettingRef("pocket_local", "seed"))
             )
 
-            return items
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
@@ -72,7 +71,7 @@ def ask_language(state: State) -> None:
 
     MenuUtil.options_menu(
         state=state,
-        heading_text="Select Pocket TTS model",
+        heading_text="Pocket model",
         labels=[PocketBaseModel.make_language_label(code, recommended) for code in languages],
         values=languages,
         current_value=state.project.get_model_setting('pocket_local', 'model_code') or None,

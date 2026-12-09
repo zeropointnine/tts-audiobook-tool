@@ -16,7 +16,7 @@ class ModelDotsMenu:
     def menu(state: State) -> None:
         def make_target_label(_: State) -> str:
             return ModelMenuShared.make_target_label(
-                label_prefix="Select dots.tts model",
+                label_prefix="dots.tts model",
                 target=state.project.get_model_target('dots_local'),
                 default_target=DotsBaseModel.DEFAULT_TARGET,
                 remove_prefixes=["dots-studio/"],
@@ -31,30 +31,29 @@ class ModelDotsMenu:
             return ModelCatalogMenu.make_local_parameter_item(state, "dots_local", name, label)
 
         def make_items(_: State) -> list[MenuItem]:
-            items = []
-            items.append(
+            high_level = [
                 MenuItem(
                     make_target_label,
                     lambda _, __: ModelDotsMenu.target_submenu(state),
                 )
-            )
-            items.append(
+            ]
+            advanced = [
                 MenuItem(
                     make_compile_label,
                     lambda _, __: ModelDotsMenu.compile_submenu(state),
                 )
-            )
+            ]
 
             target = state.project.get_model_target('dots_local')
             if not DotsBaseModel.is_sampling_locked_target(target):
                 name, variant = DotsBaseModel.get_num_steps_config(target)
-                items.append(item(name, f"Steps ({variant})"))
-            items.append(item("speaker_scale", "Speaker scale"))
+                advanced.append(item(name, f"Steps ({variant})"))
+            advanced.append(item("speaker_scale", "Speaker scale"))
             if DotsBaseModel.is_cfg_configurable_target(target):
-                items.append(item("guidance_scale", "CFG"))
+                advanced.append(item("guidance_scale", "CFG"))
 
-            items.append(ModelMenuShared.make_seed_item(state, SettingRef("dots_local", "seed")))
-            return items
+            advanced.append(ModelMenuShared.make_seed_item(state, SettingRef("dots_local", "seed")))
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
@@ -75,7 +74,7 @@ class ModelDotsMenu:
 
         MenuUtil.options_menu(
             state=state,
-            heading_text="Select dots.tts model",
+            heading_text="dots.tts model",
             labels=DotsBaseModel.PRESET_REPO_IDS,
             values=DotsBaseModel.PRESET_TARGETS,
             current_value=DotsBaseModel.resolve_target(state.project.get_model_target('dots_local')),

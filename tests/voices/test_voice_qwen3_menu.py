@@ -62,7 +62,7 @@ def test_model_selection_refreshes_qwen_menu_model_type(monkeypatch) -> None:
             item
             for item in custom_items
             if strip_ansi_codes(get_string_from(state, item.label)).startswith(
-                "Select Qwen3-TTS model"
+                "Qwen3-TTS model"
             )
         )
         target_item.handler(state, target_item)
@@ -86,12 +86,6 @@ def test_model_selection_refreshes_qwen_menu_model_type(monkeypatch) -> None:
 
     assert any("model type: custom_voice" in label for label in rendered_labels[0])
     assert not any(label.startswith(("Speaker", "Instructions")) for label in rendered_labels[0])
-    assert not any(
-        label.startswith("Select voice clone sample") for label in rendered_labels[0]
-    )
-    assert not any(
-        label.startswith("Select voice clone sample") for label in rendered_labels[1]
-    )
     assert not any(label.startswith("Speaker") for label in rendered_labels[1])
     assert any("model type: base" in label for label in rendered_labels[1])
 
@@ -144,7 +138,7 @@ def test_qwen_voice_samples_are_available_without_inspection(monkeypatch, model_
         assert voice_menu_shared.COL_ERROR in raw_labels[0]
     else:
         assert first_row == f"{first}voice_0"
-    assert not any(label.startswith(("Select Qwen3-TTS model", "Temperature", "Seed",
+    assert not any(label.startswith(("Qwen3-TTS model", "Temperature", "Seed",
                                      "Add/remove voice samples")) for label in rendered_labels)
     expected = [f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} {i + 1}: " for i in range(max(sample_count, 1))]
     expected.append(voice_menu_shared.LABEL_ADD_VOICE_SAMPLE)
@@ -170,7 +164,7 @@ def test_qwen_model_settings_exclude_voice_controls(monkeypatch, model_type):
                               metadata={"model_type": model_type, "supported_speakers": ["Vivian"]})
     ModelQwen3Menu.menu(state, inspection)
     labels = [get_string_from(state, item.label) for item in captured["items"]]
-    assert labels[0].startswith("Select Qwen3-TTS model")
+    assert labels[0].startswith("Qwen3-TTS model")
     assert not any(label.startswith(("Speaker", "Clear speaker", "Instructions", "Clear instructions"))
                    for label in labels)
 

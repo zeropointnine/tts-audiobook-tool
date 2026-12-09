@@ -7,7 +7,7 @@ import pytest
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
-from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
 from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.project import Project
@@ -46,7 +46,7 @@ def test_mixed_destinations_preserve_order_and_exclusively_partition_controls(ba
         assert preset_choices is None and not allow_custom_preset and voice_extra_items is None
         assert current is state and model_type.id == definition.spec.id
         sample_calls.append(model_type.id)
-        return [MenuItem("Add sample", lambda *_: None), MenuItem("Select samples", lambda *_: None)]
+        return [MenuItem("Add sample", lambda *_: None), MenuItem("Manage samples", lambda *_: None)]
 
     monkeypatch.setattr(VoiceMenuShared, "make_voice_sample_items", make_samples)
     # Routing must use the existing Model editors, not introduce Voice editors.
@@ -56,11 +56,13 @@ def test_mixed_destinations_preserve_order_and_exclusively_partition_controls(ba
                         lambda *_, **__: MenuItem("Seed", lambda *_: None))
     voice_items = voice_menu.make_items(state, definition)
     model_items = model_menu.make_items(state, definition)
-    expected_voice = ["Voice temperature", "Add sample", "Select samples", "Voice Top-K"]
+    expected_voice = ["Voice temperature", "Add sample", "Manage samples", "Voice Top-K"]
     assert [item.label for item in voice_items] == expected_voice
     assert [item.label for item in model_items] == ["Seed", "Model Top-P"]
     assert {item.label for item in voice_items}.isdisjoint(item.label for item in model_items)
-    assert all(not item.superlabel for item in voice_items + model_items)
+    # The voice menu carries no divider; the model menu's first knob does.
+    assert all(not item.superlabel for item in voice_items)
+    assert [item.superlabel for item in model_items] == [MODEL_ADVANCED_SUPERLABEL, ""]
     assert [item.blank_line_before for item in voice_items] == [True] + [False] * (len(voice_items) - 1)
     assert all(not item.blank_line_before for item in model_items)
     assert sample_calls == [definition.spec.id]

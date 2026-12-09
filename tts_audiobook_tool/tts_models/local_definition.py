@@ -97,6 +97,8 @@ class LocalMenuControl:
     subheading: str = ""
     # Local catalog menus render only in Model settings.
     target_menu: str | None = "model"
+    # High-level controls render above the "Advanced" divider (ModelMenuShared.make_grouped_items).
+    is_high_level: bool = False
 
 
 @dataclass(frozen=True)
@@ -174,7 +176,8 @@ def load_local_definitions(path: Path = CATALOG_PATH) -> dict[str, LocalModelDef
                     raw["default_sentinel"], raw["input_prompt_suffix"])
         menu = tuple(
             LocalMenuControl("seed") if item["kind"] == "seed"
-            else LocalMenuControl(item["kind"], item["parameter"], item["label"], item["subheading"])
+            else LocalMenuControl(item["kind"], item["parameter"], item["label"], item["subheading"],
+                                  is_high_level=item.get("is_high_level", False))
             for item in declaration["menu"]
         )
         seed_batch_warning = any(item["kind"] == "seed" and item["batch_warning"] for item in declaration["menu"])

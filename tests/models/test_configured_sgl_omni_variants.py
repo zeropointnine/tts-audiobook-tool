@@ -689,7 +689,7 @@ def test_catalog_controls_are_partitioned_without_changing_order(monkeypatch, mo
     from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
     from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
     from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
-    from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
 
     definition = load_definitions().models[model_id]
     state = SimpleNamespace(project=Project(tts_model_type=model_id))
@@ -721,14 +721,21 @@ def test_catalog_controls_are_partitioned_without_changing_order(monkeypatch, mo
     assert not hasattr(VoiceCatalogMenu, "make_parameter_item")
 
     actual_model = ModelCatalogMenu.make_items(state, definition)
-    expected = []
-    for control in definition.menu:
-        if control.target_menu != "model":
-            continue
-        if control.kind == "seed":
-            expected.append("seed")
-        else:
-            expected.append(control.parameter)
+    # The renderer partitions by is_high_level, not raw catalog order: high-level
+    # controls first (each group keeps its catalog order), then the rest. Under
+    # these monkeypatches each control is one item, so the divider sits exactly on
+    # the first advanced item whenever any advanced item exists, and nowhere else.
+    model_controls = [control for control in definition.menu if control.target_menu == "model"]
+    high_level = [control for control in model_controls if control.is_high_level]
+    advanced = [control for control in model_controls if not control.is_high_level]
+    expected = ["seed" if control.kind == "seed" else control.parameter
+                for control in high_level + advanced]
     assert [item.label for item in actual_model] == expected
-    assert all(not item.superlabel for item in actual_model)
+    assert all(item.superlabel in ("", MODEL_ADVANCED_SUPERLABEL) for item in actual_model)
+    dividers = [index for index, item in enumerate(actual_model)
+                if item.superlabel == MODEL_ADVANCED_SUPERLABEL]
+    if advanced:
+        assert dividers == [len(high_level)]
+    else:
+        assert not dividers  # All-high-level (or control-less) menus get no empty section.
     assert len(voice_calls) == voice_control_count  # Model rendering never expands the voice group.

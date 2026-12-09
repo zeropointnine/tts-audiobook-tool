@@ -69,6 +69,8 @@ class AudioCppMenuControl:
     parameter: str = ""
     label: str = ""
     subheading: str = ""
+    # High-level controls render above the "Advanced" divider (ModelMenuShared.make_grouped_items).
+    is_high_level: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,7 @@ def load_audio_cpp_definitions(path: Path = CATALOG_PATH) -> AudioCppDefinitions
                 )
         menu = tuple(
             AudioCppMenuControl(item["kind"], item.get("target_menu"), item.get("parameter", ""), item.get("label", ""),
-                                subheading=item.get("subheading", ""))
+                                subheading=item.get("subheading", ""), is_high_level=item.get("is_high_level", False))
             for item in declaration["menu"]
         )
         models[spec.id] = AudioCppModelDefinition(

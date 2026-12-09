@@ -105,6 +105,7 @@ def test_remote_model_menu_removes_controls_when_selection_is_unresolved(monkeyp
 def test_remote_model_menu_leads_with_model_picker(monkeypatch, model_id):
     # Multiple available entries put the picker first, even without a selection;
     # model controls follow it with a separating blank line.
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
     from tts_audiobook_tool.tts import Tts, TtsRuntimeMode
 
     state = cast(State, SimpleNamespace(project=Project(tts_model_type=model_id)))
@@ -115,12 +116,16 @@ def test_remote_model_menu_leads_with_model_picker(monkeypatch, model_id):
     monkeypatch.setattr(Tts, "get_available_tts_models", lambda **kwargs: models)
     ModelMenuShared.menu(state)
     items = captured["items"](state)
-    assert get_string_from(state, items[0].label).startswith("TTS model")
+    assert get_string_from(state, items[0].label).startswith("Select TTS model")
     assert not items[0].blank_line_before
     if model_id == "none":
         assert len(items) == 1
     else:
         assert len(items) > 1 and items[1].blank_line_before
+        # Neither model tags a high-level control, so the first setting carries the
+        # divider; its own blank line is suppressed to keep exactly one separator.
+        assert items[1].superlabel == MODEL_ADVANCED_SUPERLABEL
+        assert items[1].superlabel_no_blank_line
 
 
 @pytest.mark.parametrize("model_id, available_count", [
@@ -147,7 +152,7 @@ def test_remote_model_menu_omits_picker_without_multiple_choices(monkeypatch, mo
 
     assert captured["initial_hotkey"] == ""
     labels = [get_string_from(state, item.label) for item in items]
-    assert not any(label.startswith("TTS model") for label in labels)
+    assert not any(label.startswith("Select TTS model") for label in labels)
     if model_id == "none":
         assert items == []
     else:
@@ -175,7 +180,7 @@ def test_remote_model_menu_picker_tracks_same_type_entry_choices_on_redraw(monke
     factory = captured["items"]
     items = factory(state)
     assert captured["initial_hotkey"] == "1"
-    assert get_string_from(state, items[0].label).startswith("TTS model")
+    assert get_string_from(state, items[0].label).startswith("Select TTS model")
     assert items[1].blank_line_before
 
     snapshot = RemoteTtsSnapshot(backend_kind=TtsBackendKind.AUDIO_CPP, candidates=((model, "one"),))
@@ -208,7 +213,7 @@ def test_remote_model_menu_opens_picker_immediately_when_selection_required(
     assert captured["initial_hotkey"] == expected
     if expected:
         picker = captured["items"](state)[0]
-        assert get_string_from(state, picker.label).startswith("TTS model")
+        assert get_string_from(state, picker.label).startswith("Select TTS model")
 
 
 @pytest.mark.parametrize("available_count", [0, 2])
@@ -238,7 +243,7 @@ def test_remote_saved_local_model_keeps_settings_shell_without_local_controls(mo
     assert captured["initial_hotkey"] == ""
     assert len(items) == (1 if available_count > 1 else 0)
     if items:
-        assert get_string_from(state, items[0].label).startswith("TTS model")
+        assert get_string_from(state, items[0].label).startswith("Select TTS model")
     assert ModelMenuShared.make_local_items(state) == []
     assert project.model_dump(exclude={"reason_pauses"}) == before
 
@@ -341,6 +346,35 @@ def test_target_submenu_marks_effective_preset_selected(monkeypatch, current, ex
         assert custom_label == "Enter custom model (local directory or Hugging Face repo)"
 
 
+@pytest.mark.parametrize("high_labels, advanced_labels", [
+    ([], []),
+    ([], ["a", "b"]),
+    (["a", "b"], []),
+    (["h1", "h2"], ["a1", "a2"]),
+])
+def test_make_grouped_items_stamps_a_single_advanced_divider(high_labels, advanced_labels):
+    # High-level items sort above one "Advanced" divider, stamped whenever any
+    # advanced item exists (even with no high-level ones); each group keeps order.
+    from tts_audiobook_tool.menus.menu_util import MenuItem
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
+
+    high_level = [MenuItem(label, lambda *_: None) for label in high_labels]
+    advanced = [MenuItem(label, lambda *_: None) for label in advanced_labels]
+    items = ModelMenuShared.make_grouped_items(high_level, advanced)
+
+    assert [item.label for item in items] == high_labels + advanced_labels
+    expected = [""] * len(items)
+    if advanced_labels:
+        expected[len(high_labels)] = MODEL_ADVANCED_SUPERLABEL
+    assert [item.superlabel for item in items] == expected
+    # A divider on the menu's first item suppresses its own blank line (the screen
+    # heading already separates); one farther down keeps its blank line.
+    expected_no_blank = [False] * len(items)
+    if advanced_labels:
+        expected_no_blank[len(high_labels)] = not high_labels
+    assert [item.superlabel_no_blank_line for item in items] == expected_no_blank
+
+
 # --- ask_target: the L/H kind step, then a directory or a repo id ---
 
 def run_ask_target(monkeypatch, *, hotkey, current=None, dir_path="", entered="", exist_error="",
@@ -404,7 +438,7 @@ def test_ask_target_shows_full_current_value_on_its_own_dim_line(monkeypatch, cu
 
 
 def test_ask_target_can_omit_subject_heading_named_by_the_callers_menu(monkeypatch):
-    # Preset-list callers already head the screen with "Select ... model"
+    # Preset-list callers already head the screen with the model's name
     lines = []
     monkeypatch.setattr(model_menu_shared, "printt", lambda text="": lines.append(text))
 

@@ -51,7 +51,7 @@ class ModelQwen3Menu:
             model_type = get_model_type()
             extra_suffix = f" {COL_DIM}(model type: {COL_ACCENT}{model_type}{COL_DIM})"
             return ModelMenuShared.make_target_label(
-                label_prefix="Select Qwen3-TTS model",
+                label_prefix="Qwen3-TTS model",
                 target=state.project.get_model_target('qwen3tts_local'),
                 default_target=Qwen3BaseModel.DEFAULT_TARGET,
                 remove_prefixes=["Qwen/"],
@@ -60,18 +60,18 @@ class ModelQwen3Menu:
 
         def make_items(_: State) -> list[MenuItem]:
             generate_defaults = get_generate_defaults()
-            items = []
 
             # Model
-            items.append(
+            high_level = [
                 MenuItem(
                     make_target_label,
                     lambda _, __: model_target_submenu(
                         state, apply_target_and_refresh, clear_target_and_refresh
                     ),
                 )
-            )
+            ]
 
+            advanced = []
             # Always show rolling cont setting even though requires type 'base' and batch 1
             item = MenuItem(
                 ModelMenuShared.make_rolling_continuation_label(state.project.get_model_setting('qwen3tts_local', 'rolling_cont')),
@@ -82,7 +82,7 @@ class ModelQwen3Menu:
                     qualifier_line="Qwen3-TTS model must be of type \"base\", and batch size must be 1."
                 )
             )
-            items.append(item)
+            advanced.append(item)
 
             default_temp = generate_defaults.get(
                 "temperature", Qwen3BaseModel.TEMPERATURE_FALLBACK_DEFAULT
@@ -95,7 +95,7 @@ class ModelQwen3Menu:
                 max_value=Qwen3BaseModel.TEMPERATURE_MAX,
                 prompt_suffix=ModelQwen3Menu.SAMPLING_PROMPT_SUFFIX
             )
-            items.append(item)
+            advanced.append(item)
 
             default_top_p = generate_defaults.get(
                 "top_p", Qwen3BaseModel.TOP_P_DEFAULT
@@ -106,7 +106,7 @@ class ModelQwen3Menu:
                 default_value=default_top_p,
                 prompt_suffix=ModelQwen3Menu.SAMPLING_PROMPT_SUFFIX
             )
-            items.append(item)
+            advanced.append(item)
 
             default_top_k = generate_defaults.get(
                 "top_k", Qwen3BaseModel.TOP_K_DEFAULT
@@ -117,7 +117,7 @@ class ModelQwen3Menu:
                 default_value=default_top_k,
                 prompt_suffix=ModelQwen3Menu.SAMPLING_PROMPT_SUFFIX
             )
-            items.append(item)
+            advanced.append(item)
 
             default_rp = generate_defaults.get(
                 "repetition_penalty", Qwen3BaseModel.REPETITION_PENALTY_DEFAULT
@@ -127,10 +127,10 @@ class ModelQwen3Menu:
                 target=SettingRef("qwen3tts_local", "repetition_penalty"),
                 default_value=default_rp
             )
-            items.append(item)
+            advanced.append(item)
 
-            items.append(ModelMenuShared.make_seed_item(state, SettingRef("qwen3tts_local", "seed"), add_batch_warning=True))
-            return items
+            advanced.append(ModelMenuShared.make_seed_item(state, SettingRef("qwen3tts_local", "seed"), add_batch_warning=True))
+            return ModelMenuShared.make_grouped_items(high_level, advanced)
 
         ModelMenuShared.menu_wrapper(state, make_items)
 
@@ -147,7 +147,7 @@ def model_target_submenu(
 
     ModelMenuShared.target_submenu(
         state=state,
-        heading="Select Qwen3-TTS model",
+        heading="Qwen3-TTS model",
         preset_targets=Qwen3BaseModel.PRESET_TARGETS,
         current_target=state.project.get_model_target('qwen3tts_local'),
         default_target=Qwen3BaseModel.DEFAULT_TARGET,
@@ -175,7 +175,7 @@ def ask_target(
         callback=lambda _, target: resolved_apply_target(target),
         on_clear=on_clear if on_clear is not None else lambda: on_clear_model_target(state),
         preset_targets=Qwen3BaseModel.PRESET_TARGETS,
-        # The "Select ... model" menu just above already names it
+        # The "Qwen3-TTS model" item just above already names it
         show_subject=False,
     )
 

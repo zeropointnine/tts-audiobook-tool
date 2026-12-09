@@ -51,9 +51,9 @@ class ModelSelectMenu:
     def make_menu_label(state: State) -> str:
         """Show the number of selectable entries, not just catalog types."""
         num_available = len(ModelSelectMenu._get_choices(Tts.get_available_tts_models()))
-        label = "TTS model"
+        label = "Select TTS model"
         if num_available > 1:
-            label = f"TTS model {COL_DIM}({num_available} available)"
+            label = f"Select TTS model {COL_DIM}({num_available} available)"
         return make_menu_label(label, ModelSelectMenu.make_model_label(state))
 
     @staticmethod

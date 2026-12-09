@@ -56,6 +56,63 @@ def test_audio_cpp_choice_subheading_defaults_to_empty():
     assert definition.menu[1].subheading == ""
 
 
+@pytest.mark.parametrize("model_id, parameter", [
+    ("cosyvoice3_audiocpp", "template_name"),
+    ("qwen3tts_audiocpp", "model_type"),
+    ("zonos3_mini_audiocpp", "speaker_mode"),
+])
+def test_shipped_audio_cpp_high_level_controls_are_tagged(model_id, parameter):
+    # These choice controls ship tagged, so their Model settings group under "Advanced".
+    from tts_audiobook_tool.tts_models.audio_cpp_definition import load_audio_cpp_definitions
+
+    control = next(c for c in load_audio_cpp_definitions().models[model_id].menu if c.parameter == parameter)
+    assert control.is_high_level
+
+
+def test_shipped_sgl_omni_high_level_control_is_tagged():
+    from tts_audiobook_tool.tts_models.sgl_omni_definition import load_definitions
+
+    control = next(c for c in load_definitions().models["cosyvoice3_sglomni"].menu if c.parameter == "template_name")
+    assert control.is_high_level
+
+
+@pytest.mark.parametrize("invalid", ["yes", 1, None])
+def test_audio_cpp_is_high_level_requires_a_boolean(invalid):
+    # Present-but-invalid grouping must fail validation rather than disappear.
+    from tts_audiobook_tool.tts_models.model_catalog import parse_audio_cpp_declaration
+
+    entry = _entry(read_catalog(CATALOG_PATH), "cosyvoice3_audiocpp")
+    entry["audio_cpp"]["menu"][1]["is_high_level"] = invalid
+    with pytest.raises(ValueError, match=r"is_high_level: expected a boolean"):
+        parse_audio_cpp_declaration(entry, "test")
+
+
+def test_audio_cpp_is_high_level_is_rejected_on_voice_controls():
+    # Grouping only applies to Model settings; a voice control cannot be high level.
+    from tts_audiobook_tool.tts_models.model_catalog import parse_audio_cpp_declaration
+
+    entry = _entry(read_catalog(CATALOG_PATH), "cosyvoice3_audiocpp")
+    entry["audio_cpp"]["menu"][1].update(target_menu="voice", is_high_level=True)
+    with pytest.raises(ValueError, match=r"only model controls can be high level"):
+        parse_audio_cpp_declaration(entry, "test")
+
+
+def test_sgl_omni_is_high_level_requires_a_boolean(tmp_path):
+    path = _copy_catalog(tmp_path, lambda data: _entry(data, "cosyvoice3_sglomni")["sgl_omni"]["menu"][1].update(
+        is_high_level="yes"))
+    with pytest.raises(ValueError, match=r"is_high_level: expected a boolean"):
+        load_definitions(path)
+
+
+def test_local_is_high_level_requires_a_boolean():
+    from tts_audiobook_tool.tts_models.model_catalog import parse_local_declaration
+
+    entry = _entry(read_catalog(CATALOG_PATH), "breeze_tts_2_local")
+    entry["local"]["menu"][0]["is_high_level"] = "yes"
+    with pytest.raises(ValueError, match=r"is_high_level: expected a boolean"):
+        parse_local_declaration(entry, "test")
+
+
 def test_catalog_fixture_writer_roundtrips_shipped_catalog():
     catalog = read_catalog(CATALOG_PATH)
     assert tomllib.loads(catalog_to_toml(catalog)) == catalog

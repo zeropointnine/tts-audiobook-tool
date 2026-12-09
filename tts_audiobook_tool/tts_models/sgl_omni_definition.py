@@ -92,6 +92,8 @@ class MenuControl:
     label: str = ""
     # Not declarable for SGL-Omni; present so both backends' controls share a shape.
     subheading: str = ""
+    # High-level controls render above the "Advanced" divider (ModelMenuShared.make_grouped_items).
+    is_high_level: bool = False
 
 
 @dataclass(frozen=True)
@@ -309,7 +311,7 @@ def load_definitions(path: Path = DEFINITION_PATH) -> SglOmniDefinitions:
         controls = []
         for i, data in enumerate(menu_data):
             menu_where = f"{where}.menu[{i}]"
-            control = _object(data, menu_where, {"kind", "parameter", "label", "target_menu"})
+            control = _object(data, menu_where, {"kind", "parameter", "label", "target_menu", "is_high_level"})
             kind = control.get("kind", "parameter")
             if kind == "voice_samples":
                 _object(control, menu_where, {"kind"})
@@ -326,6 +328,11 @@ def load_definitions(path: Path = DEFINITION_PATH) -> SglOmniDefinitions:
             target_menu = _required(control, "target_menu", menu_where, str)
             if target_menu not in ("model", "voice"):
                 _fail(f"{menu_where}.target_menu", "expected model or voice")
+            is_high_level = control.get("is_high_level", False)
+            if type(is_high_level) is not bool:
+                _fail(f"{menu_where}.is_high_level", "expected a boolean")
+            if is_high_level and target_menu == "voice":
+                _fail(f"{menu_where}.is_high_level", "only model controls can be high level")
             if kind == "seed":
                 controls.append(MenuControl("seed", target_menu))
             elif kind == "choice":
@@ -335,7 +342,7 @@ def load_definitions(path: Path = DEFINITION_PATH) -> SglOmniDefinitions:
                 label = _required(control, "label", menu_where, str)
                 if not label:
                     _fail(f"{menu_where}.label", "must not be empty")
-                controls.append(MenuControl("choice", target_menu, name, label))
+                controls.append(MenuControl("choice", target_menu, name, label, is_high_level=is_high_level))
             else:
                 name = _required(control, "parameter", menu_where, str)
                 if name not in parameters:
@@ -343,7 +350,7 @@ def load_definitions(path: Path = DEFINITION_PATH) -> SglOmniDefinitions:
                 label = _required(control, "label", menu_where, str)
                 if not label:
                     _fail(f"{menu_where}.label", "must not be empty")
-                controls.append(MenuControl("parameter", target_menu, name, label))
+                controls.append(MenuControl("parameter", target_menu, name, label, is_high_level=is_high_level))
         declared = [c.parameter for c in controls if c.kind in ("parameter", "choice")]
         if (sum(c.kind == "voice_samples" for c in controls) != 1
                 or sorted(declared) != sorted([*parameters, *choice_parameters])

@@ -7,7 +7,7 @@ import pytest
 
 from tts_audiobook_tool.menus import main_menu
 from tts_audiobook_tool.menus.menu_util import get_string_from
-from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.model_worker import ModelWorker
@@ -124,7 +124,7 @@ def test_all_local_voice_menus_keep_sample_selection_group(
     if model_id == "indextts2_local":
         assert [item.superlabel for item in items[-3:]] == ["Emotion", "", ""]
         emotion_labels = labels[-3:]
-        assert emotion_labels[:2] == ["Select emotion voice sample (optional)", "Emotion vector (optional)"]
+        assert emotion_labels[:2] == ["Emotion voice sample (optional)", "Emotion vector (optional)"]
         assert emotion_labels[2].startswith("Emotion alpha (strength)")
         assert "0.65" in emotion_labels[2] and "default" in emotion_labels[2]
         items, labels = items[:-3], labels[:-3]
@@ -155,14 +155,16 @@ def test_all_local_models_route_settings_without_sample_controls(monkeypatch, mo
     ModelMenuShared.menu(state)
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"]]
     assert labels
-    assert all(not item.superlabel for item in captured["items"])
+    # Hand-written menus lift their target above an "Advanced" divider; this test
+    # guards the absence of voice-sample headings, not that divider.
+    assert all(item.superlabel in ("", MODEL_ADVANCED_SUPERLABEL) for item in captured["items"])
     assert not any(label.startswith((voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM,
                                      voice_menu_shared.LABEL_ADD_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_REMOVE_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_MOVE_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_CROP_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPTION,
-                                     "Add/remove voice samples", "Select voice clone sample",
+                                     "Add/remove voice samples",
                                      voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)) for label in labels)
     if model_id == "indextts2_local":
         assert not any("emotion" in label.lower() for label in labels)
@@ -176,7 +178,7 @@ def test_all_local_models_route_settings_without_sample_controls(monkeypatch, mo
         assert not any(label.startswith(("Select predefined voice", "Clear predefined voice")) for label in labels)
     elif model_id == "vibevoice_local":
         assert not any(label.startswith(("Select LoRA", "LoRA", "Clear LoRA")) for label in labels)
-        assert labels[0].startswith("Select model")
+        assert labels[0].startswith("VibeVoice model")
 
 
 def open_voice_submenu(monkeypatch, state, index=0):

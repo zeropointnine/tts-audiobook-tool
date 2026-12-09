@@ -190,7 +190,7 @@ def test_dots_menu_sampling_controls_visibility_by_target(monkeypatch):
     soar, mf, mf_2steps = captured
 
     # SOAR: full flow-matching; both NFE and CFG are live knobs
-    assert any(label.startswith("Select dots.tts model") for label in soar)
+    assert any(label.startswith("dots.tts model") for label in soar)
     assert any(label.startswith("Compile") for label in soar)
     assert any(label.startswith("Steps (soar)") for label in soar)
     assert any(label.startswith("Speaker scale") for label in soar)

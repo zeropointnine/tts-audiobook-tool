@@ -29,12 +29,15 @@ from tts_audiobook_tool.util import make_menu_label, print_feedback, printt
 class ModelCatalogMenu:
     @staticmethod
     def make_items(state: State, definition: CatalogDefinition) -> list[MenuItem]:
+        """Model settings controls, high-level ones first above the "Advanced" divider."""
         source = catalog_menu_source(definition)
-        items: list[MenuItem] = []
+        high_level: list[MenuItem] = []
+        advanced: list[MenuItem] = []
         for control in source.controls:
             if control.target_menu == "model":
-                items.extend(ModelCatalogMenu.make_control_items(state, definition, control))
-        return items
+                bucket = high_level if control.is_high_level else advanced
+                bucket.extend(ModelCatalogMenu.make_control_items(state, definition, control))
+        return ModelMenuShared.make_grouped_items(high_level, advanced)
 
     @staticmethod
     def make_control_items(

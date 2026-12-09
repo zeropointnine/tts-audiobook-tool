@@ -20,6 +20,11 @@
 # Both server backends require `target_menu = "model"` or "voice" on settings controls.
 # In every backend's menu, numeric controls omit `kind`; `kind` names only the special controls
 # (`choice`, `seed`, `voice_samples`, `rolling_continuation`).
+# A settings control may declare `is_high_level = true` (not on `seed`/`voice_samples` controls,
+# and only for `target_menu = "model"`): high-level controls render first, above an "Advanced"
+# divider that separates them from the remaining knob settings. The divider appears whenever a
+# menu has any non-high-level controls, even when none are high-level; see
+# ModelMenuShared.make_grouped_items.
 # A `type = "str"` parameter with `choices` uses `kind = "choice"`; on SGL-Omni it is
 # app-side only (no request_key, never sent) and read by an SglOmniModelBehavior.
 # `voice_samples` has no target: it always expands in Voice clone.
@@ -1435,6 +1440,7 @@ kind = "choice"
 parameter = "template_name"
 target_menu = "model"
 label = "Mode"
+is_high_level = true
 
 [[models.sgl_omni.menu]]
 parameter = "temperature"
@@ -2400,7 +2406,7 @@ instructions_message = "Enter instructions for this voice:\n(Effect may be subtl
 voice_instructions = true
 menu = [
     { kind = "voice_samples" },
-    { kind = "choice", parameter = "template_name", label = "Mode", target_menu = "model" },
+    { kind = "choice", parameter = "template_name", label = "Mode", target_menu = "model", is_high_level = true },
     { parameter = "top_k", label = "Top-K", target_menu = "model" },
     { parameter = "num_inference_steps", label = "Steps", target_menu = "model" },
     { kind = "seed", target_menu = "model" },
@@ -3495,7 +3501,7 @@ voice_instructions = true
 language_policy = "normalized"
 menu = [
     { kind = "voice_samples" },
-    { kind = "choice", parameter = "model_type", label = "Model type", target_menu = "model", subheading = "Model type must match that of the audio.cpp's loaded checkpoint" },
+    { kind = "choice", parameter = "model_type", label = "Model type", target_menu = "model", is_high_level = true, subheading = "Model type must match that of the audio.cpp's loaded checkpoint" },
     { parameter = "temperature", label = "Temperature", target_menu = "model" },
     { parameter = "top_k", label = "Top-K", target_menu = "model" },
     { parameter = "top_p", label = "Top-P", target_menu = "model" },
@@ -3597,7 +3603,7 @@ voice_required = false
 language_policy = "omit"
 menu = [
     { kind = "voice_samples" },
-    { kind = "choice", parameter = "speaker_mode", label = "Speaker mode", target_menu = "model", subheading = "Dictates how the model conditions on the voice sample.\nReference requires the server's raw-reference encoder package, and encodes voice samples on the CPU by default — very slow. On a GPU server, set session option zonos3.encoder_backend = \"same\"." },
+    { kind = "choice", parameter = "speaker_mode", label = "Speaker mode", target_menu = "model", is_high_level = true, subheading = "Dictates how the model conditions on the voice sample.\nReference requires the server's raw-reference encoder package, and encodes voice samples on the CPU by default — very slow. On a GPU server, set session option zonos3.encoder_backend = \"same\"." },
     { parameter = "guidance_scale", label = "Speaker guidance", target_menu = "model" },
     { parameter = "temperature", label = "Temperature", target_menu = "model" },
     { parameter = "top_p", label = "Top-P", target_menu = "model" },

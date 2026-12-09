@@ -267,12 +267,12 @@ def test_omnivoice_numeric_menu_prompt_shows_the_default(monkeypatch, tmp_path: 
         )
 
 
-def test_omnivoice_menu_renders_settings_in_local_order_without_headings(monkeypatch):
-    """Model settings match local OmniVoice's control order without headings."""
+def test_omnivoice_menu_renders_settings_in_local_order_with_advanced_divider(monkeypatch):
+    """Model settings match local OmniVoice's control order under one divider."""
     from tts_audiobook_tool import text_util
     from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
     from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
-    from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
 
     monkeypatch.setattr(ModelMenuShared, "make_seed_item",
                         lambda *_, **__: MenuItem("Seed (currently: random)", lambda *_: None))
@@ -281,7 +281,8 @@ def test_omnivoice_menu_renders_settings_in_local_order_without_headings(monkeyp
     state = SimpleNamespace(project=project)
 
     items = ModelCatalogMenu.make_items(state, definition(OMNIVOICE_ID))
-    assert all(not item.superlabel for item in items)
+    # No high-level controls, so the divider heads the knobs anyway.
+    assert [item.superlabel for item in items] == [MODEL_ADVANCED_SUPERLABEL, "", "", ""]
     assert [text_util.strip_ansi_codes(get_string_from(state, item.label)) for item in items] == [
         "Steps (currently: 32 default)",
         "Speed (currently: 1.00 default)",
@@ -290,10 +291,11 @@ def test_omnivoice_menu_renders_settings_in_local_order_without_headings(monkeyp
     ]
 
 
-def test_echo_menus_partition_voice_selections_and_settings_without_headings(monkeypatch, tmp_path: Path):
+def test_echo_menus_partition_voice_selections_and_settings(monkeypatch, tmp_path: Path):
     from tts_audiobook_tool import text_util
     from tts_audiobook_tool.menus.menu_util import get_string_from
     from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
     from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
     from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 
@@ -326,7 +328,8 @@ def test_echo_menus_partition_voice_selections_and_settings_without_headings(mon
         "Speaker guidance scale (currently: 8.00 default)",
         "Seed (currently: random)",
     ]
-    assert all(not item.superlabel for item in items)
+    # The model half has no high-level controls; its knobs still sit under one divider.
+    assert [item.superlabel for item in items] == [MODEL_ADVANCED_SUPERLABEL, "", "", ""]
 
 
 @pytest.mark.parametrize("model_id", [MODEL_ID, HIGGS_ID, BREEZE_ID, ECHO_ID, OMNIVOICE_ID])
@@ -384,11 +387,11 @@ def test_chatterbox_settings_menu_displays_catalog_note(monkeypatch):
     assert "To select Multilingual V3, use audio.cpp setting:" in item.spec.ui["settings_note"]
 
 
-def test_chatterbox_menu_preserves_control_order_without_headings(monkeypatch):
-    """The catalog settings menu renders controls without group headings."""
+def test_chatterbox_menu_preserves_control_order_with_advanced_divider(monkeypatch):
+    """The catalog settings menu renders controls under one Advanced divider."""
     from tts_audiobook_tool.menus.menu_util import MenuItem
     from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
-    from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
 
     monkeypatch.setattr(ModelMenuShared, "make_seed_item",
                         lambda *_, **__: MenuItem("Seed", lambda *_: None))
@@ -403,7 +406,7 @@ def test_chatterbox_menu_preserves_control_order_without_headings(monkeypatch):
         "Temperature", "Exaggeration", "CFG/pace",
         "Top-P", "Repetition penalty", "Seed",
     ]
-    assert all(not item.superlabel for item in items)
+    assert [item.superlabel for item in items] == [MODEL_ADVANCED_SUPERLABEL, "", "", "", "", ""]
 
 
 
@@ -1512,14 +1515,50 @@ def test_catalog_controls_are_partitioned_without_changing_order(monkeypatch, mo
     assert not hasattr(VoiceCatalogMenu, "make_parameter_item")
 
     actual_model = ModelCatalogMenu.make_items(state, definition)
-    expected = []
-    for control in definition.menu:
-        if control.target_menu != "model":
-            continue
-        if control.kind == "seed":
-            expected.append("seed")
-        else:
-            expected.append(control.parameter)
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
+
+    # The renderer partitions by is_high_level, not raw catalog order: high-level
+    # controls first (each group keeps its catalog order), then the rest. Under
+    # these monkeypatches each control is one item, so the divider sits exactly on
+    # the first advanced item whenever any advanced item exists, and nowhere else.
+    model_controls = [control for control in definition.menu if control.target_menu == "model"]
+    high_level = [control for control in model_controls if control.is_high_level]
+    advanced = [control for control in model_controls if not control.is_high_level]
+    expected = ["seed" if control.kind == "seed" else control.parameter
+                for control in high_level + advanced]
     assert [item.label for item in actual_model] == expected
-    assert all(not item.superlabel for item in actual_model)
+    assert all(item.superlabel in ("", MODEL_ADVANCED_SUPERLABEL) for item in actual_model)
+    dividers = [index for index, item in enumerate(actual_model)
+                if item.superlabel == MODEL_ADVANCED_SUPERLABEL]
+    if advanced:
+        assert dividers == [len(high_level)]
+    else:
+        assert not dividers  # All-high-level (or control-less) menus get no empty section.
     assert len(voice_calls) == voice_control_count  # Model rendering never expands the voice group.
+
+
+def test_model_catalog_menu_lifts_a_high_level_control_listed_among_the_knobs(monkeypatch):
+    # The renderer partitions by is_high_level rather than trusting catalog order:
+    # a high-level control listed after the knobs still renders first, with the
+    # "Advanced" divider on the first knob below it and nowhere else.
+    from tts_audiobook_tool.menus.menu_util import MenuItem
+    from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
+
+    model_id = "cosyvoice3_audiocpp"
+    definition = load_audio_cpp_definitions().models[model_id]
+    mode = next(c for c in definition.menu if c.is_high_level)
+    # List Mode last; the renderer must still lift it above the knobs.
+    definition = replace(definition, menu=tuple(c for c in definition.menu if c is not mode) + (mode,))
+    state = SimpleNamespace(project=Project(tts_model_type=model_id))
+    monkeypatch.setattr(ModelCatalogMenu, "make_parameter_item",
+                        lambda _state, parameter, _label, *_, **__: MenuItem(parameter.name, lambda *_: None))
+    monkeypatch.setattr(ModelCatalogMenu, "make_choice_item",
+                        lambda _state, parameter, _label, *_, **__: MenuItem(parameter.name, lambda *_: None))
+    monkeypatch.setattr(ModelMenuShared, "make_seed_item", lambda *_, **__: MenuItem("seed", lambda *_: None))
+
+    items = ModelCatalogMenu.make_items(state, definition)
+    assert items[0].label == mode.parameter  # Mode is lifted back above the knobs
+    assert items[0].superlabel == ""
+    assert items[1].superlabel == MODEL_ADVANCED_SUPERLABEL  # divider on the first knob
+    assert not any(item.superlabel == MODEL_ADVANCED_SUPERLABEL for item in items[2:])
