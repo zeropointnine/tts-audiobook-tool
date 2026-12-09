@@ -344,7 +344,7 @@ def test_status_block_remote_selected_model_uses_gray_backend(capsys, monkeypatc
     lines = [text_util.strip_ansi_codes(line) for line in capsys.readouterr().out.splitlines()]
     tts_lines = [line for line in lines if "TTS model:" in line]
     assert len(tts_lines) == 1
-    assert "Chatterbox (audio.cpp)" in tts_lines[0]
+    assert "Chatterbox (audio.cpp server)" in tts_lines[0]
     assert "server model id:" not in tts_lines[0]
 
 
@@ -482,12 +482,12 @@ def test_server_status_links_backend(monkeypatch, model_id, models_path, base_ur
 
     output = _make_server_tts_text(make_state(model))
     backend = _BACKEND_LABELS[model.value.backend_kind]
-    assert text_util.strip_ansi_codes(output) == f"{model.value.ui['proper_name']} ({backend})"
+    assert text_util.strip_ansi_codes(output) == f"{model.value.ui['proper_name']} ({backend} server)"
     if base_url:
         link = text_util.make_terminal_hyperlink(
             f"http://example.test{models_path}", backend
         )
-        assert f"{COL_DIM}({link})" in output
+        assert f"{COL_DIM}({link} server)" in output
     else:
         assert "\x1b]8;;" not in output
 
@@ -517,11 +517,11 @@ def test_audio_cpp_status_uses_exact_cached_model_residency(monkeypatch, models,
     output = _make_server_tts_text(make_state(selected))
 
     suffix = ", loaded" if expected_loaded else ""
-    assert text_util.strip_ansi_codes(output) == f"Breeze TTS 2 (audio.cpp{suffix})"
+    assert text_util.strip_ansi_codes(output) == f"Breeze TTS 2 (audio.cpp server{suffix})"
     link = text_util.make_terminal_hyperlink(
         "http://example.test/v1/models?include_session_options=true", "audio.cpp",
     )
-    assert f"{COL_DIM}({link}{suffix})" in output
+    assert f"{COL_DIM}({link} server{suffix})" in output
 
 
 # The loaded qualifier names the resident model file (Windows or POSIX server path),
@@ -548,7 +548,7 @@ def test_audio_cpp_status_shows_loaded_model_filename(monkeypatch, path, expecte
 
     output = text_util.strip_ansi_codes(_make_server_tts_text(make_state(selected)))
 
-    assert output == f"Qwen3-TTS (audio.cpp, {expected})"
+    assert output == f"Qwen3-TTS (audio.cpp server, {expected})"
 
 
 @pytest.mark.parametrize("failure", [
@@ -603,7 +603,7 @@ def test_server_status_hides_loaded_when_binding_or_snapshot_is_unsuitable(monke
         assert plain.startswith("None active (remote mode; ")
         assert selected.value.ui["proper_name"] not in plain
     else:
-        assert plain == f"{selected.value.ui['proper_name']} (SGL-Omni)"
+        assert plain == f"{selected.value.ui['proper_name']} (SGL-Omni server)"
     if failure == "snapshot_issue":
         assert "None active (remote mode; server unreachable)" == text_util.strip_ansi_codes(output)
     elif failure == "binding_issue":
@@ -655,8 +655,10 @@ def test_status_auto_selects_sole_model_and_defers_hint_until_menu(
     expected.extend([("bind", model.id), ("bind", model.id)])
     assert events == expected
     backend = _BACKEND_LABELS[model.value.backend_kind]
+    # Remote rows qualify the backend with "server"; local rows keep the bare label.
+    qualifier = backend if model.value.backend_kind is TtsBackendKind.LOCAL else f"{backend} server"
     status_output = capsys.readouterr().out
-    assert f"{COL_DIM}({backend})" in status_output
+    assert f"{COL_DIM}({qualifier})" in status_output
     assert "FYI" not in status_output
 
     expected_pending = None if saved == "none" else PendingTtsModelChange(saved, model.id)

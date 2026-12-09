@@ -454,9 +454,12 @@ class OptionsMenu:
     @staticmethod
     def ask_remote_tts_url(state: State) -> None:
         printt(f"Enter Remote TTS server URL:\n{COL_DIM}(Eg, http://localhost:8080)")
-        value = AskAdvanced.ask(prefill=state.prefs.remote_tts_url).strip()
+        current = state.prefs.remote_tts_url
+        value = AskAdvanced.ask(prefill=current).strip()
         printt()
-        if not value:
+        # An unmodified enter (value equal to the prefill) means "ignore", matching
+        # the convention used by the other prefilled ask prompts.
+        if not value or value == current:
             return
         if "://" not in value:
             value = f"http://{value}"

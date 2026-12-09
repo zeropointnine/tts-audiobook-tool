@@ -83,7 +83,7 @@ def test_reconnect_then_local_relaunch_preserves_remote_pair(runtime, monkeypatc
     assert "Last-selected remote model" not in draw(state, capsys)
     runtime.snapshot = RemoteTtsSnapshot(TtsBackendKind.AUDIO_CPP, candidates=((remote, "firered-base"),))
     rows = draw(state, capsys)
-    assert rows["TTS model"].strip() == f"{remote.value.ui['proper_name']} (audio.cpp)"
+    assert rows["TTS model"].strip() == f"{remote.value.ui['proper_name']} (audio.cpp server)"
     assert "Last-selected remote model" not in rows
     assert (project.tts_model_type, project.audio_cpp_model_id) == (remote.id, "firered-base")
     MenuStatus.show_pending_project_hints(state)
@@ -153,7 +153,7 @@ def test_offline_history_fyi_does_not_repeat_when_server_url_is_fixed(runtime, c
     RemoteTtsDiscovery.set_base_url("http://working.test")
     runtime.snapshot = RemoteTtsSnapshot(TtsBackendKind.AUDIO_CPP, candidates=((remote, "served"),))
     rows = draw(state, capsys)
-    assert rows["TTS model"].strip() == f"{remote.value.ui['proper_name']} (audio.cpp)"
+    assert rows["TTS model"].strip() == f"{remote.value.ui['proper_name']} (audio.cpp server)"
     assert state.project.tts_model_type == remote.id and Tts.get_active_type() == remote
     assert state.pending_tts_model_change is None
     MenuStatus.show_pending_project_hints(state)

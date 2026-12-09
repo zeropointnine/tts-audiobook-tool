@@ -441,6 +441,28 @@ def test_valid_remote_url_edit_saves_before_binding(monkeypatch, value, expected
     assert events == ["save", "bind", "feedback"]
 
 
+def test_unmodified_remote_url_edit_is_ignored(monkeypatch):
+    # Pressing enter on the prefilled value is a no-op: app convention treats an
+    # unmodified enter as "ignore" (same as the LLM settings prompts).
+    state = cast(State, SimpleNamespace(
+        project=object(),
+        prefs=SimpleNamespace(
+            remote_tts_url="http://original.test",
+            save=lambda: pytest.fail("Unmodified enter must not save"),
+        ),
+    ))
+    monkeypatch.setattr(options_menu.AskAdvanced, "ask", lambda *, prefill: prefill)
+    monkeypatch.setattr(Tts, "bind_project", lambda project: pytest.fail("Unmodified enter must not bind"))
+    monkeypatch.setattr(
+        options_menu, "print_feedback",
+        lambda *a, **kw: pytest.fail("Unmodified enter must not report success"),
+    )
+
+    OptionsMenu.ask_remote_tts_url(state)
+
+    assert state.prefs.remote_tts_url == "http://original.test"
+
+
 @pytest.mark.parametrize("model_id", ["echo_tts_audiocpp", "none"])
 @pytest.mark.parametrize("use_mlx_whisper", [False, True])
 def test_audio_cpp_unload_uses_all_cached_models_and_follows_about(monkeypatch, model_id, use_mlx_whisper):

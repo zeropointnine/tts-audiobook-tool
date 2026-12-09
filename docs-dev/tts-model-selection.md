@@ -140,7 +140,7 @@ Process mode comes from the launched environment and remains fixed. Neither a sa
 | --- | --- |
 | Local mode, valid local binding | `Breeze TTS 2 (local)` |
 | Local mode, no supported local model | `None active (local mode; no supported model installed)` |
-| Remote mode, valid remote binding | `FireRedTTS3 (audio.cpp)` or `AuK (SGL-Omni)` |
+| Remote mode, valid remote binding | `FireRedTTS3 (audio.cpp server)` or `AuK (SGL-Omni server)` |
 | Remote server unreachable or timed out | `None active (remote mode; server unreachable)` |
 | Remote server reachable, model/entry choice required | `None active (remote mode; requires selection)` |
 | Remote server reachable, selected entry unavailable | `None active (remote mode; selected entry unavailable)` |

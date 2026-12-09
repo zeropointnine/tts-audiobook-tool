@@ -204,7 +204,7 @@ def test_tts_model_heading_detail_adds_sgl_omni_model_id(monkeypatch):
 
     result = MenuStatus.make_tts_text(make_state(TtsModelType.require_by_id("higgs_v3_sglomni")), include_server_id=True)
 
-    assert text_util.strip_ansi_codes(result) == "Higgs Audio V3 (SGL-Omni) server model id: bosonai/higgs-audio-v3"
+    assert text_util.strip_ansi_codes(result) == "Higgs Audio V3 (SGL-Omni server) server model id: bosonai/higgs-audio-v3"
 
 
 def test_tts_model_heading_detail_adds_offline_for_sgl_omni_without_model_id(monkeypatch):
@@ -269,4 +269,4 @@ def test_tts_model_heading_reads_cached_selection_without_polling(monkeypatch):
 
     result = MenuStatus.make_tts_text(make_state(TtsModelType.require_by_id("moss_delay_sglomni")), include_server_id=True)
 
-    assert text_util.strip_ansi_codes(result) == "MOSS-TTS Delay (SGL-Omni) server model id: served/moss-delay"
+    assert text_util.strip_ansi_codes(result) == "MOSS-TTS Delay (SGL-Omni server) server model id: served/moss-delay"

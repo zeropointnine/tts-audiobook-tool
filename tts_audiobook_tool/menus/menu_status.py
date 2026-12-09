@@ -395,7 +395,8 @@ def _make_server_tts_text(state: State) -> str:
     if base_url:
         path = "/v1/models?include_session_options=true" if backend_kind is TtsBackendKind.AUDIO_CPP else "/v1/models"
         backend = text_util.make_terminal_hyperlink(f"{base_url}{path}", backend)
-    qualifiers = [backend]
+    # The qualifier sits outside the hyperlink escape, so the link text stays the backend label.
+    qualifiers = [f"{backend} server"]
     # Residency is cached and separate from binding; formatting adds no request.
     if backend_kind is TtsBackendKind.AUDIO_CPP:
         loaded_entry = next((entry for entry in snapshot.models
