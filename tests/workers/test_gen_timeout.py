@@ -63,6 +63,41 @@ def test_make_gen_timeout_message_cites_the_cap_value() -> None:
     assert "180s" in message
 
 
+def test_timeout_dumps_worker_stacks(tmp_path, capsys) -> None:
+    """A GEN_TIMEOUT expiry snapshots every thread's stacks before the reset.
+
+    The wedged call never returns to log anything, so the stacks file is the
+    only record of where the worker was stuck. (The autouse conftest fixture
+    redirects ``WORKER_STACK_LOG_PATH`` into ``tmp_path``.)
+    """
+    events: list[GenerationTimedOut] = []
+    stack_path = tmp_path / "worker-stacks.log"
+
+    with GenerationEvents.using_sink(events.append):
+        with gen_timeout_scope(timeout_seconds=0.2) as guard:
+            time.sleep(0.6)
+
+    assert guard.did_time_out
+    assert events == [GenerationTimedOut(timeout_seconds=0.2)]
+    content = stack_path.read_text(encoding="utf-8")
+    assert "[gen] inference timeout after 0.2s" in content
+    # The dump covers every thread, including the one blocked in this test.
+    assert "test_gen_timeout.py" in content
+    # The timeout feedback points at the snapshot for discoverability.
+    assert "Worker stacks saved to" in capsys.readouterr().out
+
+
+def test_stack_dump_marks_remote_timeouts(tmp_path, monkeypatch) -> None:
+    """The remote (SGL-Omni) wording is tagged in the dump header."""
+    stack_path = tmp_path / "remote-stacks.log"
+    monkeypatch.setattr(gen_timeout_util, "WORKER_STACK_LOG_PATH", str(stack_path))
+
+    assert gen_timeout_util.dump_worker_stacks_on_timeout(330.0, is_remote=True)
+
+    content = stack_path.read_text(encoding="utf-8")
+    assert "[gen] inference timeout after 330s (remote)" in content
+
+
 def test_sgl_timeout_uses_remote_wording_and_backend_deadline(
     monkeypatch,
     capsys,

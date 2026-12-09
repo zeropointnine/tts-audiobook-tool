@@ -4,6 +4,7 @@ TODO: consider making this a config file proper
 """
 
 import os
+import tempfile
 
 from tts_audiobook_tool.app_types import HighShelfEq, SegmentationStrategy
 from tts_audiobook_tool.constants import MAX_WORDS_PER_SEGMENT_MAX
@@ -53,6 +54,14 @@ GEN_TIMEOUT = 180
 # SGL-Omni already has a 300s HTTP read timeout. Keep this outer wall-clock
 # watchdog slightly more generous as a last-resort client-worker backstop.
 SGL_OMNI_GEN_TIMEOUT = 330
+
+# Worker diagnostics stack log. Appended by the STT watchdog (model_worker) and
+# by the TTS generation-timeout watchdog (gen_timeout_util), so a stalled
+# inference leaves a Python-stack snapshot behind even when no exception is
+# raised. Shared path; entries are tagged ([stt]/[gen]) by their writer.
+WORKER_STACK_LOG_PATH = os.path.join(
+    tempfile.gettempdir(), "tts-audiobook-tool-worker-stacks.log"
+)
 
 # Max words per text chunk, applied to the source text in "STT flow"
 MAX_WORDS_PER_SEGMENT_STT = 40

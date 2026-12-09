@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from no_ffmpeg_guard import NoFfmpegGuard
+from tts_audiobook_tool import gen_timeout_util
 from tts_audiobook_tool.app_support import app_paths
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.tts import Tts
@@ -76,6 +77,21 @@ def initialize_app_logger():
     if getattr(L, "logger", None) is None:
         L.logger = logging.getLogger("tests")
     yield
+
+
+@pytest.fixture(autouse=True)
+def redirect_worker_stack_log(tmp_path, monkeypatch):
+    """Keep test runs from writing stack dumps into the real worker stacks log.
+
+    The GEN_TIMEOUT watchdog snapshots thread stacks to
+    ``WORKER_STACK_LOG_PATH`` when a generation step times out; tests that
+    trigger that path must not pollute the user's diagnostic file.
+    """
+    monkeypatch.setattr(
+        gen_timeout_util,
+        "WORKER_STACK_LOG_PATH",
+        str(tmp_path / "worker-stacks.log"),
+    )
 
 
 @pytest.fixture(autouse=True)

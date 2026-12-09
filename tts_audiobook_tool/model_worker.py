@@ -8,7 +8,6 @@ import os
 import queue
 import signal
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -19,6 +18,7 @@ from multiprocessing.context import BaseContext
 from typing import Any, Callable, TextIO
 
 from tts_audiobook_tool import text_util
+from tts_audiobook_tool.constants_config import WORKER_STACK_LOG_PATH
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.text_ops.language_util import normalize_language_code
 from tts_audiobook_tool.model_worker_protocol import (
@@ -77,9 +77,6 @@ MODEL_CATALOG_MISMATCH_ERROR = (
     "TTS model catalog (model_catalog.toml) differs between the application and "
     "worker; restart the application to reload it. This catalog is shared by "
     "local and remote TTS. A hard reset only restarts the worker."
-)
-STT_WORKER_STACK_LOG_PATH = os.path.join(
-    tempfile.gettempdir(), "tts-audiobook-tool-worker-stacks.log"
 )
 
 # Preview inferences completed in this worker process. Lives only in the worker
@@ -1050,7 +1047,7 @@ def _model_worker_main(
                     # log identifies the exact stage; this file preserves the
                     # call stack even when no Python exception is raised.
                     try:
-                        stack_log = open(STT_WORKER_STACK_LOG_PATH, "a", encoding="utf-8")
+                        stack_log = open(WORKER_STACK_LOG_PATH, "a", encoding="utf-8")
                     except OSError as exception:
                         L.w(f"[stt] stack capture unavailable: {exception}")
                         stack_log = None
@@ -2065,7 +2062,7 @@ class ModelWorker:
                         "[stt watchdog] %.0fs diagnostic threshold reached: "
                         "operation=%s; check %s for a worker stack snapshot",
                         STT_DIAGNOSTIC_THRESHOLD_SECONDS,
-                        operation_id, STT_WORKER_STACK_LOG_PATH,
+                        operation_id, WORKER_STACK_LOG_PATH,
                     )
                     diagnostic_threshold_logged = True
                 if cancel_check is not None and time.monotonic() >= next_stt_heartbeat_at:

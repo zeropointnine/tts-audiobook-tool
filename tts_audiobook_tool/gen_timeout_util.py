@@ -14,10 +14,12 @@ on at least one system.
 
 Because the loops run inside the model worker process, a call that never
 returns would block detection on the calling thread. The watchdog therefore
-runs on a helper thread: on expiry it reports the timeout to the worker
-console (relayed to the main process log/transcript) and emits a structured
-``GenerationTimedOut`` event through the active ``GenerationEvents`` sink,
-which the main process answers by hard-resetting the worker.
+runs on a helper thread: on expiry it snapshots every thread's stack to the
+worker stack log (best-effort; see ``dump_worker_stacks_on_timeout``), reports
+the timeout to the worker console (relayed to the main process log/transcript)
+and emits a structured ``GenerationTimedOut`` event through the active
+``GenerationEvents`` sink, which the main process answers by hard-resetting
+the worker.
 
 The watchdog deliberately takes no notice of interrupt/cancel state: a
 pending cancellation is only observable at loop boundaries, between calls,
@@ -33,7 +35,10 @@ exemption for themselves.
 from __future__ import annotations
 
 import contextvars
+import faulthandler
+import os
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterator
@@ -68,6 +73,39 @@ def make_gen_timeout_message(
     return f"TTS inference exceeded GEN_TIMEOUT ({timeout_seconds:g}s)"
 
 
+def dump_worker_stacks_on_timeout(
+    timeout_seconds: float,
+    *,
+    is_remote: bool = False,
+) -> bool:
+    """Append every thread's Python stack to the worker stack log.
+
+    The STT watchdog does the equivalent before its parent reaps a stalled
+    transcription (see ``model_worker``); this covers the TTS generation
+    watchdog, where the inference call never returns and no other diagnostic
+    can show where it was stuck. Returns whether the snapshot was written.
+
+    Best-effort and never raises: the dump runs on the watchdog thread right
+    before the ``GenerationTimedOut`` event is emitted (the parent
+    hard-resets the worker on that event), so a diagnostic failure must not
+    delay or block the timeout handling.
+    """
+    try:
+        with open(WORKER_STACK_LOG_PATH, "a", encoding="utf-8") as stack_log:
+            stack_log.write(
+                f"\n[gen] inference timeout after {timeout_seconds:g}s"
+                + (" (remote)" if is_remote else "")
+                + f" at {time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()};"
+                " stacks follow\n"
+            )
+            stack_log.flush()
+            faulthandler.dump_traceback(file=stack_log, all_threads=True)
+            stack_log.flush()
+        return True
+    except Exception:
+        return False
+
+
 @contextmanager
 def gen_timeout_scope(
     timeout_seconds: float | None = None,
@@ -99,6 +137,11 @@ def gen_timeout_scope(
         printt(
             f"{COL_ERROR}{make_gen_timeout_message(timeout, is_remote=is_remote)}"
         )
+        # Snapshot every thread's stack before the parent stops the worker:
+        # the stacks show where the wedged call was stuck, which the worker
+        # log and transcript cannot (the call never returns to log anything).
+        if dump_worker_stacks_on_timeout(timeout, is_remote=is_remote):
+            printt(f"Worker stacks saved to {WORKER_STACK_LOG_PATH}")
         emit_context.run(
             GenerationEvents.emit,
             GenerationTimedOut(timeout_seconds=timeout, is_remote=is_remote),

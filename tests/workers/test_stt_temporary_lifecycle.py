@@ -179,7 +179,7 @@ def worker_loop(monkeypatch, tmp_path):
     monkeypatch.setattr(Tts, "init_local_model_type", staticmethod(lambda: None))
     monkeypatch.setattr(FfmpegLibMonitor, "check", lambda *args: None)
     monkeypatch.setattr(app_memory, "gc_ram_vram", lambda: None)
-    monkeypatch.setattr(worker_module, "STT_WORKER_STACK_LOG_PATH", str(tmp_path / "stt-stacks.log"))
+    monkeypatch.setattr(worker_module, "WORKER_STACK_LOG_PATH", str(tmp_path / "stt-stacks.log"))
     monkeypatch.setattr(worker_module.faulthandler, "dump_traceback_later", lambda *args, **kwargs: None)
     monkeypatch.setattr(worker_module.faulthandler, "cancel_dump_traceback_later", lambda: None)
     monkeypatch.setattr(Stt, "_variant", SttVariant.DISABLED)

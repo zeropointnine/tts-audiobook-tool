@@ -313,7 +313,7 @@ def test_stt_diagnostic_threshold_logs_stack_location(monkeypatch, caplog) -> No
         finally:
             ModelWorker._active_operation_id = None
     assert "[stt watchdog] 45s diagnostic threshold reached" in caplog.text
-    assert model_worker_module.STT_WORKER_STACK_LOG_PATH in caplog.text
+    assert model_worker_module.WORKER_STACK_LOG_PATH in caplog.text
 
 
 def test_sigterm_exits_worker_gracefully() -> None:

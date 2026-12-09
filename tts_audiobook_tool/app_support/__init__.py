@@ -13,6 +13,10 @@ while the more domain-specific support code lives in dedicated submodules.
 import logging
 import os
 import random
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from tts_audiobook_tool.app_support import app_memory
 from tts_audiobook_tool.app_types import ModelWarmUpResult
@@ -127,7 +131,15 @@ def make_memory_string(base_color=COL_DIM, accent_color=COL_ACCENT, always_one_d
     return f"{base_color}, ".join(parts)
 
 
-def log_unload_memory_snapshot(label: str) -> None:
+def make_memory_snapshot_string(*, detailed_stats: bool = False) -> str:
+    """One " | "-joined memory snapshot: PyTorch CUDA allocator stats plus
+    this process's total GPU memory via NVML.
+
+    Best-effort by design: each section reports its own failure inline (eg
+    ``torch_cuda_unavailable``) instead of raising, so callers on any machine
+    get a usable line. ``detailed_stats`` adds the fragmentation-oriented
+    allocator counters (the unload snapshot's full format).
+    """
     parts: list[str] = []
 
     import torch
@@ -145,25 +157,26 @@ def log_unload_memory_snapshot(label: str) -> None:
                 f"torch_max_reserved={make_gb_string(max_reserved)}",
             ])
 
-            stats = torch.cuda.memory_stats()
+            if detailed_stats:
+                stats = torch.cuda.memory_stats()
 
-            def add_stat_bytes(label_text: str, stat_key: str) -> None:
-                value = stats.get(stat_key)
-                if value is not None:
-                    parts.append(f"{label_text}={make_gb_string(int(value))}")
+                def add_stat_bytes(label_text: str, stat_key: str) -> None:
+                    value = stats.get(stat_key)
+                    if value is not None:
+                        parts.append(f"{label_text}={make_gb_string(int(value))}")
 
-            def add_stat_int(label_text: str, stat_key: str) -> None:
-                value = stats.get(stat_key)
-                if value is not None:
-                    parts.append(f"{label_text}={int(value)}")
+                def add_stat_int(label_text: str, stat_key: str) -> None:
+                    value = stats.get(stat_key)
+                    if value is not None:
+                        parts.append(f"{label_text}={int(value)}")
 
-            add_stat_bytes("active_bytes", "active_bytes.all.current")
-            add_stat_bytes("inactive_split_bytes", "inactive_split_bytes.all.current")
-            add_stat_bytes("requested_bytes", "requested_bytes.all.current")
-            add_stat_bytes("allocated_bytes", "allocated_bytes.all.current")
-            add_stat_bytes("reserved_bytes", "reserved_bytes.all.current")
-            add_stat_int("active_blocks", "active.all.current")
-            add_stat_int("segment_count", "segment.all.current")
+                add_stat_bytes("active_bytes", "active_bytes.all.current")
+                add_stat_bytes("inactive_split_bytes", "inactive_split_bytes.all.current")
+                add_stat_bytes("requested_bytes", "requested_bytes.all.current")
+                add_stat_bytes("allocated_bytes", "allocated_bytes.all.current")
+                add_stat_bytes("reserved_bytes", "reserved_bytes.all.current")
+                add_stat_int("active_blocks", "active.all.current")
+                add_stat_int("segment_count", "segment.all.current")
         except Exception as e:
             parts.append(f"torch_cuda_error={e}")
     else:
@@ -203,7 +216,50 @@ def log_unload_memory_snapshot(label: str) -> None:
     except Exception as e:
         parts.append(f"nvml_error={e}")
 
-    L.i(f"Unload memory snapshot [{label}] | " + " | ".join(parts))
+    return " | ".join(parts)
+
+
+def log_unload_memory_snapshot(label: str) -> None:
+    L.i(f"Unload memory snapshot [{label}] | {make_memory_snapshot_string(detailed_stats=True)}")
+
+
+# Interval of the periodic VRAM snapshots taken around generation batches.
+VRAM_SAMPLE_INTERVAL_SECONDS = 10.0
+
+
+@contextmanager
+def vram_sample_scope(
+    label: str,
+    interval_seconds: float = VRAM_SAMPLE_INTERVAL_SECONDS,
+) -> Iterator[None]:
+    """Log a memory snapshot every ``interval_seconds`` while the block runs.
+
+    The sampler is a daemon thread, so it keeps reporting while the thread it
+    guards is stuck: a wedged inference still leaves a VRAM timeline in the
+    worker log up to the moment the worker is reset. The generation loop wraps
+    each batch in one (see ``GenerateUtil``), so a wedge or slowdown can be
+    correlated with the memory headroom at the time. Best-effort: any failure
+    inside the sampler stops sampling quietly instead of interfering with the
+    guarded work.
+    """
+    stop = threading.Event()
+    started_at = time.monotonic()
+
+    def sample() -> None:
+        try:
+            while not stop.wait(interval_seconds):
+                elapsed = time.monotonic() - started_at
+                L.i(f"[vram] {label} +{elapsed:.0f}s | {make_memory_snapshot_string()}")
+        except Exception:
+            pass  # diagnostics must never interfere with the guarded work
+
+    thread = threading.Thread(target=sample, name="vram-sampler", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
 
 
 def print_warm_up_result_stop(result: ModelWarmUpResult) -> None:

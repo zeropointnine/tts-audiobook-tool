@@ -318,9 +318,15 @@ class GenerateUtil:
                 show_divider=True,
             )
 
-            # Generate and validate
+            # Generate and validate. The VRAM sampler keeps logging snapshots
+            # while the batch runs -- and while a wedged call is stuck in it --
+            # so a timeout or slowdown can be correlated with the memory
+            # headroom at the time (worker log: "[vram]" lines).
             gen_start_time = time.time()
-            with gen_timeout_tracker.scope() as gen_timeout_guard:
+            with app_support.vram_sample_scope(
+                f"gen batch {num_processed + 1}/{len(sorted_indices)} "
+                f"({len(indices)} prompts)"
+            ), gen_timeout_tracker.scope() as gen_timeout_guard:
                 results = GenerateUtil.generate_and_validate_batch(
                     state=state,
                     indices=indices,

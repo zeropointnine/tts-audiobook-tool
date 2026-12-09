@@ -868,12 +868,14 @@ If you still need to reclaim more VRAM:
 
 ### Inference speeds, expectations
 
-Listed below are some anecdotal TTS inference speeds (for locally hosted models only). The app adopts each respective model's reference implementation logic as much as possible. Note how CUDA inference speeds on Linux are typically faster than on Windows, sometimes dramatically so.
+Listed below are some anecdotal TTS inference speeds measured on my own hardware (locally hosted models only).
+
+The app adopts each respective model's reference implementation logic as much as possible. Note how CUDA inference speeds on Linux are typically faster than on Windows, sometimes dramatically so.
 
 | TTS Model               | Setup                | Speed           | Notes                       |
 | ----------------------- | -------------------- | --------------- | --------------------------- |
 | Breeze TTS 2            | GTX 3080 Ti, Linux   | ~100% realtime  | batch size=1
-| Breeze TTS 2            | GTX 3080 Ti, Linux   | 600% realtime   | batch size=10
+| Breeze TTS 2            | GTX 3080 Ti, Linux   | 1000% realtime   | batch size=20
 | Chatterbox Multilingual | GTX 3080 Ti, Linux   | 250% realtime   |
 | Chatterbox Multilingual | Macbook Pro M1 (MPS) | 20-35% realtime |
 | Chatterbox Turbo        | GTX 3080 Ti, Linux   | 500%+ realtime  |
