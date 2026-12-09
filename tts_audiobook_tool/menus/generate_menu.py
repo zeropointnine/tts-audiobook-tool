@@ -9,7 +9,7 @@ from tts_audiobook_tool import ask
 from tts_audiobook_tool.concat_util import ConcatUtil
 from tts_audiobook_tool.constants_config import *
 from tts_audiobook_tool.constants_hints import *
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.project_support.model_settings import REGISTRY, SettingRef
 from tts_audiobook_tool.project_support.project_util import ProjectUtil
 from tts_audiobook_tool import readiness
@@ -105,16 +105,16 @@ class GenerateMenu:
             show_batch_item = not incompatible and model_type.can_batch() and Tts.can_batch(model_type)
 
             # Batch size
+            items.append(MenuSubheader("Options"))
             if show_batch_item:
                 items.append(
-                    MenuItem(make_batch_size_label, lambda _, __: ask_batch_size(state), superlabel="Options")
+                    MenuItem(make_batch_size_label, lambda _, __: ask_batch_size(state))
                 )
 
             # Tolerance
             items.append(
                 MenuItem(
                     make_tolerance_label, lambda _, __: GenerateMenu.tolerance_menu(state),
-                    superlabel="Options" if not show_batch_item else ""
                 )
             )
 

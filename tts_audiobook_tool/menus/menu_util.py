@@ -32,8 +32,6 @@ class MenuItem:
             data: Any = None,
             sublabel: StringOrMaker | None = None,
             hotkey: str = "",
-            superlabel: StringOrMaker = "",
-            superlabel_no_blank_line: bool = False,
             blank_line_before: bool = False,
     ):
         self.label = label
@@ -41,9 +39,7 @@ class MenuItem:
         # Optional extra text printed on second line
         self.sublabel = sublabel
 
-        # Optional label printed on its own line above the item
-        self.superlabel = superlabel
-        self.superlabel_no_blank_line = superlabel_no_blank_line
+        # Prints a blank line above this item
         self.blank_line_before = blank_line_before
 
         # handler/callback passes the State object and `data`, if any
@@ -54,6 +50,19 @@ class MenuItem:
 
         # The hotkey that will trigger the handler
         self.hotkey = hotkey
+
+
+class MenuSubheader(MenuItem):
+    """A non-selectable menu entry: a dim menu subheader printed above the items that follow.
+
+    A purely visual divider; it carries no handler, data or hotkey, and is never
+    matched as input. `MenuUtil.make_items_list` drops subheaders whose section
+    holds no selectable items, and the renderer prints a blank line above the
+    subheader unless it is the first entry on screen.
+    """
+
+    def __init__(self, label: StringOrMaker):
+        super().__init__(label, handler=lambda *_: None)
 
 # ---
 
@@ -135,7 +144,8 @@ class MenuUtil:
                 if auto_hotkey:
                     hotkey, auto_hotkey = auto_hotkey, ""
                     auto_item = next(
-                        (item for item in MenuUtil.make_items_list(state, items) if item.hotkey == hotkey),
+                        (item for item in MenuUtil.make_items_list(state, items)
+                         if not isinstance(item, MenuSubheader) and item.hotkey == hotkey),
                         None
                     )
                     if auto_item:
@@ -166,15 +176,19 @@ class MenuUtil:
                 left_padding = "  "
 
                 # Print items
+                printed_any = False
                 for item in items_list:
+                    if isinstance(item, MenuSubheader):
+                        header_text = get_string_from(state, item.label)
+                        if not header_text:
+                            continue
+                        if printed_any:
+                            printt()
+                        printt(f"{left_padding}{COL_DIM}{header_text}")
+                        printed_any = True
+                        continue
                     if item.blank_line_before:
                         printt()
-                    if item.superlabel:
-                        superlabel_text = get_string_from(state, item.superlabel)
-                        if superlabel_text:
-                            if not item.superlabel_no_blank_line:
-                                printt()
-                            printt(f"{left_padding}{COL_DIM}{superlabel_text}")
                     s = get_string_from(state, item.label)
                     s = left_padding + make_hotkey_string(item.hotkey.upper()) + " " + s
                     if item.sublabel:
@@ -183,6 +197,7 @@ class MenuUtil:
                         space = ("    " + left_padding) if not sublabel.startswith(" ") else left_padding
                         s += "\n" + COL_DIM + space + sublabel
                     printt(s)
+                    printed_any = True
                 printt()
 
                 # One-time message
@@ -213,9 +228,13 @@ class MenuUtil:
                             on_exit()
                         return
 
-                    # Handle hotkey
+                    # Handle hotkey. Menu subheaders are non-selectable and carry a
+                    # blank hotkey, so they must never match — otherwise empty raw
+                    # input would select a subheader and could exit a one-shot menu.
                     selected_item = None
                     for item in items_list:
+                        if isinstance(item, MenuSubheader):
+                            continue
                         if item.hotkey == hotkey:
                             selected_item = item
                             break
@@ -236,29 +255,73 @@ class MenuUtil:
 
     @staticmethod
     def make_items_list(state: State, items: MenuItemListOrMaker) -> list[MenuItem]:
-        """Resolves the items and validates their hotkeys, auto-assigning them when none are set."""
-        items_list = items if isinstance(items, list) else items(state)
+        """Resolves the items, drops empty sections, and validates or auto-assigns hotkeys.
 
-        is_all_hotkeys = all(item.hotkey for item in items_list)
-        is_no_hotkeys = all(not item.hotkey for item in items_list)
+        Menu subheaders are not selectable: they carry no hotkey and are skipped
+        when assigning sequential hotkeys.
+        """
+        items_list = items if isinstance(items, list) else items(state)
+        items_list = MenuUtil.drop_empty_sections(items_list)
+
+        selectable = [item for item in items_list if not isinstance(item, MenuSubheader)]
+
+        is_all_hotkeys = all(item.hotkey for item in selectable)
+        is_no_hotkeys = all(not item.hotkey for item in selectable)
 
         if not is_all_hotkeys and not is_no_hotkeys:
             raise ValueError("All MenuItems must have hotkeys or no MenuItems must have hotkeys")
 
         if is_no_hotkeys:
             # Assign hotkeys to items
-            items_list = items_list[:MAX_AUTO_HOTKEY_MENU_ITEMS] # Silently clamp
-            for i, item in enumerate(items_list):
+            kept = selectable[:MAX_AUTO_HOTKEY_MENU_ITEMS] # Silently clamp
+            for i, item in enumerate(kept):
                 item.hotkey = HOTKEYS_AUTO[i]
+            if len(kept) < len(selectable):
+                # Drop clamped (past-cap) items by position, so no section is left
+                # with a subheader but no items. Position-based rather than identity-based:
+                # a reused item object appearing before and after the cutoff keeps only
+                # its in-cap copy instead of surviving twice with a duplicate hotkey.
+                result: list[MenuItem] = []
+                selectable_count = 0
+                for entry in items_list:
+                    if isinstance(entry, MenuSubheader):
+                        result.append(entry)
+                        continue
+                    keep = selectable_count < MAX_AUTO_HOTKEY_MENU_ITEMS
+                    selectable_count += 1
+                    if keep:
+                        result.append(entry)
+                items_list = result
+                items_list = MenuUtil.drop_empty_sections(items_list)
         else:
             # Verify no dupes
             hotkeys = set[str]()
-            for item in items_list:
+            for item in selectable:
                 if item.hotkey in hotkeys:
                     raise ValueError(f"Duplicate hotkey {item.hotkey}")
                 hotkeys.add(item.hotkey)
 
         return items_list
+
+    @staticmethod
+    def drop_empty_sections(entries: list[MenuItem]) -> list[MenuItem]:
+        """Drops menu subheaders whose section holds no selectable items.
+
+        A subheader's section is everything after it, up to the next subheader or
+        the end of the list; a subheader with no selectable items in it renders nothing.
+        """
+        result: list[MenuItem] = []
+        section_has_items = False
+        for entry in reversed(entries):
+            if isinstance(entry, MenuSubheader):
+                if section_has_items:
+                    result.append(entry)
+                section_has_items = False
+            else:
+                section_has_items = True
+                result.append(entry)
+        result.reverse()
+        return result
 
     @staticmethod
     def make_breadcrumb_text(state: State) -> str:

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from tts_audiobook_tool import ask
-from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
-from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER, ModelMenuShared
 from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.project import Project
@@ -58,11 +58,11 @@ def test_mixed_destinations_preserve_order_and_exclusively_partition_controls(ba
     model_items = model_menu.make_items(state, definition)
     expected_voice = ["Voice temperature", "Add sample", "Manage samples", "Voice Top-K"]
     assert [item.label for item in voice_items] == expected_voice
-    assert [item.label for item in model_items] == ["Seed", "Model Top-P"]
+    assert [item.label for item in model_items] == [MODEL_ADVANCED_SUBHEADER, "Seed", "Model Top-P"]
     assert {item.label for item in voice_items}.isdisjoint(item.label for item in model_items)
-    # The voice menu carries no divider; the model menu's first knob does.
-    assert all(not item.superlabel for item in voice_items)
-    assert [item.superlabel for item in model_items] == [MODEL_ADVANCED_SUPERLABEL, ""]
+    # The voice menu carries no menu subheader; the model menu's knobs sit under one.
+    assert not any(isinstance(item, MenuSubheader) for item in voice_items)
+    assert [item.label for item in model_items if isinstance(item, MenuSubheader)] == [MODEL_ADVANCED_SUBHEADER]
     assert [item.blank_line_before for item in voice_items] == [True] + [False] * (len(voice_items) - 1)
     assert all(not item.blank_line_before for item in model_items)
     assert sample_calls == [definition.spec.id]
@@ -181,8 +181,12 @@ def test_audio_cpp_instructions_have_no_global_menu_controls(monkeypatch, model_
     assert [item.label for item in voice_items] == ["Samples"]
     assert not voice_items[0].blank_line_before
     items = ModelCatalogMenu.make_items(state, definition)
-    assert len(items) == setting_count
-    assert not any("instructions" in get_string_from(state, item.label).lower() for item in items)
+    # The "Advanced" menu subheader is an entry, not a control: the declared
+    # knobs still number exactly setting_count, under one header.
+    assert [item.label for item in items if isinstance(item, MenuSubheader)] == [MODEL_ADVANCED_SUBHEADER]
+    assert len([item for item in items if not isinstance(item, MenuSubheader)]) == setting_count
+    assert not any("instructions" in get_string_from(state, item.label).lower()
+                   for item in items if not isinstance(item, MenuSubheader))
 
 
 def test_cosyvoice3_mode_item_shows_choice_label_and_saves_via_option_submenu(monkeypatch):
@@ -197,7 +201,8 @@ def test_cosyvoice3_mode_item_shows_choice_label_and_saves_via_option_submenu(mo
                         lambda *_, **__: None)
     state = SimpleNamespace(project=project)
     items = ModelCatalogMenu.make_items(state, definition)
-    labels = [get_string_from(state, item.label) for item in items]
+    # "Mode" is high-level and leads; the knobs follow under the "Advanced" header.
+    labels = [get_string_from(state, item.label) for item in items if not isinstance(item, MenuSubheader)]
     assert labels[0].startswith("Mode ") and "Zero-shot" in labels[0]
     # Per-voice instructions never add a global settings row.
     assert labels[1].startswith("Top-K ")
@@ -221,7 +226,10 @@ def _cosyvoice3_model_labels(project: Project) -> list[str]:
     model_id = "cosyvoice3_audiocpp"
     definition = load_audio_cpp_definitions().models[model_id]
     state = SimpleNamespace(project=project)
-    return [get_string_from(state, item.label) for item in ModelCatalogMenu.make_items(state, definition)]
+    # The "Advanced" menu subheader is not a control; these tests count settings.
+    return [get_string_from(state, item.label)
+            for item in ModelCatalogMenu.make_items(state, definition)
+            if not isinstance(item, MenuSubheader)]
 
 
 @pytest.mark.parametrize("mode", ["zero_shot", "cross_lingual", "instruct"])

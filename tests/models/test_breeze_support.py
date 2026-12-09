@@ -7,8 +7,8 @@ from typing import cast
 import pytest
 
 from tts_audiobook_tool.app_types import DeviceType
-from tts_audiobook_tool.menus.menu_util import get_string_from
-from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+from tts_audiobook_tool.menus.menu_util import MenuSubheader, get_string_from
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER, ModelMenuShared
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.model_settings import REGISTRY
 from tts_audiobook_tool.state import State
@@ -69,7 +69,11 @@ def test_breeze_model_menu_items(monkeypatch, tmp_path):
     monkeypatch.setattr(ModelMenuShared, "menu_wrapper",
                         lambda state, items, **kwargs: captured.update(items=items(state)))
     ModelMenuShared.menu(state)
-    labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"]]
+    # The knobs sit under the "Advanced" menu subheader entry.
+    assert [item.label for item in captured["items"] if isinstance(item, MenuSubheader)] == \
+        [MODEL_ADVANCED_SUBHEADER]
+    labels = [strip_ansi_codes(get_string_from(state, item.label))
+              for item in captured["items"] if not isinstance(item, MenuSubheader)]
     prefixes = ["Temperature", "Top-P", "Top-K", "Repetition penalty", "CFG", "Seed"]
     assert len(labels) == len(prefixes)
     assert all(label.startswith(prefix) for label, prefix in zip(labels, prefixes))

@@ -11,7 +11,7 @@ import pytest
 from tts_audiobook_tool.app_types import FileDialogType
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice, VoiceCrop
-from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.prefs import Prefs
@@ -102,19 +102,20 @@ def test_remote_voice_menu_tracks_selection_on_redraw_and_edit(monkeypatch):
     monkeypatch.setattr(voice_menu_shared.AudioMetaUtil, "get_audio_duration", lambda _: None)
     VoiceMenuShared.menu(state)
     assert captured["subheading"] is None
-    assert "old" in get_string_from(state, captured["items"](state)[0].label)
+    # Index 0 is the non-selectable "Voice list" menu subheader
+    assert "old" in get_string_from(state, captured["items"](state)[1].label)
 
     state.project.tts_model_type = "breeze_tts_2_audiocpp"
     state.project.set_model_setting("breeze_tts_2_audiocpp", "file_name", ["new.flac"])
     items = captured["items"](state)
-    label = get_string_from(state, items[0].label)
+    label = get_string_from(state, items[1].label)
     assert "new" in label and "old" not in label
     calls = []
     monkeypatch.setattr(voice_menu_shared.Project, "save", lambda _: "")
     monkeypatch.setattr(VoiceMenuShared, "voice_sample_submenu",
                         lambda current, model, index, _on_clear, **_kwargs: calls.append((model.id, index)))
-    items[1].handler(state, items[1])  # Add: a default voice, then its submenu
-    items[0].handler(state, items[0])
+    items[2].handler(state, items[2])  # Add: a default voice, then its submenu
+    items[1].handler(state, items[1])
     assert calls == [("breeze_tts_2_audiocpp", 1), ("breeze_tts_2_audiocpp", 0)]
     assert state.project.voice_references[1] == Voice()
     state.project.tts_model_type = "none"
@@ -135,7 +136,8 @@ def test_transcript_editing_is_available_without_changing_transcripts(monkeypatc
     menus = capture_menus(monkeypatch)
     monkeypatch.setattr(voice_menu_shared.AudioMetaUtil, "get_audio_duration", lambda _: None)
     items = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())
-    for item in items[:voice_count]:
+    # Skip the leading "Voice list" menu subheader; each voice opens its submenu
+    for item in [item for item in items if not isinstance(item, MenuSubheader)][:voice_count]:
         item.handler(state, item)  # opens that sample's submenu
         labels = [get_string_from(state, sub.label) for sub in menus[-1]["items"](state)]
         assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
@@ -156,7 +158,8 @@ def test_remote_transcript_editing_is_available_on_redraw(monkeypatch):
         "omnivoice_audiocpp", "chatterbox_audiocpp", "zonos2_sglomni", "higgs_v3_sglomni",
     ]:
         project.tts_model_type = model_id
-        voice_item = make_main_items(state)[0]
+        # The first selectable entry is Voice 1; index 0 is the menu subheader
+        voice_item = make_main_items(state)[1]
         voice_item.handler(state, voice_item)
         labels = [get_string_from(state, item.label) for item in menus[-1]["items"](state)]
         assert any(label.startswith(voice_menu_shared.LABEL_EDIT_VOICE_TRANSCRIPT) for label in labels)
@@ -196,11 +199,12 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     VoiceMenuShared.menu_wrapper(state, make_items, subheading=lambda _: "Sample guidance")
     main = menus[0]
     items = main["items"](state)
-    # A new project has one sample-less voice, then Add.
-    assert get_string_from(state, items[0].label).startswith("Voice 1: ")
-    assert get_string_from(state, items[1].label) == voice_menu_shared.LABEL_ADD_VOICE_SAMPLE
+    # Index 0 is the "Voice list" menu subheader; a new project has one
+    # sample-less voice, then Add.
+    assert get_string_from(state, items[1].label).startswith("Voice 1: ")
+    assert get_string_from(state, items[2].label) == voice_menu_shared.LABEL_ADD_VOICE_SAMPLE
     assert get_string_from(state, main["subheading"]) == "Sample guidance"
-    assert items[0].handler(state, items[0]) is False  # opens the voice's submenu; the menu stays
+    assert items[1].handler(state, items[1]) is False  # opens the voice's submenu; the menu stays
     sub_items = menus[-1]["items"](state)
     set_item = next(
         item for item in sub_items
@@ -213,18 +217,18 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     set_item.handler(state, set_item)
     assert events == ["before", "set 0", "after"]
     items = main["items"](state)
-    label = get_string_from(state, items[0].label)
+    label = get_string_from(state, items[1].label)
     assert "Voice 1:" in label and "new" in label and "(1.2s)" in label
-    assert items[0].data == 0
+    assert items[1].data == 0
     # The trim and transcript items appear once a sample is set.
     labels = [get_string_from(state, item.label) for item in menus[-1]["items"](state)]
     assert any(label.startswith(voice_menu_shared.LABEL_CROP_VOICE_SAMPLE) for label in labels)
     remove = find_item(state, menus[-1]["items"](state), voice_menu_shared.LABEL_RESET_VOICE_SAMPLE)
     assert remove.handler(state, remove) is True  # exits the voice submenu, not Voice clone
     # The only voice was reset: one default voice, Add, Voice/line editor
-    # and auto-assign.
+    # and auto-assign (plus the "Voice list" menu subheader).
     assert state.project.voice_references == [Voice()]
-    assert len(main["items"](state)) == 4
+    assert len(main["items"](state)) == 5
     assert events == ["before", "set 0", "after", "remove", "clear"]
     # Removing a voice that has no sample must not unload a model again.
     assert remove.handler(state, remove) is True
@@ -262,7 +266,9 @@ def test_voice_list_pages_through_more_voices_with_add_on_last_page(monkeypatch)
         return [strip_ansi_codes(get_string_from(state, item.label)) for item in items]
 
     items = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())
-    assert [label.split(":")[0] for label in labels(items)] == ["Voice 1", "Voice 2", "More voices... (3)"]
+    # The first page is led by the "Voice list" menu subheader
+    assert [label.split(":")[0] for label in labels(items)] == [
+        voice_menu_shared.SUBHEADER_VOICE_LIST, "Voice 1", "Voice 2", "More voices... (3)"]
     items[-1].handler(state, items[-1])
     page_2 = menus[-1]["items"](state)
     assert [label.split(":")[0] for label in labels(page_2)] == ["Voice 3", "Voice 4", "More voices... (1)"]
@@ -284,7 +290,9 @@ def test_voice_rows_show_line_counts_only_with_multiple_voices(monkeypatch, voic
     ]
     state = cast(State, SimpleNamespace(project=project))
     items = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())
-    labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in items[:voice_count]]
+    # Skip the leading "Voice list" menu subheader when reading the voice rows
+    labels = [strip_ansi_codes(get_string_from(state, item.label))
+              for item in [item for item in items if not isinstance(item, MenuSubheader)][:voice_count]]
     if voice_count == 1:
         assert "line" not in labels[0]
     else:
@@ -374,7 +382,8 @@ def test_later_voice_page_closes_when_removals_empty_it(monkeypatch):
     items[-1].handler(state, items[-1])
     voice_3 = menus[-1]["items"](state)[0]
     assert voice_3.handler(state, voice_3) is True  # Voice 3 removed: page 2 is empty
-    assert items[0].handler(state, items[0]) is False  # The first page never closes this way
+    # Index 0 of the first page is the menu subheader; Voice 1 never closes it
+    assert items[1].handler(state, items[1]) is False  # The first page never closes this way
 
 
 @pytest.mark.parametrize("selection", ["", "missing.flac"])
@@ -424,7 +433,8 @@ def test_voice_menu_canceled_actions_keep_samples_and_clear_callback(monkeypatch
         on_set_callback=lambda: events.append("after"),
         on_clear_callback=lambda: events.append("clear"),
     )
-    items[0].handler(state, items[0])
+    # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+    items[1].handler(state, items[1])
     sub_items = menus[-1]["items"](state)
     set_item = next(
         item for item in sub_items
@@ -494,14 +504,18 @@ def test_voice_sample_items_list_each_sample(monkeypatch, voice_count):
 
     items = VoiceMenuShared.make_voice_sample_items(state, TtsModelType.require_by_id("mira_local"))
 
-    for index, item in enumerate(items[:voice_count]):
+    # The voice list is led by a single non-selectable "Voice list" section
+    # header entry; the voice rows follow it as ordinary items.
+    assert isinstance(items[0], MenuSubheader)
+    assert items[0].label == voice_menu_shared.SUBHEADER_VOICE_LIST
+    assert [item for item in items if isinstance(item, MenuSubheader)] == [items[0]]
+    for index, item in enumerate(items[1:1 + voice_count]):
         label = get_string_from(state, item.label)
         assert f"Voice {index + 1}:" in label and f"voice-{index}.flac" in label
         assert "\n" not in label
         assert item.data == index
-        assert item.superlabel == (voice_menu_shared.LABEL_VOICE_SAMPLES_SUPERLABEL if index == 0 else "")
         assert item.sublabel is None
-    assert get_string_from(state, items[voice_count].label).startswith(voice_menu_shared.LABEL_ADD_VOICE_SAMPLE)
+    assert get_string_from(state, items[1 + voice_count].label).startswith(voice_menu_shared.LABEL_ADD_VOICE_SAMPLE)
 
 
 @pytest.mark.parametrize("model_id", ["omnivoice_local", "echo_tts_audiocpp", "omnivoice_audiocpp"])
@@ -519,7 +533,8 @@ def test_voice_sample_items_mark_only_long_samples_with_one_footnote(monkeypatch
 
     m = voice_menu_shared
     marker = f"{m.COL_ERROR}*{m.COL_DIM}"
-    labels = [get_string_from(state, item.label) for item in items[:3]]
+    # Index 0 is the "Voice list" menu subheader; the three voice rows follow
+    labels = [get_string_from(state, item.label) for item in items[1:4]]
     # Each row is followed by its line count (there's more than one voice)
     assert f"(15.1s{marker}){m.COL_DEFAULT} " in labels[0]
     assert f"(14.6s){m.COL_DEFAULT} " in labels[1]
@@ -536,7 +551,8 @@ def test_voice_sample_duration_warning_uses_unrounded_duration(monkeypatch, dura
     monkeypatch.setattr(voice_menu_shared.AudioMetaUtil, "get_audio_duration", lambda _: duration)
 
     label, is_long = VoiceMenuShared.make_voice_sample_item_label(project, project.get_tts_model_type(), 0)
-    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[0]
+    # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[1]
 
     assert is_long == warned
     assert item.sublabel is None
@@ -578,7 +594,8 @@ def test_voice_sample_item_reports_cropped_duration(tmp_path, monkeypatch):
         lambda path: durations[Path(path).name],
     )
 
-    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[0]
+    # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[1]
     label = get_string_from(state, item.label)
 
     assert "(trimmed, 9.9s)" in label
@@ -598,7 +615,8 @@ def test_voice_sample_item_falls_back_when_cropped_file_missing(tmp_path, monkey
         lambda path: durations[Path(path).name],
     )
 
-    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[0]
+    # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[1]
     label = get_string_from(state, item.label)
 
     assert f"(trimmed, 11.2s{voice_menu_shared.COL_ERROR}*{voice_menu_shared.COL_DIM})" in label
@@ -613,7 +631,8 @@ def test_voice_samples_without_duration_recommendation_have_no_warning(monkeypat
     state = cast(State, SimpleNamespace(project=project))
     monkeypatch.setattr(voice_menu_shared.AudioMetaUtil, "get_audio_duration", lambda _: 120.0)
 
-    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[0]
+    # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+    item = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())[1]
     label = get_string_from(state, item.label)
 
     assert "Voice 1:" in label
@@ -717,7 +736,8 @@ def test_voice_menu_duration_warning_tracks_current_model_on_redraw(monkeypatch)
     for model_id, warned in [("echo_tts_audiocpp", True), ("fish_s2_sglomni", False),
                               ("auk_sglomni", True), ("chatterbox_audiocpp", False)]:
         project.tts_model_type = model_id
-        label = get_string_from(state, captured["items"](state)[0].label)
+        # Index 0 is the "Voice list" menu subheader; index 1 is the voice's row
+        label = get_string_from(state, captured["items"](state)[1].label)
         assert (f"{voice_menu_shared.COL_ERROR}*" in label) == warned
 
 
@@ -737,20 +757,25 @@ def test_voice_items_end_with_selection_items(
     items = [*VoiceMenuShared.make_voice_sample_items(state, mira),
              *VoiceMenuShared.make_voice_selection_items(state, mira)]
 
-    assert len(items) == expected_item_count
+    # The voice list is led by a non-selectable "Voice list" menu subheader;
+    # the selectable items it precedes are the expected_item_count below.
+    assert isinstance(items[0], MenuSubheader)
+    assert items[0].label == voice_menu_shared.SUBHEADER_VOICE_LIST
+    assert len(items) == expected_item_count + 1
     labels = [get_string_from(state, item.label) for item in items]
     # No samples still means one (sample-less) voice, which has nothing to clear
     expected = [voice_menu_shared.LABEL_ADD_VOICE_SAMPLE]
     if voice_count:
         expected.append(voice_menu_shared.LABEL_CLEAR_VOICES)
     voice_count = max(voice_count, 1)
-    for index, label in enumerate(labels[:voice_count]):
+    # The voice rows follow the menu subheader at index 0
+    for index, label in enumerate(labels[1:1 + voice_count]):
         assert f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} {index + 1}: " in label
     assert items[-2].blank_line_before
     expected.append(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
     expected.append(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)
-    assert len(labels[voice_count:]) == len(expected)
-    assert all(label.startswith(prefix) for label, prefix in zip(labels[voice_count:], expected))
+    assert len(labels[1 + voice_count:]) == len(expected)
+    assert all(label.startswith(prefix) for label, prefix in zip(labels[1 + voice_count:], expected))
     assert not any(label.startswith("Add/remove") for label in labels)
 
 

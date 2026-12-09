@@ -10,7 +10,7 @@ from tts_audiobook_tool.text_ops.epub_format_reapply import reapply_epub_formatt
 from tts_audiobook_tool.text_ops.epub_images import replace_project_images
 from tts_audiobook_tool.text_ops.whitelist import Whitelist
 from tts_audiobook_tool.menus.epub_menu_util import EpubMenuUtil
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
@@ -89,7 +89,7 @@ class TextMenu:
                 MenuItem(
                     make_segmentation_settings_label,
                     lambda _, __: TextMenu.segmentation_settings_menu(state),
-                    superlabel=" ", superlabel_no_blank_line=True
+                    blank_line_before=True,
                 )
             )
 
@@ -98,15 +98,15 @@ class TextMenu:
                 items.append(
                     MenuItem(
                         "View/edit text lines", lambda _, __: TextMenu.edit_text(state),
-                        superlabel=" ", superlabel_no_blank_line=True
+                        blank_line_before=True,
                     ),
                 )
 
+                items.append(MenuSubheader("Other"))
                 items.append(
                     MenuItem(
                         TextMenu.make_book_title_label,
                         lambda _, __: TextMenu.edit_book_title(state),
-                        superlabel="Other"
                     )
                 )
                 if TextMenu.is_epub_project(state.project):

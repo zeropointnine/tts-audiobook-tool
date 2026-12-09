@@ -9,7 +9,7 @@ from tts_audiobook_tool.app_types.model_target import ModelTarget, looks_like_lo
 from tts_audiobook_tool.app_support import hints
 from tts_audiobook_tool.app_types import FileDialogType, Hint
 from tts_audiobook_tool.constants_hints import *
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuItemListOrMaker, MenuUtil, StringOrMaker, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuItemListOrMaker, MenuUtil, MenuSubheader, StringOrMaker, get_string_from
 from tts_audiobook_tool.model_worker import ModelWorker
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.model_settings import SettingRef
@@ -27,7 +27,7 @@ from tts_audiobook_tool.util import *
 
 # Header printed above the less important "knob" settings in Model menus
 # (see ModelMenuShared.make_grouped_items).
-MODEL_ADVANCED_SUPERLABEL = "Advanced"
+MODEL_ADVANCED_SUBHEADER = "Advanced"
 
 
 @dataclass(frozen=True)
@@ -143,10 +143,10 @@ class ModelMenuShared:
             settings = ModelCatalogMenu.make_items(state, definition)
         else:
             settings = []
-        if items and settings:
-            # One blank line separates the picker from the settings; when the first
-            # setting carries the divider, its own blank line is already suppressed
-            # (make_grouped_items), so this stays the only separator.
+        if items and settings and not isinstance(settings[0], MenuSubheader):
+            # One blank line separates the picker from the settings; when the
+            # first setting is the "Advanced" subheader, the renderer's own
+            # blank line above it already provides the separator.
             settings[0].blank_line_before = True
         return items + settings
 
@@ -163,23 +163,21 @@ class ModelMenuShared:
 
     @staticmethod
     def make_grouped_items(high_level: list[MenuItem], advanced: list[MenuItem]) -> list[MenuItem]:
-        """High-level settings above an "Advanced" divider; each list stays in display order.
+        """High-level settings above an "Advanced" menu subheader; each list stays in display order.
 
-        The divider (a blank line plus the `MODEL_ADVANCED_SUPERLABEL` header) is stamped
-        on the first advanced item whenever any advanced item exists, even when no
-        high-level settings are present, so every menu with knob settings carries the
-        same section header; a menu whose items are all high-level gets no empty section.
-        When the stamped item is the menu's first, the header suppresses its own blank
-        line (`superlabel_no_blank_line`): the screen heading — or, behind a remote
-        picker, `make_remote_items`'s separating `blank_line_before` — already provides
-        the one separator. Catalog menus reach this through `ModelCatalogMenu.make_items`;
+        The subheader is a `MenuSubheader` entry, so every menu with knob settings
+        carries the same menu subheader, even when no high-level settings are
+        present; a menu whose items are all high-level gets no empty section
+        (`MenuUtil.drop_empty_sections` removes a subheader with nothing under it).
+        The renderer supplies the subheader's separating blank line, except when
+        the subheader is the menu's first entry — the screen heading, or
+        `make_remote_items`'s picker separation, already provides it.
+        Catalog menus reach this through `ModelCatalogMenu.make_items`;
         hand-written menus call it directly.
         """
         if advanced:
-            advanced[0].superlabel = MODEL_ADVANCED_SUPERLABEL
-            if not high_level:
-                advanced[0].superlabel_no_blank_line = True
-        return high_level + advanced
+            return high_level + [MenuSubheader(MODEL_ADVANCED_SUBHEADER)] + advanced
+        return high_level
 
     @staticmethod
     def menu_wrapper(

@@ -262,7 +262,7 @@ Status annotations:
 - The text item shows the flattened line count ("(currently: N lines)").
 - The create item hyperlinks the expected output path when it exists.
 
-Optional items (under an "Options" superlabel, only when relevant):
+Optional items (under an "Options" menu subheader, only when relevant):
 
 - **Review unmatched lines** — appears as soon as a valid, non-empty alignment
   and the original audio are available, even before Create. Its counts describe

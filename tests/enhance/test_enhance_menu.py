@@ -20,6 +20,7 @@ from tts_audiobook_tool.enhance.enhance_menu import (
     output_suffix,
     text_status,
 )
+from tts_audiobook_tool.menus.menu_util import MenuSubheader
 
 
 def snapshot(tmp_path: Path, *, source_kind: str | None = None, audio=True, transcription=False, alignment=False, output=False, count=0):
@@ -125,16 +126,22 @@ def test_hotkeys_are_auto_assigned_and_optional_spacing(tmp_path: Path) -> None:
     assert all(item.hotkey == "" for item in items)
     # The two input tracks are visually grouped, plus a gap before "Create".
     assert [item.blank_line_before for item in items] == [False, False, True, False, True]
+    # Nothing is optional here, so there is no "Options" section.
+    assert not any(isinstance(item, MenuSubheader) for item in items)
 
     selected = build_items(app_state, snapshot(tmp_path))
     assert all(item.hotkey == "" for item in selected)
-    assert [item.blank_line_before for item in selected] == [False, False, True, False, True, True]
+    # The input tracks keep their grouping; the lone optional item ("Clear")
+    # sits under an "Options" header, which supplies the separating gap.
+    assert [item.blank_line_before for item in selected[:5]] == [False, False, True, False, True]
+    assert isinstance(selected[5], MenuSubheader) and selected[5].label == "Options"
 
     completed = build_items(app_state, snapshot(tmp_path, output=True, count=1))
     assert all(item.hotkey == "" for item in completed)
-    assert [item.blank_line_before for item in completed] == [False, False, True, False, True, True, False]
+    assert [item.blank_line_before for item in completed[:5]] == [False, False, True, False, True]
+    assert isinstance(completed[5], MenuSubheader) and completed[5].label == "Options"
     labels = stripped_labels(completed)
-    assert labels[5] == "Review unmatched lines (1 of 1 lines)"
+    assert labels[6] == "Review unmatched lines (1 of 1 lines)"
 
 
 def test_review_available_after_alignment_without_output(tmp_path: Path) -> None:
@@ -142,9 +149,10 @@ def test_review_available_after_alignment_without_output(tmp_path: Path) -> None
     current = snapshot(tmp_path, source_kind="plain_text", alignment=True, count=2)
     items = build_items(SimpleNamespace(), current)
 
-    assert stripped_labels(items)[5] == "Review unmatched lines (2 of 2 lines)"
-    assert items[5].superlabel == "Options"
-    assert items[5].blank_line_before
+    labels = stripped_labels(items)
+    # The review item is reachable under an "Options" menu subheader.
+    assert labels[5] == "Options"
+    assert labels[6] == "Review unmatched lines (2 of 2 lines)"
     assert not current.output_valid
 
 
@@ -152,7 +160,7 @@ def test_review_label_prefers_alignment_counts_over_old_output(tmp_path: Path) -
     # The label must count the same phrases that review will display.
     current = snapshot(tmp_path, alignment=True, output=True, count=1)
     current = replace(current, alignment_phrase_count=3, alignment_misalignment_count=2)
-    assert stripped_labels(build_items(SimpleNamespace(), current))[5] == "Review unmatched lines (2 of 3 lines)"
+    assert stripped_labels(build_items(SimpleNamespace(), current))[6] == "Review unmatched lines (2 of 3 lines)"
 
 
 def test_unusable_alignment_does_not_offer_review(tmp_path: Path) -> None:
@@ -169,7 +177,7 @@ def test_review_label_uses_output_total_not_current_book_lines(tmp_path: Path) -
 
     labels = stripped_labels(build_items(SimpleNamespace(), current))
 
-    assert labels[5] == "Review unmatched lines (1 of 2 lines)"
+    assert labels[6] == "Review unmatched lines (1 of 2 lines)"
 
 
 def test_empty_state_item_labels_have_no_status_copy(tmp_path: Path) -> None:

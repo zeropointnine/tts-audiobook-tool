@@ -7,7 +7,7 @@ import tts_audiobook_tool.menus.text_menu as text_menu_module
 from tts_audiobook_tool.app_types import SegmentationStrategy
 from tts_audiobook_tool.constants import COL_DIM
 from tts_audiobook_tool.constants_hints import HINT_DIALOG_VOICE, HINT_TOLERANCE_FIRST_CLASS
-from tts_audiobook_tool.menus.menu_util import MenuItem
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
 from tts_audiobook_tool.menus.text_menu import TextMenu, on_select_import
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.state import State
@@ -46,11 +46,11 @@ def test_text_menu_word_substitutions_last_under_other(monkeypatch, has_text) ->
     TextMenu.menu(state)
 
     if has_text:
-        assert captured_items[-3].label == "View/edit text lines"
+        assert captured_items[-4].label == "View/edit text lines"
+        assert isinstance(captured_items[-3], MenuSubheader)
+        assert captured_items[-3].label == "Other"
         assert captured_items[-2].label is TextMenu.make_book_title_label
-        assert captured_items[-2].superlabel == "Other"
         assert captured_items[-1].label is text_menu_module.make_subst_label
-        assert not captured_items[-1].superlabel
     else:
         assert all(item.label is not text_menu_module.make_subst_label for item in captured_items)
 

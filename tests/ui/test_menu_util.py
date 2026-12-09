@@ -127,3 +127,46 @@ def test_cycle_item_advances_wraps_and_marks_default(monkeypatch) -> None:
 def test_cycle_item_rejects_mismatched_lists() -> None:
     with pytest.raises(ValueError):
         MenuUtil.make_cycle_item("Value", [1, 2], ["one"], lambda: 1, None, lambda v: None)
+
+
+def test_empty_hotkey_does_not_select_a_section_header(monkeypatch) -> None:
+    # A blank raw read must not select a menu subheader: headers carry a blank
+    # hotkey, so matching one would run its no-op handler and exit a one-shot
+    # menu without running the user's action. The next real hotkey still works.
+    state = cast(State, SimpleNamespace())
+    acted: list[str] = []
+    monkeypatch.setattr(menu_util.MenuStatus, "prepare_tts", lambda _: None)
+    monkeypatch.setattr(menu_util.MenuStatus, "show_pending_project_hints", lambda *_, **__: None)
+    monkeypatch.setattr(MenuUtil, "is_first_submenu", False)
+    monkeypatch.setattr(menu_util, "printt", lambda text="": None)
+    monkeypatch.setattr(MenuUtil, "print_heading", lambda *_, **__: None)
+    monkeypatch.setattr(menu_util.ask, "can_hotkey", True)
+    presses = iter(["", "1"])
+    monkeypatch.setattr(menu_util.ask, "ask_hotkey", lambda: next(presses))
+
+    MenuUtil.menu(
+        state, "Main",
+        [menu_util.MenuSubheader("Options"), MenuItem("Act", lambda *_: acted.append("acted"))],
+        one_shot=True,
+    )
+    assert acted == ["acted"]
+
+
+def test_hotkey_cap_clamps_reused_items_by_position() -> None:
+    # A reused item object appearing before and after the auto-hotkey cap must
+    # not survive twice. Clamping is by position, so the past-cap copy is
+    # dropped, its now-empty menu subheader goes with it, and no hotkey repeats.
+    state = cast(State, SimpleNamespace())
+    reused = MenuItem("Reused", lambda *_: None)
+    items = [menu_util.MenuSubheader("A"), reused]
+    items += [MenuItem(f"item{i}", lambda *_: None) for i in range(34)]
+    items += [menu_util.MenuSubheader("B"), reused]
+    # 36 selectable entries across two sections; the cap keeps the first 35.
+    result = MenuUtil.make_items_list(state, items)
+    headers = [item for item in result if isinstance(item, menu_util.MenuSubheader)]
+    selectable = [item for item in result if not isinstance(item, menu_util.MenuSubheader)]
+    assert len(selectable) == menu_util.MAX_AUTO_HOTKEY_MENU_ITEMS
+    assert selectable.count(reused) == 1
+    hotkeys = [item.hotkey for item in selectable]
+    assert len(hotkeys) == len(set(hotkeys))
+    assert [header.label for header in headers] == ["A"]

@@ -104,8 +104,9 @@ def test_remote_model_menu_removes_controls_when_selection_is_unresolved(monkeyp
 @pytest.mark.parametrize("model_id", ["none", "omnivoice_audiocpp", "higgs_v3_sglomni"])
 def test_remote_model_menu_leads_with_model_picker(monkeypatch, model_id):
     # Multiple available entries put the picker first, even without a selection;
-    # model controls follow it with a separating blank line.
-    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
+    # the settings follow it under the "Advanced" menu subheader.
+    from tts_audiobook_tool.menus.menu_util import MenuSubheader
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER
     from tts_audiobook_tool.tts import Tts, TtsRuntimeMode
 
     state = cast(State, SimpleNamespace(project=Project(tts_model_type=model_id)))
@@ -121,11 +122,11 @@ def test_remote_model_menu_leads_with_model_picker(monkeypatch, model_id):
     if model_id == "none":
         assert len(items) == 1
     else:
-        assert len(items) > 1 and items[1].blank_line_before
-        # Neither model tags a high-level control, so the first setting carries the
-        # divider; its own blank line is suppressed to keep exactly one separator.
-        assert items[1].superlabel == MODEL_ADVANCED_SUPERLABEL
-        assert items[1].superlabel_no_blank_line
+        # Neither model tags a high-level control, so the settings are led by the
+        # "Advanced" header; the renderer supplies the one separating blank line.
+        assert len(items) > 1
+        assert isinstance(items[1], MenuSubheader)
+        assert items[1].label == MODEL_ADVANCED_SUBHEADER
 
 
 @pytest.mark.parametrize("model_id, available_count", [
@@ -181,10 +182,13 @@ def test_remote_model_menu_picker_tracks_same_type_entry_choices_on_redraw(monke
     items = factory(state)
     assert captured["initial_hotkey"] == "1"
     assert get_string_from(state, items[0].label).startswith("Select TTS model")
-    assert items[1].blank_line_before
+    # The settings follow the picker (led by the "Advanced" menu subheader, which
+    # the renderer separates from the picker with a blank line above it).
+    assert len(items) > 1
 
     snapshot = RemoteTtsSnapshot(backend_kind=TtsBackendKind.AUDIO_CPP, candidates=((model, "one"),))
     settings = factory(state)
+    # Dropping to one entry removes the picker; the settings lead the menu, unseparated.
     assert len(settings) == len(items) - 1
     assert not settings[0].blank_line_before
     assert get_string_from(state, settings[0].label) == get_string_from(state, items[1].label)
@@ -352,27 +356,21 @@ def test_target_submenu_marks_effective_preset_selected(monkeypatch, current, ex
     (["a", "b"], []),
     (["h1", "h2"], ["a1", "a2"]),
 ])
-def test_make_grouped_items_stamps_a_single_advanced_divider(high_labels, advanced_labels):
-    # High-level items sort above one "Advanced" divider, stamped whenever any
+def test_make_grouped_items_has_a_single_advanced_section_header(high_labels, advanced_labels):
+    # High-level items sort above one "Advanced" menu subheader, present whenever any
     # advanced item exists (even with no high-level ones); each group keeps order.
-    from tts_audiobook_tool.menus.menu_util import MenuItem
-    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
+    from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER
 
     high_level = [MenuItem(label, lambda *_: None) for label in high_labels]
     advanced = [MenuItem(label, lambda *_: None) for label in advanced_labels]
     items = ModelMenuShared.make_grouped_items(high_level, advanced)
 
-    assert [item.label for item in items] == high_labels + advanced_labels
-    expected = [""] * len(items)
-    if advanced_labels:
-        expected[len(high_labels)] = MODEL_ADVANCED_SUPERLABEL
-    assert [item.superlabel for item in items] == expected
-    # A divider on the menu's first item suppresses its own blank line (the screen
-    # heading already separates); one farther down keeps its blank line.
-    expected_no_blank = [False] * len(items)
-    if advanced_labels:
-        expected_no_blank[len(high_labels)] = not high_labels
-    assert [item.superlabel_no_blank_line for item in items] == expected_no_blank
+    expected = high_labels + ([MODEL_ADVANCED_SUBHEADER] if advanced_labels else []) + advanced_labels
+    assert [item.label for item in items] == expected
+    # Exactly one menu subheader, leading the advanced block; none when there are no knobs
+    headers = [item.label for item in items if isinstance(item, MenuSubheader)]
+    assert headers == ([MODEL_ADVANCED_SUBHEADER] if advanced_labels else [])
 
 
 # --- ask_target: the L/H kind step, then a directory or a repo id ---

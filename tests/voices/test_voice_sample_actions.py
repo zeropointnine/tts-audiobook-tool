@@ -9,7 +9,7 @@ from dataclasses import replace
 from tts_audiobook_tool.app_types import Book, BookSection, RoomReverb
 from tts_audiobook_tool.app_types.voice import Voice, VoiceCrop, stereo_position_label
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
-from tts_audiobook_tool.menus.menu_util import get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.voice import voice_menu_shared as menu
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
@@ -253,15 +253,18 @@ def test_submenu_items_for_one_and_multiple_samples(monkeypatch, count):
     else:
         expected.append(menu.LABEL_RESET_VOICE_SAMPLE)
     expected.extend([
+        menu.SUBHEADER_EFFECTS,
         menu.make_menu_label(menu.LABEL_STEREO_POSITION, "Center", "Center"),
         menu.make_menu_label(menu.LABEL_VOLUME, "100%", "100%"),
         menu.make_menu_label(menu.LABEL_ROOM_REVERB, RoomReverb.OFF.label, RoomReverb.OFF.label),
     ])
     assert [get_string_from(state, item.label) for item in items] == expected
     assert items[3].sublabel is None
-    # The Effects group starts at Stereo position
-    assert items[-3].superlabel == menu.LABEL_EFFECTS_SUPERLABEL
-    assert not items[-2].superlabel and not items[-1].superlabel
+    # The Effects group is led by a non-selectable MenuSubheader entry, which
+    # starts at Stereo position; no other item is a menu subheader.
+    assert isinstance(items[-4], MenuSubheader)
+    assert items[-4].label == menu.SUBHEADER_EFFECTS
+    assert [item for item in items if isinstance(item, MenuSubheader)] == [items[-4]]
     assert items[-3].sublabel is None
 
 
@@ -339,6 +342,7 @@ def test_submenu_for_sample_less_voice_hides_sample_items(monkeypatch):
     assert labels[2:] == [
         menu.make_menu_label_optional("Voice design/OmniVoice"),
         menu.LABEL_RESET_VOICE_SAMPLE,
+        menu.SUBHEADER_EFFECTS,
         menu.make_menu_label(menu.LABEL_STEREO_POSITION, "Center", "Center"),
         menu.make_menu_label(menu.LABEL_VOLUME, "100%", "100%"),
         menu.make_menu_label(menu.LABEL_ROOM_REVERB, RoomReverb.OFF.label, RoomReverb.OFF.label),

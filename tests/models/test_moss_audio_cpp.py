@@ -12,13 +12,13 @@ from catalog_toml_support import read_catalog
 from tts_audiobook_tool import text_util
 from tts_audiobook_tool.app_support.audio_cpp_util import AudioCppUtil
 from tts_audiobook_tool.app_types.voice import Voice
-from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.model.catalog_menu_source import catalog_menu_source
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
 from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
-from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER, ModelMenuShared
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.model_settings import REGISTRY
 from tts_audiobook_tool.project_support.project_serialization_util import ProjectSerializationUtil
@@ -303,9 +303,12 @@ def test_menus_partition_voice_sampling_and_seed_controls(
     assert [item.label for item in voice_items] == [voice_menu_shared.LABEL_ADD_VOICE_SAMPLE,
                                                     voice_menu_shared.LABEL_REMOVE_VOICE_SAMPLE,
                                                     voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS]
-    assert all(not item.superlabel for item in voice_items)
+    # The mocked sample builder replaces the real one, so no "Voice list" header appears.
+    assert not any(isinstance(item, MenuSubheader) for item in voice_items)
     items = ModelCatalogMenu.make_items(state, definition(model_id))
+    # All controls are knobs, so they sit under the "Advanced" menu subheader.
     assert [text_util.strip_ansi_codes(get_string_from(state, item.label)) for item in items] == [
+        MODEL_ADVANCED_SUBHEADER,
         f"Temperature (currently: {defaults[0]:.2f} default)",
         f"Top-P (currently: {defaults[1]:.2f} default)",
         f"Top-K (currently: {defaults[2]} default)",

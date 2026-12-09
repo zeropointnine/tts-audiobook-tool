@@ -12,7 +12,7 @@ from tts_audiobook_tool.textual.conversation_app import run_conversation_app
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.constants import CHAT_SYSTEM_PROMPTS
 from tts_audiobook_tool.constants_hints import *
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool import readiness
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts import Tts
@@ -48,10 +48,10 @@ class ChatMenu:
                     ),
                     lambda _, __: ChatMenu.input_mode_menu(state)
                 ),
+                MenuSubheader("Options"),
                 MenuItem(
                     lambda _: ChatMenu.make_system_prompt_menu_label(state),
                     lambda _, __: ChatMenu.system_prompt_menu(state),
-                    superlabel="Options",
                 ),
             ]
 
@@ -134,7 +134,7 @@ class ChatMenu:
             MenuItem(
                 echo_label,
                 lambda _, __: ChatMenu.echo_override_menu(state),
-                superlabel=" ", superlabel_no_blank_line=True
+                blank_line_before=True,
             )
         )
 
@@ -292,7 +292,7 @@ class ChatMenu:
                 MenuItem(
                     "Print current system prompt",
                     lambda _, __: ChatMenu.print_current_system_prompt(state),
-                    superlabel=" ", superlabel_no_blank_line=True,
+                    blank_line_before=True,
                 )
             )
 

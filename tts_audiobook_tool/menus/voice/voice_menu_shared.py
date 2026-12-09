@@ -12,7 +12,7 @@ from tts_audiobook_tool import ask
 
 if TYPE_CHECKING:
     from tts_audiobook_tool.app_types import Sound
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuItemListOrMaker, MenuUtil, StringOrMaker
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuItemListOrMaker, MenuUtil, MenuSubheader, StringOrMaker
 from tts_audiobook_tool.textual.content_textual_app import (
     ContentAppCompleted,
     EditorSaveFailed,
@@ -40,7 +40,7 @@ from tts_audiobook_tool.transcriber import Transcriber
 
 # Menu item labels shared by per-model voice menus; tests reference these.
 LABEL_VOICE_SAMPLE_ITEM = "Voice"  # "Voice N: <name> (<duration>); "<instructions>""
-LABEL_VOICE_SAMPLES_SUPERLABEL = "Voice list"
+SUBHEADER_VOICE_LIST = "Voice list"
 LABEL_ADD_VOICE_SAMPLE = "Add"  # Follows the listed voices; adds a default (sample-less) voice
 LABEL_CLEAR_VOICES = "Clear"  # Follows Add; resets the list to one default voice
 LABEL_MORE_VOICES = "More voices..."  # Opens the next page of voices
@@ -61,7 +61,7 @@ SUBLABEL_INSTRUCTIONS_UNUSED_WITH_SAMPLE = "Not used while this voice has a voic
 # Per-voice preset (`Voice.presets`); the item label is the model's `preset_label`
 DEFAULT_PRESET_LABEL = "Preset"
 SUBLABEL_SAMPLE_UNUSED_WITH_PRESET = "Not used: {preset_label} takes precedence"
-LABEL_EFFECTS_SUPERLABEL = "Effects"
+SUBHEADER_EFFECTS = "Effects"
 LABEL_STEREO_POSITION = "Stereo position"
 LABEL_VOLUME = "Volume"
 LABEL_ROOM_REVERB = "Room reverb"
@@ -671,9 +671,10 @@ class VoiceMenuShared:
                     label,
                     on_voice,
                     data=index,
-                    superlabel=LABEL_VOICE_SAMPLES_SUPERLABEL if index == 0 else "",
-                    superlabel_no_blank_line=True,
                 ))
+            if start == 0 and end > start:
+                # The samples section heads the first page only
+                items.insert(0, MenuSubheader(SUBHEADER_VOICE_LIST))
             def on_more(s2: State, _: MenuItem) -> bool:
                 VoiceMenuShared.voices_page_menu(s2, end, make_page_items)
                 # Clear (on the last page) can leave this page empty too
@@ -1095,12 +1096,12 @@ class VoiceMenuShared:
             else:
                 # Removing the only voice leaves a fresh default voice.
                 items.append(MenuItem(LABEL_RESET_VOICE_SAMPLE, on_remove))
+            items.append(MenuSubheader(SUBHEADER_EFFECTS))
             items.append(MenuItem(
                 make_menu_label(
                     LABEL_STEREO_POSITION, stereo_position_label(voice.pan), stereo_position_label(0.0)
                 ),
                 lambda s2, _: VoiceMenuShared.ask_stereo_position(s2, i),
-                superlabel=LABEL_EFFECTS_SUPERLABEL,
             ))
             items.append(MenuItem(
                 make_menu_label(LABEL_VOLUME, volume_label(voice.volume), volume_label(VOLUME_DEFAULT)),

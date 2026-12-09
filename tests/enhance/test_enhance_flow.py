@@ -730,11 +730,12 @@ def test_alignment_without_create_still_prompts_orphan_review_after_save(tmp_pat
     # Declining immediate review must still offer it on the next menu render.
     snapshot = enhance_flow.make_enhance_state(state.prefs.enhance_audio_path)
     items = enhance_menu.build_items(state, snapshot)
-    assert "Review unmatched lines" in items[5].label
-    assert "(1 of 2 lines)" in items[5].label
+    # The optional items sit under an "Options" menu subheader (index 5).
+    assert "Review unmatched lines" in items[6].label
+    assert "(1 of 2 lines)" in items[6].label
     if not review_now:
         assert not reviewed
-        items[5].handler(state, items[5])
+        items[6].handler(state, items[6])
     assert len(reviewed) == 1
     assert reviewed[0].audio_path == artifacts.audio_path
     assert [(p.text, p.time_start, p.time_end) for p in reviewed[0].timed_phrases] == [

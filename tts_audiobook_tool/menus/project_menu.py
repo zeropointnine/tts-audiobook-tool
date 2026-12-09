@@ -6,7 +6,7 @@ from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_support import hints
 from tts_audiobook_tool.constants_config import *
 from tts_audiobook_tool.constants_hints import *
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.model_worker import ModelWorker
 from tts_audiobook_tool.menus.project_new_menu import ProjectNewMenu
 from tts_audiobook_tool.project_support.project_load_util import ProjectLoadUtil
@@ -58,11 +58,11 @@ class ProjectMenu:
                     MenuItem("Close project", on_close_project)
                 )
 
+                items.append(MenuSubheader("Options"))
                 items.append(
                     MenuItem(
                         lambda _: make_menu_label("Language code", state.project.language_code or "none"),
                         on_language,
-                        superlabel="Options",
                     )
                 )
 

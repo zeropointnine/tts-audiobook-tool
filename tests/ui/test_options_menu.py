@@ -8,7 +8,7 @@ from tts_audiobook_tool.app_support.remote_tts_discovery import (
     RemoteTtsDiscovery, RemoteTtsIssue, RemoteTtsSnapshot,
 )
 from tts_audiobook_tool.menus import options_menu
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.options_menu import OptionsMenu
 from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.state import State
@@ -96,7 +96,7 @@ def test_options_refresh_item_is_remote_only_and_uses_latest_snapshot(monkeypatc
         assert not any(label.startswith("Refresh server info") for label in labels)
         return
 
-    refresh_item = captured[1]
+    refresh_item = captured[2]
     assert callable(refresh_item.label)
     monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot())
     assert refresh_item.label(state) == "Refresh server info"
@@ -148,13 +148,15 @@ def test_remote_options_refreshes_before_rendering_on_each_entry(monkeypatch, se
         controls = items(current)
         labels = [strip_ansi_codes(item.label(current) if callable(item.label) else item.label) for item in controls]
         assert ("Unload audio.cpp models" in labels) == (server_state == "loaded")
-        assert callable(controls[0].superlabel)
+        # The remote server menu subheader leads the menu
+        assert isinstance(controls[0], MenuSubheader)
+        assert callable(controls[0].label)
         if fresh.backend_kind is TtsBackendKind.AUDIO_CPP:
-            assert controls[0].superlabel(current) == "Remote TTS server (audio.cpp)"
-            assert labels[1] == "Refresh server info (currently: 1 supported model available)"
+            assert controls[0].label(current) == "Remote TTS server (audio.cpp)"
+            assert labels[2] == "Refresh server info (currently: 1 supported model available)"
         else:
-            assert controls[0].superlabel(current) == "Remote TTS server"
-            assert labels[1] == "Refresh server info"
+            assert controls[0].label(current) == "Remote TTS server"
+            assert labels[2] == "Refresh server info"
 
     monkeypatch.setattr(RemoteTtsDiscovery, "refresh", refresh)
     monkeypatch.setattr(MenuUtil, "menu", render)
@@ -190,7 +192,10 @@ def test_options_redraw_does_not_force_another_refresh(monkeypatch, remote_mode)
     monkeypatch.setattr(MenuUtil, "is_first_submenu", False)
     monkeypatch.setattr(menu_util, "printt", lambda *a, **kw: None)
     monkeypatch.setattr(menu_util.ask, "can_hotkey", False)
-    llm_index = next(i for i, item in enumerate(items) if callable(item.label) and "LLM settings" in item.label(state))
+    # Headers carry no hotkey; sequential hotkeys count only selectable items,
+    # so the LLM item's hotkey follows its position among selectable items.
+    selectable = [item for item in items if not isinstance(item, MenuSubheader)]
+    llm_index = next(i for i, item in enumerate(selectable) if callable(item.label) and "LLM settings" in item.label(state))
     hotkeys = iter([str(llm_index + 1), ""])
     monkeypatch.setattr(menu_util.ask, "ask_hotkey", lambda: next(hotkeys))
     monkeypatch.setattr(options_menu.LlmSettingsMenu, "menu", lambda state: events.append("action"))
@@ -211,7 +216,7 @@ def test_remote_heading_uses_cached_backend(monkeypatch, backend, expected):
     monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot(backend_kind=backend))
     monkeypatch.setattr(RemoteTtsDiscovery, "refresh", lambda *a, **kw: pytest.fail("Heading must not probe"))
 
-    assert OptionsMenu.make_remote_tts_superlabel() == expected
+    assert OptionsMenu.make_remote_tts_section_header() == expected
 
 
 def capture_options_items(monkeypatch, *, remote_mode, model_id, use_mlx_whisper=False, has_gpu=True):
@@ -247,32 +252,35 @@ def test_remote_options_groups_about_before_local_controls(monkeypatch, model_id
     monkeypatch.setattr(RemoteTtsDiscovery, "get_snapshot", lambda: RemoteTtsSnapshot())
     labels = [strip_ansi_codes(item.label(state) if callable(item.label) else item.label) for item in items]
     has_about = model_id != "none"
-    local_start = 3 if has_about else 2
-    various_start = local_start + (1 if use_mlx_whisper else 3)
 
-    assert labels[0].startswith("Server URL (currently: ")
-    assert labels[1] == "Refresh server info"
-    assert callable(items[0].superlabel)
-    assert items[0].superlabel(state) == "Remote TTS server"
-    assert items[0].superlabel_no_blank_line
+    # The remote server menu subheader leads the menu, then Server URL and Refresh
+    assert isinstance(items[0], MenuSubheader)
+    assert items[0].label(state) == "Remote TTS server"
+    assert labels[1].startswith("Server URL (currently: ")
+    assert labels[2] == "Refresh server info"
     if has_about:
         model_name = state.project.get_tts_model_type().value.ui["proper_name"]
-        assert labels[2] == f"About current TTS model: {model_name}"
+        assert labels[3] == f"About current TTS model: {model_name}"
         called = []
         monkeypatch.setattr(options_menu, "print_about_model", called.append)
-        items[2].handler(state, items[2])
+        items[3].handler(state, items[3])
         assert called == [state]
     else:
         assert not any("About" in label for label in labels)
     assert not any("Force CPU" in label for label in labels)
-    assert items[local_start].superlabel == "Speech-to-text model"
-    assert not items[local_start].superlabel_no_blank_line
+
+    # The speech-to-text menu subheader follows About (when present)
+    stt_index = 4 if has_about else 3
+    assert isinstance(items[stt_index], MenuSubheader)
+    assert items[stt_index].label == "Speech-to-text model"
     if not use_mlx_whisper:
-        assert labels[local_start].startswith("Whisper model (currently: ")
-        assert labels[local_start + 1].startswith("Whisper device (currently: CUDA, float16")
-    assert labels[various_start - 1] == "Unload local models"
-    assert items[various_start].superlabel == "Various options"
-    assert labels[various_start].startswith("LLM settings")
+        assert labels[stt_index + 1].startswith("Whisper model (currently: ")
+        assert labels[stt_index + 2].startswith("Whisper device (currently: CUDA, float16")
+    # "Unload local models" closes the section, right before "Various options"
+    various_index = next(i for i, item in enumerate(items)
+                         if isinstance(item, MenuSubheader) and item.label == "Various options")
+    assert labels[various_index - 1] == "Unload local models"
+    assert labels[various_index + 1].startswith("LLM settings")
     assert all(not item.hotkey for item in items)
 
 
@@ -285,13 +293,15 @@ def test_local_options_order(monkeypatch, model_id, has_gpu, use_mlx_whisper):
         use_mlx_whisper=use_mlx_whisper, has_gpu=has_gpu,
     )
     labels = [strip_ansi_codes(item.label(state) if callable(item.label) else item.label) for item in items]
-    model_start = 0 if use_mlx_whisper else 2
+    # The "Model options" header (present only with whisper controls) sits above
+    # them; mlx whisper offers none, so the model items below start the menu.
+    model_start = 0 if use_mlx_whisper else 3
 
     if not use_mlx_whisper:
-        assert labels[0].startswith("Whisper model (currently: ")
-        assert labels[1].startswith("Whisper device (currently: CUDA, float16")
-        assert items[0].superlabel == "Model options"
-        assert items[0].superlabel_no_blank_line
+        assert labels[1].startswith("Whisper model (currently: ")
+        assert labels[2].startswith("Whisper device (currently: CUDA, float16")
+        assert isinstance(items[0], MenuSubheader)
+        assert items[0].label == "Model options"
     model_labels = []
     if model_id != "none":
         if has_gpu:
@@ -300,7 +310,8 @@ def test_local_options_order(monkeypatch, model_id, has_gpu, use_mlx_whisper):
     model_labels.append("Unload models")
     various_start = model_start + len(model_labels)
     assert labels[model_start:various_start] == model_labels
-    assert items[various_start].superlabel == "Various options"
+    assert isinstance(items[various_start], MenuSubheader)
+    assert items[various_start].label == "Various options"
     assert all(not item.hotkey for item in items)
     assert not any("Server URL" in label or "Refresh server info" in label for label in labels)
 
@@ -330,10 +341,13 @@ def test_options_menu_assigns_sequential_hotkeys_in_display_order(monkeypatch, r
 
     render_menu(state, "Options", items)
 
-    expected_hotkeys = list("123456789abcdefghijklmnopqrstuvwxyz")[:len(items)]
-    assert [item.hotkey for item in items] == expected_hotkeys
+    # Menu subheaders carry no hotkey; sequential hotkeys count only selectable items.
+    selectable = [item for item in items if not isinstance(item, MenuSubheader)]
+    assert all(item.hotkey == "" for item in items if isinstance(item, MenuSubheader))
+    expected_hotkeys = list("123456789abcdefghijklmnopqrstuvwxyz")[:len(selectable)]
+    assert [item.hotkey for item in selectable] == expected_hotkeys
     rendered_items = [line for line in output if line.startswith("  [")]
-    labels = [strip_ansi_codes(item.label(state) if callable(item.label) else item.label) for item in items]
+    labels = [strip_ansi_codes(item.label(state) if callable(item.label) else item.label) for item in selectable]
     assert rendered_items == [
         f"  [{hotkey.upper()}] {label}" for hotkey, label in zip(expected_hotkeys, labels)
     ]
@@ -440,11 +454,12 @@ def test_audio_cpp_unload_uses_all_cached_models_and_follows_about(monkeypatch, 
         monkeypatch, remote_mode=True, model_id=model_id, use_mlx_whisper=use_mlx_whisper,
     )
     labels = [item.label(state) if callable(item.label) else item.label for item in items]
-    position = 3 if model_id != "none" else 2
+    position = 4 if model_id != "none" else 3
 
     assert labels[position] == "Unload audio.cpp models"
     assert labels[position - 1].startswith("About current TTS model" if model_id != "none" else "Refresh server info")
-    assert items[position + 1].superlabel == "Speech-to-text model"
+    assert isinstance(items[position + 1], MenuSubheader)
+    assert items[position + 1].label == "Speech-to-text model"
     assert "Unload local models" in labels
     called = []
     monkeypatch.setattr(OptionsMenu, "unload_audio_cpp_models", lambda: called.append(True))

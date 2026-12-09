@@ -387,15 +387,18 @@ def test_static_menus_compose_voice_samples_and_model_seed(monkeypatch, module_n
     VoiceMenuShared.menu(state)
 
     expected = [
+        voice_menu_shared.SUBHEADER_VOICE_LIST,
         f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 1: a",
         f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 2: b",
         f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 3: c",
         voice_menu_shared.LABEL_ADD_VOICE_SAMPLE,
         voice_menu_shared.LABEL_CLEAR_VOICES,
     ]
-    # Model-specific items sit between the voice list and the selection controls
+    # Model-specific items sit between the voice list and the selection controls;
+    # IndexTts2 leads its emotion controls with an "Emotion" menu subheader
     expected.extend({
-        "indextts2_local": ["Emotion voice sample", "Emotion vector", "Emotion alpha (strength)"],
+        "indextts2_local": ["Emotion", "Emotion voice sample", "Emotion vector",
+                            "Emotion alpha (strength)"],
     }.get(model_id, []))
     expected.extend([
         voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS,

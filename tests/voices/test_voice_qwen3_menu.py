@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-from tts_audiobook_tool.menus.menu_util import MenuItem, get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.model import model_qwen3_menu
 from tts_audiobook_tool.menus.model.model_qwen3_menu import ModelQwen3Menu
 from tts_audiobook_tool.menus.voice import voice_qwen3_menu
@@ -119,8 +119,11 @@ def test_qwen_voice_samples_are_available_without_inspection(monkeypatch, model_
     VoiceQwen3Menu.menu(state)
 
     assert rendered_labels
-    # Without the line count shown once there's more than one voice
-    first_row = re.sub(r" \(\d+ lines?\)$", "", rendered_labels[0])
+    # The voices menu is led by a non-selectable "Voice list" menu subheader;
+    # the first voice row follows it. Without the line count shown once
+    # there's more than one voice, the row is rendered_labels[1].
+    assert rendered_labels[0] == voice_menu_shared.SUBHEADER_VOICE_LIST
+    first_row = re.sub(r" \(\d+ lines?\)$", "", rendered_labels[1])
     first = f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 1: "
     if model_type in ("custom_voice", "voice_design"):
         # These checkpoints can't clone: sample details are hidden even when
@@ -128,19 +131,20 @@ def test_qwen_voice_samples_are_available_without_inspection(monkeypatch, model_
         # as a non-blocking hint; CustomVoice needs (error-colored) a speaker per voice.
         if model_type == "voice_design":
             assert first_row == f"{first}no instructions set"
-            assert voice_menu_shared.COL_ERROR not in raw_labels[0]
+            assert voice_menu_shared.COL_ERROR not in raw_labels[1]
         else:
             assert first_row == f"{first}no speaker (required)"
-            assert voice_menu_shared.COL_ERROR in raw_labels[0]
+            assert voice_menu_shared.COL_ERROR in raw_labels[1]
     elif sample_count == 0:
         # The Base checkpoint uses (and requires) a voice clone sample
         assert first_row == f"{first}required"
-        assert voice_menu_shared.COL_ERROR in raw_labels[0]
+        assert voice_menu_shared.COL_ERROR in raw_labels[1]
     else:
         assert first_row == f"{first}voice_0"
     assert not any(label.startswith(("Qwen3-TTS model", "Temperature", "Seed",
                                      "Add/remove voice samples")) for label in rendered_labels)
-    expected = [f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} {i + 1}: " for i in range(max(sample_count, 1))]
+    expected = [voice_menu_shared.SUBHEADER_VOICE_LIST]
+    expected.extend(f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} {i + 1}: " for i in range(max(sample_count, 1)))
     expected.append(voice_menu_shared.LABEL_ADD_VOICE_SAMPLE)
     if sample_count:  # Not shown for the one default voice
         expected.append(voice_menu_shared.LABEL_CLEAR_VOICES)
@@ -175,7 +179,9 @@ def open_voice_submenu(monkeypatch, state, index=0):
     monkeypatch.setattr(VoiceMenuShared, "menu_wrapper", lambda state, items: captured.update(items=items))
     VoiceQwen3Menu.menu(state)
     monkeypatch.setattr(voice_menu_shared.MenuUtil, "menu", lambda **kwargs: submenu.update(kwargs))
-    voice_item = captured["items"](state)[index]
+    # The voices menu is led by a non-selectable "Voice list" menu subheader
+    voice_items = [item for item in captured["items"](state) if not isinstance(item, MenuSubheader)]
+    voice_item = voice_items[index]
     voice_item.handler(state, voice_item)
     return lambda: submenu["items"](state)
 
@@ -284,8 +290,10 @@ def test_qwen_voice_menu_has_no_model_global_instruction_controls(monkeypatch, m
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"]]
     assert not any(label.startswith(("Instructions", "Clear instructions")) for label in labels)
     # Shared voice rows may still preview this voice's instructions.
-    # The voice, Add, Clear, then Voice/line editor and Auto-assign
-    # character voices (speakers are per voice).
-    assert len(labels) == 5
+    # The "Voice list" menu subheader leads, then the voice, Add, Clear,
+    # then Voice/line editor and Auto-assign character voices (speakers are
+    # per voice).
+    assert labels[0] == voice_menu_shared.SUBHEADER_VOICE_LIST
+    assert len(labels) == 6
     assert labels[-2].startswith(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
     assert labels[-1].startswith(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)

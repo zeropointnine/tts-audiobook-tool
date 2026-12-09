@@ -4,10 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 from catalog_toml_support import read_catalog, write_catalog
-from tts_audiobook_tool.menus.menu_util import get_string_from
+from tts_audiobook_tool.menus.menu_util import MenuSubheader, get_string_from
 from tts_audiobook_tool.menus.model.catalog_menu_source import LocalMenuSource, catalog_menu_source
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
-from tts_audiobook_tool.menus.model.model_menu_shared import ModelMenuShared
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER, ModelMenuShared
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.text_util import strip_ansi_codes
 from tts_audiobook_tool.tts_models.local_definition import get_local_definition, load_local_definitions
@@ -33,14 +33,19 @@ def test_menu_routes_catalog_declared_local_models_to_shared_renderer(monkeypatc
     assert captured["items"] is ModelMenuShared.make_local_items
     definition = get_local_definition(model_id)
     assert definition is not None and isinstance(catalog_menu_source(definition), LocalMenuSource)
-    rendered = labels(state, ModelMenuShared.make_local_items(state))
+    items = ModelMenuShared.make_local_items(state)
+    rendered = labels(state, items)
     assert rendered[-1] == "Seed (currently: random)"
-    assert len(rendered) == len(definition.menu)
+    # Every declared control renders under the one "Advanced" menu subheader entry.
+    assert [item.label for item in items if isinstance(item, MenuSubheader)] == [MODEL_ADVANCED_SUBHEADER]
+    assert len([item for item in items if not isinstance(item, MenuSubheader)]) == len(definition.menu)
 
 
 def test_mira_labels_show_catalog_defaults():
     state = SimpleNamespace(project=Project(tts_model_type="mira_local"))
+    # No high-level controls, so the "Advanced" menu subheader heads the knobs.
     assert labels(state, ModelMenuShared.make_local_items(state)) == [
+        MODEL_ADVANCED_SUBHEADER,
         "Temperature (currently: 0.70 default)",
         "Top-P (currently: 0.95 default)",
         "Top-K (currently: 50 default)",
@@ -108,7 +113,8 @@ def test_invalid_stored_local_value_is_flagged_in_label():
     project = Project(tts_model_type="higgs_v2_local")
     project.set_model_setting("higgs_v2_local", "temperature", 5.0)
     state = SimpleNamespace(project=project)
-    first = labels(state, ModelMenuShared.make_local_items(state))[0]
+    items = [item for item in ModelMenuShared.make_local_items(state) if not isinstance(item, MenuSubheader)]
+    first = labels(state, items)[0]
     assert first.startswith("Temperature (invalid:")
 
 
@@ -121,12 +127,14 @@ def test_models_without_a_local_menu_keep_hand_written_menus():
 
 def test_stage_two_menus_render_choice_and_rolling_continuation_labels():
     fish = SimpleNamespace(project=Project(tts_model_type="fish_s2_local"))
-    assert labels(fish, ModelMenuShared.make_local_items(fish))[:2] == [
+    fish_items = [item for item in ModelMenuShared.make_local_items(fish) if not isinstance(item, MenuSubheader)]
+    assert labels(fish, fish_items)[:2] == [
         "Torch compile (currently: True default)",
         "Rolling continuation (currently: disabled default)",
     ]
     glm = SimpleNamespace(project=Project(tts_model_type="glm_local"))
-    assert labels(glm, ModelMenuShared.make_local_items(glm)) == [
+    glm_items = [item for item in ModelMenuShared.make_local_items(glm) if not isinstance(item, MenuSubheader)]
+    assert labels(glm, glm_items) == [
         "Model samplerate (currently: 24000hz default)", "Seed (currently: random)"]
 
 
@@ -169,7 +177,10 @@ def test_rolling_continuation_uses_parameter_max(monkeypatch):
     calls = []
     monkeypatch.setattr(Shared, "ask_rolling_continuation", lambda **kwargs: calls.append(kwargs))
     state = SimpleNamespace(project=Project(tts_model_type="fish_s2_local"))
-    item = ModelMenuShared.make_local_items(state)[1]
+    # The "Advanced" menu subheader shifts indices; find the rolling control by label.
+    item = next(item for item in ModelMenuShared.make_local_items(state)
+                if not isinstance(item, MenuSubheader)
+                and get_string_from(state, item.label).startswith("Rolling continuation"))
     item.handler(state, item)
     assert calls[0]["max_value"] == 3
     assert calls[0]["qualifier_line"] == "Fish S2 rolling continuation requires batch size 1."

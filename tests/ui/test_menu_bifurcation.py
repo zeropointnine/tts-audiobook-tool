@@ -6,8 +6,8 @@ from typing import cast
 import pytest
 
 from tts_audiobook_tool.menus import main_menu
-from tts_audiobook_tool.menus.menu_util import get_string_from
-from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL, ModelMenuShared
+from tts_audiobook_tool.menus.menu_util import MenuSubheader, get_string_from
+from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER, ModelMenuShared
 from tts_audiobook_tool.menus.voice import voice_menu_shared
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
 from tts_audiobook_tool.model_worker import ModelWorker
@@ -71,7 +71,10 @@ def test_main_menu_has_separate_voice_and_model_hotkeys(monkeypatch):
     assert get_string_from(make_state(), model.label).startswith("Model settings")
     assert voice.handler is main_menu.on_voice
     assert model.handler is main_menu.on_model
-    assert len({item.hotkey for item in items}) == len(items)
+    # Menu subheaders are non-selectable entries without hotkeys; every
+    # selectable item still has a distinct one.
+    selectable = [item for item in items if not isinstance(item, MenuSubheader)]
+    assert len({item.hotkey for item in selectable}) == len(selectable)
 
 
 @pytest.mark.parametrize("entrypoint,menu_class", [
@@ -122,23 +125,29 @@ def test_all_local_voice_menus_keep_sample_selection_group(
     assert selection_items[0].blank_line_before
     assert not any(item.blank_line_before for item in selection_items[1:])
     if model_id == "indextts2_local":
-        assert [item.superlabel for item in items[-3:]] == ["Emotion", "", ""]
+        # The emotion controls follow an "Emotion" section-header entry
+        assert isinstance(items[-4], MenuSubheader) and items[-4].label == "Emotion"
+        emotion_items = items[-3:]
+        assert not any(isinstance(item, MenuSubheader) for item in emotion_items)
         emotion_labels = labels[-3:]
         assert emotion_labels[:2] == ["Emotion voice sample (optional)", "Emotion vector (optional)"]
         assert emotion_labels[2].startswith("Emotion alpha (strength)")
         assert "0.65" in emotion_labels[2] and "default" in emotion_labels[2]
-        items, labels = items[:-3], labels[:-3]
-    # No samples still lists the project's one (sample-less) voice
-    assert items[0].superlabel == voice_menu_shared.LABEL_VOICE_SAMPLES_SUPERLABEL
-    assert all(not item.superlabel for item in items[1:])
+        items, labels = items[:-4], labels[:-4]
+    # The sample list is led by its "Voice list" section-header entry; no other
+    # headers remain. No samples still lists the project's one (sample-less) voice
+    assert isinstance(items[0], MenuSubheader) and items[0].label == voice_menu_shared.SUBHEADER_VOICE_LIST
+    assert not any(isinstance(item, MenuSubheader) for item in items[1:])
     assert not any(label.startswith("Add/remove voice samples") for label in labels)
     assert not any(item.blank_line_before for item in items)
     if voice_count == 0:
         # The requirement replaces "no sample set" when the model requires a voice
+        # (index 1: the "Voice list" header occupies index 0)
         required = VoiceMenuShared.get_voice_sample_required_label(state.project, 0)
         no_value = ProjectVoiceUtil.make_no_voice_value_text(state.project)
-        assert labels[0].startswith(f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 1: {required or no_value}")
-    expected = sample_group_prefixes(max(voice_count, 1), cleared=voice_count == 0)
+        assert labels[1].startswith(f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 1: {required or no_value}")
+    expected = ([voice_menu_shared.SUBHEADER_VOICE_LIST]
+                + sample_group_prefixes(max(voice_count, 1), cleared=voice_count == 0))
     assert len(labels) == len(expected)
     assert all(label.startswith(prefix) for label, prefix in zip(labels, expected))
 
@@ -157,7 +166,8 @@ def test_all_local_models_route_settings_without_sample_controls(monkeypatch, mo
     assert labels
     # Hand-written menus lift their target above an "Advanced" divider; this test
     # guards the absence of voice-sample headings, not that divider.
-    assert all(item.superlabel in ("", MODEL_ADVANCED_SUPERLABEL) for item in captured["items"])
+    assert all(not isinstance(item, MenuSubheader) or item.label == MODEL_ADVANCED_SUBHEADER
+               for item in captured["items"])
     assert not any(label.startswith((voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM,
                                      voice_menu_shared.LABEL_ADD_VOICE_SAMPLE,
                                      voice_menu_shared.LABEL_REMOVE_VOICE_SAMPLE,
@@ -168,7 +178,10 @@ def test_all_local_models_route_settings_without_sample_controls(monkeypatch, mo
                                      voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)) for label in labels)
     if model_id == "indextts2_local":
         assert not any("emotion" in label.lower() for label in labels)
-        assert labels[0].startswith("FP16")
+        # IndexTTS2's knobs are all advanced, so the "Advanced" section-header
+        # entry leads them
+        assert labels[0] == MODEL_ADVANCED_SUBHEADER
+        assert labels[1].startswith("FP16")
     elif model_id == "omnivoice_local":
         assert not any(label.startswith(("Voice design instructions", "Clear instructions")) for label in labels)
         assert not any(label.startswith(("Select LoRA", "LoRA", "Clear LoRA")) for label in labels)
@@ -187,7 +200,9 @@ def open_voice_submenu(monkeypatch, state, index=0):
     monkeypatch.setattr(VoiceMenuShared, "menu_wrapper", capture_voices_items(captured))
     VoiceMenuShared.menu(state)
     monkeypatch.setattr(voice_menu_shared.MenuUtil, "menu", lambda **kwargs: submenu.update(kwargs))
-    voice_item = captured["items"](state)[index]
+    # Skip the "Voice list" section-header entry so `index` counts voices
+    voices = [item for item in captured["items"](state) if not isinstance(item, MenuSubheader)]
+    voice_item = voices[index]
     voice_item.handler(state, voice_item)
     return lambda: submenu["items"](state)
 
@@ -288,7 +303,9 @@ def test_indextts2_emotion_controls_keep_secondary_reference_and_setting_targets
     items = captured["items"](state)
     emotion_items = items[-4:]
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in emotion_items]
-    assert [item.superlabel for item in emotion_items] == ["Emotion", "", "", ""]
+    # The four emotion controls follow the "Emotion" section-header entry
+    assert isinstance(items[-5], MenuSubheader) and items[-5].label == "Emotion"
+    assert not any(isinstance(item, MenuSubheader) for item in emotion_items)
     assert "(currently: emotion)" in labels[0]
     assert labels[1] == "Clear emotion voice sample"
     assert "0.80" in labels[3]
@@ -343,10 +360,12 @@ def test_remote_voice_factory_tracks_backend_changes(monkeypatch, next_id):
     assert callable(captured["items"])
     state.project.tts_model_type = next_id
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"](state)]
-    assert len(labels) == 6
-    expected = sample_group_prefixes(2) + selection_group_prefixes(2)
+    # The "Voice list" section-header entry leads the sample list
+    assert len(labels) == 7
+    expected = ([voice_menu_shared.SUBHEADER_VOICE_LIST]
+                + sample_group_prefixes(2) + selection_group_prefixes(2))
     assert all(label.startswith(prefix) for label, prefix in zip(labels, expected, strict=True))
-    assert labels[2] == voice_menu_shared.LABEL_ADD_VOICE_SAMPLE
+    assert labels[3] == voice_menu_shared.LABEL_ADD_VOICE_SAMPLE
     assert not any(label.startswith("Instructions ") for label in labels)
 
 

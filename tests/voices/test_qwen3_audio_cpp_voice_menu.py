@@ -87,7 +87,9 @@ def test_switching_manual_types_redraws_controls_without_losing_voice_data(monke
         ]:
             assert any(value.startswith(prefix) for value in current) is visible, (model_type, prefix)
         assert Tts.requires_reference_transcript(project) is transcript
-        row = labels(state, outer)[0]
+        # The voices menu is led by a non-selectable "Voice list" section
+        # header; Voice 1's row follows it.
+        row = next(value for value in labels(state, outer) if value.startswith("Voice 1:"))
         assert ("reference" in row) is sample
         assert ("vivian" in row) is speaker
         assert ("Speak warmly." in row) is instructions

@@ -9,7 +9,7 @@ from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM
 from tts_audiobook_tool.enhance import enhance_flow
 from tts_audiobook_tool.enhance.enhance_text import flatten_book
 from tts_audiobook_tool.enhance.enhance_artifacts import EnhanceState, make_enhance_state_cached
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.util import ellipsize_path_for_menu, make_currently_string
 
@@ -122,10 +122,8 @@ def build_items(state: State, snapshot: EnhanceState) -> list[MenuItem]:
             )
         )
     if optional_items:
-        optional_items[0].superlabel = "Options"
-        optional_items[0].superlabel_no_blank_line = True
-        optional_items[0].blank_line_before = True
-    items.extend(optional_items)
+        items.append(MenuSubheader("Options"))
+        items.extend(optional_items)
     return items
 
 

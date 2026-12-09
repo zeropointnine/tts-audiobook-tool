@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 
 from tts_audiobook_tool.app_types.voice import Voice
-from tts_audiobook_tool.menus.menu_util import MenuFrame, MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuFrame, MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.menus.menu_status import MenuStatus
 from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
@@ -106,7 +106,7 @@ def test_menu_initial_hotkey_activates_item_once_before_first_render(monkeypatch
     assert events == ["picker Main > Model", "render Main >"]
 
 
-def test_blank_line_before_item_is_rendered_without_changing_superlabel_spacing(monkeypatch) -> None:
+def test_blank_line_before_item_is_rendered_without_changing_section_header_spacing(monkeypatch) -> None:
     state = make_state()
     output: list[str] = []
     monkeypatch.setattr("tts_audiobook_tool.menus.menu_util.clear_screen", lambda: None)
@@ -120,23 +120,23 @@ def test_blank_line_before_item_is_rendered_without_changing_superlabel_spacing(
         "Heading",
         [
             MenuItem("First", lambda *_: None, hotkey="1"),
-            MenuItem(
-                "Optional",
-                lambda *_: None,
-                hotkey="2",
-                superlabel="Tail",
-                superlabel_no_blank_line=True,
-                blank_line_before=True,
-            ),
+            MenuSubheader("Tail"),
+            MenuItem("Optional", lambda *_: None, hotkey="2"),
+            MenuItem("Spaced", lambda *_: None, hotkey="s", blank_line_before=True),
             MenuItem("Quit", lambda *_: True, hotkey="q"),
         ],
         is_submenu=False,
     )
 
     optional_index = next(index for index, value in enumerate(output) if "Optional" in value)
+    # The menu subheader supplies its own separating blank line, and its item
+    # follows directly beneath it with no extra gap.
     assert output[optional_index - 2] == ""
     assert "Tail" in output[optional_index - 1]
-    assert output.count("") == 4  # status gap, heading gap, item separator, footer
+    # blank_line_before still prints its own gap above its item.
+    spaced_index = next(index for index, value in enumerate(output) if "Spaced" in value)
+    assert output[spaced_index - 1] == ""
+    assert output.count("") == 5  # status gap, heading gap, header gap, item gap, footer
 
 
 def test_dont_clear_suppresses_clear_and_status(monkeypatch) -> None:

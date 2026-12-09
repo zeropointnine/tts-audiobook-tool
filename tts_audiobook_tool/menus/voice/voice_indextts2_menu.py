@@ -1,7 +1,7 @@
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_support import hints
 from tts_audiobook_tool.constants_hints import HINT_INDEX_SAMPLE_LEN
-from tts_audiobook_tool.menus.menu_util import MenuItem
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.project_util import ProjectUtil
@@ -54,8 +54,9 @@ class VoiceIndexTts2Menu:
                 TtsModelType.require_by_id("indextts2_local"),
                 on_before_set_callback=lambda: hints.show_hint_if_necessary(state.prefs, HINT_INDEX_SAMPLE_LEN),
             )
+            items.append(MenuSubheader("Emotion"))
             items.append(
-                MenuItem(make_emo_voice_label, on_emo_voice, superlabel="Emotion")
+                MenuItem(make_emo_voice_label, on_emo_voice)
             )
             if project.get_model_setting('indextts2_local', 'emo_voice'):
                 items.append(

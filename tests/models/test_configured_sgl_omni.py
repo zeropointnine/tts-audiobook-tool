@@ -8,7 +8,7 @@ import pytest
 from catalog_toml_support import read_catalog, write_catalog
 from tts_audiobook_tool.app_types import Sound
 from tts_audiobook_tool.app_support.remote_tts_discovery import RemoteTtsDiscovery, RemoteTtsSnapshot
-from tts_audiobook_tool.menus.menu_util import MenuItem
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
 from tts_audiobook_tool.menus.model.catalog_menu_source import catalog_menu_source
 from tts_audiobook_tool.menus.model.model_catalog_menu import ModelCatalogMenu
 from tts_audiobook_tool.menus.voice.voice_catalog_menu import VoiceCatalogMenu
@@ -144,7 +144,10 @@ def test_settings_and_project_format_use_model_settings(configured, tmp_path, mo
 def test_numeric_menu_edit_and_reset_use_existing_project_keys(configured, monkeypatch, tmp_path, name, entry, expected):
     project = Project.model_validate({"dir_path": str(tmp_path), "tts_model_type": "higgs_v3_sglomni", "higgs_v3_seed": 77})
     state = SimpleNamespace(project=project)
-    item = ModelCatalogMenu.make_items(state, configured)[list(configured.parameters).index(name)]
+    # The knobs sit under the "Advanced" menu subheader; parameters keep menu order.
+    knob_items = [item for item in ModelCatalogMenu.make_items(state, configured)
+                  if not isinstance(item, MenuSubheader)]
+    item = knob_items[list(configured.parameters).index(name)]
     saved = []
     monkeypatch.setattr(Project, "save", lambda self: saved.append(ProjectSerializationUtil.to_project_json_dict(self)) or "")
     responses = iter((entry, "-1"))
@@ -299,11 +302,11 @@ def test_configured_readiness_and_menu(configured, monkeypatch, tmp_path):
     items = ModelCatalogMenu.make_items(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")), configured)
     voice_items = VoiceCatalogMenu.make_items(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")), configured)
     assert [item.label for item in voice_items] == ["voice"]
-    assert not voice_items[0].superlabel
-    assert len(items) == 3
-    assert "Temperature" in items[0].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
-    assert "Top-P" in items[1].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
-    assert "Top-K" in items[2].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
-    # No high-level controls, yet the divider still heads the knob settings.
-    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUPERLABEL
-    assert [item.superlabel for item in items] == [MODEL_ADVANCED_SUPERLABEL, "", ""]
+    assert not any(isinstance(item, MenuSubheader) for item in voice_items)
+    assert len(items) == 4
+    assert "Temperature" in items[1].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
+    assert "Top-P" in items[2].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
+    assert "Top-K" in items[3].label(SimpleNamespace(project=Project(tts_model_type="higgs_v3_sglomni")))
+    # No high-level controls, yet the "Advanced" menu subheader still heads the knob settings.
+    from tts_audiobook_tool.menus.model.model_menu_shared import MODEL_ADVANCED_SUBHEADER
+    assert isinstance(items[0], MenuSubheader) and items[0].label == MODEL_ADVANCED_SUBHEADER

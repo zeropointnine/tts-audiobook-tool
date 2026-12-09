@@ -4,7 +4,7 @@ from typing import Any, cast
 import pytest
 
 import tts_audiobook_tool.menus.real_time_playback_menu as menu_module
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.menus.real_time_playback_menu import RealTimePlaybackMenu, do_start
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_util import strip_ansi_codes
@@ -49,10 +49,12 @@ def test_menu_omits_text_source_and_keeps_project_options(monkeypatch) -> None:
     ]
     assert labels == [
         "Start",
+        "Options",
         "Line range (currently: all)",
         "Save output (currently: True)",
     ]
-    assert items[1].superlabel == "Options"
+    # "Options" is now a non-selectable section-header entry above the two options
+    assert isinstance(items[1], MenuSubheader) and items[1].label == "Options"
 
 
 @pytest.mark.parametrize(
@@ -71,7 +73,8 @@ def test_menu_line_range_marks_source_end(monkeypatch, line_range, expected) -> 
     labels: list[str] = []
 
     def capture_menu(_state, _heading, items, **_kwargs):
-        labels.append(strip_ansi_codes(items[1].label(state)))
+        # Index 1 is the "Options" menu subheader; the Line range item follows it
+        labels.append(strip_ansi_codes(items[2].label(state)))
 
     monkeypatch.setattr(MenuUtil, "menu", capture_menu)
 

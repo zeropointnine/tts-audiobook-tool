@@ -2,7 +2,7 @@ from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.menus.concat_menu import ConcatMenu
 from tts_audiobook_tool.menus.chat_menu import ChatMenu
 from tts_audiobook_tool.menus.menu_shared import make_concat_menu_heading
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.menus.real_time_playback_menu import RealTimePlaybackMenu
 from tts_audiobook_tool.menus.options_menu import OptionsMenu
 from tts_audiobook_tool.menus.generate_menu import GenerateMenu
@@ -45,10 +45,10 @@ class MainMenu:
 
         def make_items(_) -> list[MenuItem]:
             items = []
+            items.append(MenuSubheader("Main"))
             items.append(
                 MenuItem(
-                    "Project", lambda _, __: ProjectMenu.menu(state), hotkey="p",
-                    superlabel="Main", superlabel_no_blank_line=True
+                    "Project", lambda _, __: ProjectMenu.menu(state), hotkey="p"
                 )
             )
             items.append(
@@ -69,19 +69,19 @@ class MainMenu:
                 MenuItem(make_concat_menu_heading, on_concat, hotkey="c")
             )
 
+            items.append(MenuSubheader("Voicelab"))
             items.append(
                 MenuItem(
-                    "Realtime playback", on_realtime_audiobook, hotkey="r",
-                    superlabel="Voicelab"
+                    "Realtime playback", on_realtime_audiobook, hotkey="r"
                 )
             )
             items.append(
                 MenuItem("Voice chat", on_chat, hotkey="l")
             )
+            items.append(MenuSubheader("Options and tools"))
             items.append(
                 MenuItem(
-                    "Options", lambda _, __: OptionsMenu.menu(state), hotkey="o",
-                    superlabel="Options and tools"
+                    "Options", lambda _, __: OptionsMenu.menu(state), hotkey="o"
                 )
             )
             items.append(

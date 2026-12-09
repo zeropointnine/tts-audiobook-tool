@@ -30,14 +30,15 @@ def test_concat_menu_places_reason_pauses_in_pause_timing_rules_submenu() -> Non
         items = make_items(state)
 
     labels = [get_string_from(state, item.label) for item in items]
-    superlabels = [
-        get_string_from(state, item.superlabel).strip() for item in items
-    ]
-    options_index = superlabels.index("Options")
-    post_processing_index = superlabels.index("Post-processing")
+    # Menu subheaders are entries in their own right in the item list
+    options_index = labels.index("Options")
+    post_processing_index = labels.index("Post-processing")
 
-    assert labels[options_index + 1] == "Pause modulation"
-    assert labels[post_processing_index].startswith("Loudness")
+    # File type is the first item under the Options header, followed by Pause modulation
+    assert labels[options_index + 1].startswith("File type")
+    assert labels[options_index + 2] == "Pause modulation"
+    # The Post-processing section starts with Loudness
+    assert labels[post_processing_index + 1].startswith("Loudness")
 
     with patch("tts_audiobook_tool.menus.concat_menu.MenuUtil.menu") as menu:
         ConcatMenu.prosody_modulation_menu(state)

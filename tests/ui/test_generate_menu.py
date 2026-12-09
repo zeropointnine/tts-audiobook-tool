@@ -7,7 +7,7 @@ from tts_audiobook_tool.app_types import Strictness
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.constants import COL_DEFAULT, COL_ERROR
 from tts_audiobook_tool.menus.generate_menu import GenerateMenu
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_util import strip_ansi_codes
@@ -132,7 +132,10 @@ def test_generate_menu_replaces_legacy_generation_entries(monkeypatch):
     first_label = items[0].label
     assert callable(first_label)
     assert strip_ansi_codes(first_label(state)) == "Start (0 lines queued)"
-    assert len(items) == 5
+    # The "Options" menu subheader is a non-selectable divider, not a generation
+    # entry; the five selectable entries are Start plus the four options.
+    selectable = [item for item in items if not isinstance(item, MenuSubheader)]
+    assert len(selectable) == 5
 
 
 def test_generate_menu_start_label_shows_queued_line_ranges(monkeypatch):

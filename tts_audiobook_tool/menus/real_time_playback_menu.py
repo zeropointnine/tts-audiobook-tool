@@ -1,6 +1,6 @@
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.app_support import app_hint_util
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.text_ops.range_string_util import RangeStringUtil
 from tts_audiobook_tool import readiness
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
@@ -37,9 +37,9 @@ class RealTimePlaybackMenu:
         # Menu
         items = [
             MenuItem(make_start_label, lambda _, __: do_start(state)),
+            MenuSubheader("Options"),
             MenuItem(
                 make_range_label, lambda _, __: RealTimePlaybackMenu.ask_line_range(state),
-                superlabel="Options"
             ),
             MenuItem(
                 lambda _: make_menu_label("Save output", state.project.realtime_save),

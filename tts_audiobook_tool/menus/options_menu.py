@@ -5,7 +5,7 @@ from tts_audiobook_tool.ask_advanced import AskAdvanced
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.menus.llm_settings_menu import LlmSettingsMenu
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.model_worker import ModelWorker
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts import Tts
@@ -56,8 +56,6 @@ class OptionsMenu:
                 whisper_items.append(MenuItem(
                     lambda _: make_menu_label("Whisper model", state.prefs.stt_variant.id, SttVariant.get_default().id),
                     lambda _, __: OptionsMenu.stt_model_menu(state),
-                    superlabel="Speech-to-text model" if remote_mode else "Model options",
-                    superlabel_no_blank_line=not remote_mode,
                 ))
                 whisper_items.append(MenuItem(
                     lambda _: make_menu_label("Whisper device", state.prefs.stt_config.description),
@@ -65,15 +63,14 @@ class OptionsMenu:
                 ))
 
             if remote_mode:
+                items.append(MenuSubheader(lambda _: OptionsMenu.make_remote_tts_section_header()))
                 items.append(MenuItem(
                     lambda _: make_menu_label(
                         "Server URL",
                         text_util.make_terminal_hyperlink(state.prefs.remote_tts_url,
                             ellipsize(state.prefs.remote_tts_url, 50))
                         if state.prefs.remote_tts_url else f"{COL_ERROR}required"),
-                    lambda _, __: OptionsMenu.ask_remote_tts_url(state),
-                    superlabel=lambda _: OptionsMenu.make_remote_tts_superlabel(),
-                    superlabel_no_blank_line=True))
+                    lambda _, __: OptionsMenu.ask_remote_tts_url(state)))
                 items.append(MenuItem(
                     lambda _: OptionsMenu.make_refresh_remote_tts_label(),
                     lambda _, __: OptionsMenu.refresh_remote_tts(state)))
@@ -89,8 +86,15 @@ class OptionsMenu:
                         "Unload audio.cpp models",
                         lambda _, __: OptionsMenu.unload_audio_cpp_models(),
                     ))
+                # Speech-to-text section: the whisper controls, or (with mlx
+                # whisper in use, which offers none) just the unload action below.
+                items.append(MenuSubheader("Speech-to-text model"))
                 items.extend(whisper_items)
             else:
+                # "Model options" heads the whisper controls; mlx whisper
+                # offers none, leaving the model items below unheaded.
+                if whisper_items:
+                    items.append(MenuSubheader("Model options"))
                 items.extend(whisper_items)
 
                 # TTS force cpu
@@ -117,10 +121,10 @@ class OptionsMenu:
             # Unload models
             items.append(MenuItem(
                 "Unload local models" if remote_mode else "Unload models", on_unload,
-                superlabel="Speech-to-text model" if remote_mode and use_mlx_whisper else "",
             ))
 
             # Various options
+            items.append(MenuSubheader("Various options"))
             items.append(
                 MenuItem(
                     lambda _: make_menu_label(
@@ -131,7 +135,6 @@ class OptionsMenu:
                         ) if state.prefs.llm_url else "none"
                     ),
                     lambda _, __: LlmSettingsMenu.menu(state),
-                    superlabel="Various options"
                 )
             )
 
@@ -149,13 +152,13 @@ class OptionsMenu:
                 )
             )
 
+            items.append(MenuSubheader("Program preferences"))
             items.append(
                 MenuItem(
                     lambda _: make_menu_label(
                         "File dialogs", state.prefs.file_dialog_type.label, FileDialogType.get_default().label
                     ),
                     lambda _, __: OptionsMenu.file_dialog_menu(state),
-                    superlabel="Program preferences",
                 )
             )
 
@@ -408,7 +411,7 @@ class OptionsMenu:
         )
 
     @staticmethod
-    def make_remote_tts_superlabel() -> str:
+    def make_remote_tts_section_header() -> str:
         backend = RemoteTtsDiscovery.get_snapshot().backend_kind
         backend_name = {
             TtsBackendKind.AUDIO_CPP: "audio.cpp",

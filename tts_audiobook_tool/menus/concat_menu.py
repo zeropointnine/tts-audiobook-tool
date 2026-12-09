@@ -9,7 +9,7 @@ from tts_audiobook_tool.menus.menu_shared import make_concat_menu_heading, make_
 from tts_audiobook_tool.concat_util import ConcatUtil
 from tts_audiobook_tool.constants import *
 from tts_audiobook_tool.constants_config import *
-from tts_audiobook_tool.menus.menu_util import MAX_AUTO_HOTKEY_MENU_ITEMS, MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MAX_AUTO_HOTKEY_MENU_ITEMS, MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.text_ops.range_string_util import RangeStringUtil
 from tts_audiobook_tool import text_util
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
@@ -100,11 +100,11 @@ class ConcatMenu:
                 MenuItem(label_function, lambda _, __: section_markers_action(state))
             )
 
+            items.append(MenuSubheader("Options"))
             items.append(
                 MenuItem(
                     lambda _: make_menu_label("File type", file_type_value),
                     lambda _, __: ConcatMenu.file_type_menu(state),
-                    superlabel="Options"
                 )
             )
 
@@ -135,6 +135,7 @@ class ConcatMenu:
                     lambda _, __: ConcatMenu.embed_epub_images_menu(state),
                 ))
 
+            items.append(MenuSubheader("Post-processing"))
             items.append(
                 MenuItem(
                     lambda _: make_menu_label(
@@ -142,7 +143,6 @@ class ConcatMenu:
                         value=state.project.normalization_type.value.label,
                     ),
                     lambda _, __: ConcatMenu.normalization_menu(state),
-                    superlabel="Post-processing"
                 )
             )
 
@@ -188,7 +188,7 @@ class ConcatMenu:
                     MenuItem(
                         f"Open audiobook file in the player app",
                         lambda _, __: ConcatMenu.open_audiobook_menu(state),
-                        superlabel=" ", superlabel_no_blank_line=True # yes rly
+                        blank_line_before=True,
                     )
                 )
 
