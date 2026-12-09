@@ -7,6 +7,62 @@ observations as they come up.
 
 ---
 
+## 2026-12-09: Local-file media errors — per-code messages, single alert
+
+`App.onAudioError` used to report every local-file media error as "File
+missing or renamed", which misdescribes the codec/corruption sub-case (the
+file is present and readable; the audio just won't decode). It now maps
+`MediaError.code` to a message that names its condition without claiming a
+cause the code can't confirm (`App.localAudioMediaErrorMessage`): NETWORK →
+"File missing or renamed" (handle died mid-read), DECODE → "File could
+not be decoded", SRC_NOT_SUPPORTED → "File unreadable or in an
+unsupported format", anything unrecognized → "File could not be read or
+played". The raw error is logged at the call site. ABORTED and null errors are
+silently ignored — an aborted load is an intentional teardown, not a failure
+state (our own `reset()` teardown is already suppressed by the `this.file`
+guard, since `reset()` nulls `file` synchronously and error events fire
+async).
+
+**Double-alert suppression.** A load-time format failure can fire both the
+element's `error` event and the `play()` `NotSupportedError` rejection,
+which used to stack two dialogs. `mediaErrorReported` (set in
+`onAudioError`, cleared at the top of every `loadAudioFileOrUrl`) makes the
+`playerPlay` branch skip its alert while still running teardown. The
+reverse ordering — `play()` rejecting before the error event fires — is
+already covered: the rejection's `reset()` nulls `this.file`, so the event
+handler bails on its guard. Note the flag must *not* be cleared in
+`reset()`: `handleLocalAudioFileUnavailable` calls `reset()` immediately
+after setting it, and the pending `play()` rejection arrives after that.
+
+---
+
+## 2026-12-09: Content-based file validation
+
+File acceptance is detected from container signatures, never from file-name
+suffixes, and lives in exactly one place per path so every input method
+(drag-drop, file picker, URL) behaves identically:
+
+- `MetadataUtil.detectContainer` reads the first 8 bytes (exact read, no
+  read-ahead window, so sniffing never touches the audio/image payload):
+  `"fLaC"` at offset 0 → FLAC, `"ftyp"` at offset 4 → MP4 family (M4A/M4B),
+  otherwise `null`.
+- Local files are validated at the top of `App.loadAudioFileOrUrl`, *before*
+  the early `reset(true)`, so a rejected file cannot retire the current
+  session. URL sources are validated inside `loadAppMetadata` after the
+  source is opened (you cannot sniff before fetching).
+- Scanner selection (FLAC vs MP4 parse path) uses the sniffed container, so
+  a misnamed but valid file loads correctly instead of producing a confusing
+  parse error.
+- `DragDropController` no longer validates extensions; the file input's
+  `accept` attribute was removed with it. Rejections share
+  `MetadataUtil.UNSUPPORTED_FILE_MESSAGE`.
+
+Consequence: the "invalid local file destroys the previous session"
+limitation below now applies only to *valid containers without ABR metadata*
+(e.g. a playable FLAC with no `TTS_AUDIOBOOK_TOOL` tag), not to junk files.
+
+---
+
 ## 2026-12-09: Load errors and session lifecycle
 
 ### Error-branch behavior (failed metadata load)
@@ -33,14 +89,16 @@ active reading session whenever a secondary load failed, and the reset was
 mainly papering over the resulting address-bar inconsistency. The
 conditional approach above removes the need for it.
 
-### Known limitation: invalid local files destroy the previous session
+### Known limitation: valid containers without metadata destroy the previous session
 
 Loading a local file (drop or file picker) wipes the previous session
 *before* metadata parsing, at the early `this.reset(true)` in
-`loadAudioFileOrUrl`. Consequently, loading an invalid local file — e.g. a
-playable FLAC without `tts-audiobook-tool` metadata — kills the currently
-displayed book regardless of how the error branch behaves. The user lands on
-a fresh page with an alert, losing the previous document.
+`loadAudioFileOrUrl`. Consequently, loading a valid container that lacks
+ABR metadata — e.g. a playable FLAC without `tts-audiobook-tool` metadata —
+kills the currently displayed book regardless of how the error branch
+behaves. The user lands on a fresh page with an alert, losing the previous
+document. (Signature-less junk files are rejected before this point; see the
+content-based file validation entry above.)
 
 This is accepted behavior, not an oversight. The early reset exists for two
 reasons (commit `97b4906`):

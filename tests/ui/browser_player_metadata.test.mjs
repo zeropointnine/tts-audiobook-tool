@@ -587,3 +587,41 @@ test("FLAC scan locates TTSA application blocks without reading them", async () 
         { id: "img-0001", offset: imageOffset, length: imagePayload.length },
     ]);
 });
+
+// Container identity comes from leading bytes, not the file name: a
+// misleading name still routes to the right scanner, and signature-less
+// input is rejected before any parse attempt.
+test("detectContainer identifies FLAC and MP4 from content signatures", async () => {
+    const flacBytes = concat("fLaC", patternBytes(16));
+    const mp4Bytes = concat(atom("ftyp", "M4A ", u32(0)), patternBytes(16));
+
+    assert.equal(await MetadataUtil.detectContainer(makeFakeFile(flacBytes, "book.txt")), "flac");
+    assert.equal(await MetadataUtil.detectContainer(makeFakeFile(mp4Bytes, "notes.flac")), "mp4");
+    // A bare "fLaC" prefix is enough; the read clamps to file size.
+    assert.equal(await MetadataUtil.detectContainer(makeFakeFile(concat("fLaC"), "book.flac")), "flac");
+    // Signature-less and empty input is rejected rather than misrouted.
+    assert.equal(await MetadataUtil.detectContainer(makeFakeFile(patternBytes(64), "book.m4a")), null);
+    assert.equal(await MetadataUtil.detectContainer(makeFakeFile(new Uint8Array(0), "book.m4a")), null);
+});
+
+// The old extension-based dispatch turned a non-audio file named ".m4a"
+// into "File has no ABR metadata"; detection now rejects it explicitly.
+test("loadAppMetadata rejects files without a recognized container signature", async () => {
+    const result = await MetadataUtil.loadAppMetadata(makeFakeFile(patternBytes(256), "book.m4a"), null);
+
+    assert.equal(result, MetadataUtil.UNSUPPORTED_FILE_MESSAGE);
+});
+
+// Field-validation failures surface as one generic message regardless of
+// which field failed; the specific validator detail goes to the console.
+test("loadAppMetadata genericizes field validation errors", async () => {
+    const badJson = JSON.stringify({ version: 5, text_segments: "not a list" });
+    const ilst = atom("ilst", freeform(MP4_MEAN, "audiobook-data", 1, badJson));
+    const meta = atom("meta", VERSION_FLAGS, atom("hdlr", new Uint8Array(25)), ilst);
+    const moov = atom("moov", atom("mvhd", new Uint8Array(100)), atom("udta", meta));
+    const bytes = concat(atom("ftyp", "M4A ", u32(0)), moov);
+
+    const result = await MetadataUtil.loadAppMetadata(makeFakeFile(bytes, "book.m4a"), null);
+
+    assert.equal(result, MetadataUtil.MALFORMED_METADATA_MESSAGE);
+});

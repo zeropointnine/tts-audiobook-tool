@@ -38,6 +38,9 @@ class App {
     isStarted = false;
     isLoading = false;
     loadRequestId = 0;
+    // Set when the audio element's error event reports a failure, so the
+    // matching play() rejection doesn't stack a second alert on it.
+    mediaErrorReported = false;
     pollIntervalId = -1;
     lastStorePositionTime = 0;
     appMetadata = null;
@@ -217,7 +220,23 @@ class App {
 
     async loadAudioFileOrUrl(pFile, pUrl) {
 
+        // Detect the container by content before any state changes, so every
+        // input path (drag-drop, file picker) rejects unsupported files
+        // identically, and a rejected file cannot retire the current session.
+        // URL sources are detected inside loadAppMetadata, after the source
+        // is opened.
+        if (pFile) {
+            const container = await MetadataUtil.detectContainer(pFile);
+            if (!container) {
+                alert(MetadataUtil.UNSUPPORTED_FILE_MESSAGE);
+                return;
+            }
+        }
+
         const requestId = ++this.loadRequestId;
+        // Each load owns its alert-suppression flag; a previous load's
+        // outcome must not silence this load's alerts.
+        this.mediaErrorReported = false;
         ShowUtil.hide(this.playerHolder, false);
 
         if (this.toast.isShowingPlayPrompt()) {
@@ -256,7 +275,8 @@ class App {
                 appMetadata = await MetadataUtil.loadAppMetadata(imageSource, pUrl);
             }
         } catch (error) {
-            appMetadata = `Error opening audiobook: ${error}`;
+            console.error("Error opening audiobook", error);
+            appMetadata = MetadataUtil.OPEN_FAILURE_MESSAGE;
         }
 
         if (requestId !== this.loadRequestId) {
@@ -284,7 +304,7 @@ class App {
                 this.audio.load();
                 URL.revokeObjectURL(preparedAudioSrc);
             }
-            const errorMessage = appMetadata || "No tts-audiobook-tool metadata found";
+            const errorMessage = appMetadata || MetadataUtil.NO_ABR_METADATA_MESSAGE;
             // Keep any already-loaded session intact: the failed load never
             // started its own poll loop, and for file loads the early reset()
             // above already retired the previous session.
@@ -497,9 +517,37 @@ class App {
     }
 
     onAudioError(e) {
-        if (this.file) {
-            console.error("Local audio file media error", e.target.error);
-            this.handleLocalAudioFileUnavailable();
+        if (!this.file) {
+            return;
+        }
+        const mediaError = e.target.error;
+        console.error("Local audio file media error", mediaError);
+        // An aborted load is an intentional teardown, not a failure state.
+        if (!mediaError || mediaError.code === MediaError.MEDIA_ERR_ABORTED) {
+            return;
+        }
+        // Suppress the duplicate play() NotSupportedError alert: the
+        // element has already reported this failure.
+        this.mediaErrorReported = true;
+        this.handleLocalAudioFileUnavailable(this.localAudioMediaErrorMessage(mediaError.code));
+    }
+
+    /**
+     * Map a local-file MediaError code to its user-facing message. Each
+     * message names its condition without asserting a cause the code can't
+     * confirm; the raw error is logged at the call site. NETWORK on a local
+     * file means the handle died mid-read (moved, renamed, or deleted).
+     */
+    localAudioMediaErrorMessage(code) {
+        switch (code) {
+            case MediaError.MEDIA_ERR_NETWORK:
+                return "File missing or renamed";
+            case MediaError.MEDIA_ERR_DECODE:
+                return "File could not be decoded";
+            case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+                return "File unreadable or in an unsupported format";
+            default:
+                return "File could not be read or played";
         }
     }
 
@@ -544,10 +592,7 @@ class App {
 
     onZombieDetected = (originalTime) => {
         if (this.file) {
-            let s = "The browser has dropped the handle to the local audio file.\n\n";
-            s += "This can occur when the mobile browser tab is put into the background while the audio is paused, unfortunately.\n\n";
-            s += "Please load the file again to resume.";
-            this.handleLocalAudioFileUnavailable(s);
+            this.handleLocalAudioFileUnavailable();
         } else {
             // "Reload" the audio src to resolve
             this.audio.src = this.url;
@@ -647,8 +692,14 @@ class App {
             if (error.name == "NotAllowedError") {
                 this.toast.show("Click to play audio", true);
             } else if (error.name == "NotSupportedError") {
-                const s = `Error: ${error.name}\nCode: ${error.code}\n\nMessage: ${error.message}`;
-                alert(s);
+                // Diagnostic dump goes to the console; the alert stays
+                // human-readable per the player's message style.
+                console.error("audio.play() NotSupportedError", error);
+                // The element may have already reported this failure via
+                // its error event; don't stack a second dialog on it.
+                if (!this.mediaErrorReported) {
+                    alert("File could not be played: the browser doesn't support its audio format");
+                }
                 this.storageController.clearLastOpened();
                 this.reset();
             } else {

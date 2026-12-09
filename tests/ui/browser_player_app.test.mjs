@@ -3,7 +3,16 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 
-const context = vm.createContext({ console });
+const context = vm.createContext({
+    console,
+    // app.js reads this browser global only inside the methods under test.
+    MediaError: {
+        MEDIA_ERR_ABORTED: 1,
+        MEDIA_ERR_NETWORK: 2,
+        MEDIA_ERR_DECODE: 3,
+        MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+    },
+});
 const source = readFileSync(new URL("../../browser_player/app.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.App = App;`, context);
 
@@ -57,4 +66,73 @@ test("zombie checks do not trigger resume scrolling", () => {
     app.zombieChecker.isChecking = true;
     app.onAudioPlay();
     assert.deepEqual(calls, []);
+});
+
+// Minimal harness for the local-file media-error paths: records alerts and
+// reset calls instead of touching the DOM.
+function makeErrorApp() {
+    const alerts = [];
+    context.alert = (message) => alerts.push(message);
+    const app = Object.create(context.App.prototype);
+    app.file = { name: "book.m4a" };
+    app.mediaErrorReported = false;
+    let resetCount = 0;
+    app.reset = () => { resetCount += 1; };
+    app.storageController = { clearLastOpened: () => {} };
+    return { app, alerts, resetCount: () => resetCount };
+}
+
+// Each MediaError code names its own condition; the alert never claims a
+// cause the code can't confirm (the raw error goes to the console).
+test("local-file media errors map to per-code messages", () => {
+    const { MediaError } = context;
+    const cases = [
+        [MediaError.MEDIA_ERR_NETWORK, "File missing or renamed"],
+        [MediaError.MEDIA_ERR_DECODE, "File could not be decoded"],
+        [MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED, "File unreadable or in an unsupported format"],
+        [99, "File could not be read or played"],
+    ];
+    for (const [code, message] of cases) {
+        const { app, alerts, resetCount } = makeErrorApp();
+        app.onAudioError({ target: { error: { code } } });
+        assert.deepEqual(alerts, [message]);
+        assert.equal(app.mediaErrorReported, true);
+        assert.equal(resetCount(), 1);
+    }
+});
+
+// A null error or an aborted load isn't a failure state worth a dialog.
+test("aborted and error-less media events are not reported", () => {
+    for (const error of [null, { code: context.MediaError.MEDIA_ERR_ABORTED }]) {
+        const { app, alerts, resetCount } = makeErrorApp();
+        app.onAudioError({ target: { error } });
+        assert.deepEqual(alerts, []);
+        assert.equal(resetCount(), 0);
+    }
+});
+
+// Without a loaded file there is nothing to report on.
+test("media errors without a loaded file are ignored", () => {
+    const { app, alerts, resetCount } = makeErrorApp();
+    app.file = null;
+    app.onAudioError({ target: { error: { code: 4 } } });
+    assert.deepEqual(alerts, []);
+    assert.equal(resetCount(), 0);
+});
+
+// When the element already reported the failure, play()'s NotSupportedError
+// rejection must not stack a second dialog; teardown still runs either way.
+test("play() format alert is suppressed after the element reported", async () => {
+    const message = "File could not be played: the browser doesn't support its audio format";
+    for (const reported of [true, false]) {
+        const { app, alerts, resetCount } = makeErrorApp();
+        app.mediaErrorReported = reported;
+        app.file = null; // skip pre-playback validation
+        app.audio = {
+            play: () => Promise.reject(Object.assign(new Error("nope"), { name: "NotSupportedError" })),
+        };
+        await app.playerPlay();
+        assert.deepEqual(alerts, reported ? [] : [message]);
+        assert.equal(resetCount(), 1);
+    }
 });

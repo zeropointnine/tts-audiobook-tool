@@ -9,6 +9,39 @@ class MetadataUtil {
     // Unrecognized fields are ignored, as ABR v5 requires of readers.
     static MAX_SUPPORTED_ABR_VERSION = 6;
 
+    // Single message for container detection failures, shared by every input
+    // path (drag-drop, file picker, URL) so error text never depends on how
+    // the file was entered. Deliberately generic: no format list or metadata
+    // contract to keep accurate as detection evolves.
+    static UNSUPPORTED_FILE_MESSAGE = "Unsupported file type."
+        + " Use a file exported by tts-audiobook-tool.";
+
+    // Canonical message for a valid container whose metadata tag is absent.
+    // loadAppMetadata returns it for the missing-tag case, and App references
+    // the same constant as its defensive fallback for falsy returns.
+    static NO_ABR_METADATA_MESSAGE = "Audio file has no ABR metadata";
+
+    // Shared message for every "metadata present but unusable" case: the
+    // tag value is not valid JSON, it parses to a non-object, or it parses
+    // to an object that violates the ABR contract (malformed segments,
+    // missing required fields, etc.). Raw detail (parse error, payload
+    // shape, or validator string) goes to the console, not the alert. The
+    // too-new-version message is deliberately excluded — it carries
+    // actionable guidance ("update the browser player") and stays
+    // user-facing.
+    static MALFORMED_METADATA_MESSAGE = "Audio file has malformed ABR metadata";
+
+    // The source's bytes could not be obtained or parsed: a remote fetch
+    // that failed (dead link, unreachable host, or a host without Range
+    // support), a dead local file handle, or corrupt/truncated container
+    // data. Raw error goes to the console.
+    static READ_FAILURE_MESSAGE = "File or URL could not be read";
+
+    // The source itself could not be opened (e.g. an unparseable URL, a
+    // missing file: URL, or a failed fetch), or an unexpected exception
+    // escaped the load. Raw error goes to the console.
+    static OPEN_FAILURE_MESSAGE = "File or URL could not be opened";
+
     // The end of the top-level box that held the v6 text tag. Trailing image
     // discovery starts here and is not part of loading the playable metadata.
     static #imageScanStarts = new WeakMap();
@@ -25,6 +58,29 @@ class MetadataUtil {
             throw new Error(`Could not open local file: ${response.status}`);
         }
         return response.blob();
+    }
+
+    /**
+     * Identify the audio container from its content signature rather than the
+     * file name: FLAC starts with "fLaC"; MP4-family containers (M4A/M4B) are
+     * ISO base media and carry "ftyp" at offset 4. Misnamed files are
+     * therefore detected by what they are, and non-audio files get a clean
+     * rejection instead of a confusing parse error.
+     * @returns {Promise<"flac"|"mp4"|null>} null when neither signature is present
+     */
+    static async detectContainer(file) {
+        // Exact 8-byte read: sniffing must not pull a MetadataByteReader
+        // read-ahead window, which could reach into the audio/image payload.
+        const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+        // latin1 maps bytes 1:1, so the ASCII signatures compare exactly.
+        const decoder = new TextDecoder("latin1");
+        if (head.byteLength >= 4 && decoder.decode(head.subarray(0, 4)) === "fLaC") {
+            return "flac";
+        }
+        if (head.byteLength >= 8 && decoder.decode(head.subarray(4, 8)) === "ftyp") {
+            return "mp4";
+        }
+        return null;
     }
 
     static async loadAppMetadata(file, url) {
@@ -47,30 +103,66 @@ class MetadataUtil {
             if (!file && url) {
                 file = await MetadataUtil.openUrlSource(url);
             }
-            isFlac = /\.flac(?:[?#]|$)/i.test(url || file.url || file.name);
+            const container = await MetadataUtil.detectContainer(file);
+            if (!container) {
+                return MetadataUtil.UNSUPPORTED_FILE_MESSAGE;
+            }
+            isFlac = container === "flac";
             entries = isFlac
                 ? await MetadataUtil.readFlacEntries(file, "TTS_AUDIOBOOK_TOOL")
                 : await MetadataUtil.readMp4Entries(file, "tts-audiobook-tool", "audiobook-data", parseTextTag);
         } catch (error) {
-            return "Error parsing data:" + error;
+            console.error("Error reading audiobook data", error);
+            return MetadataUtil.READ_FAILURE_MESSAGE;
         }
         if (!entries.value) {
-            return "File has no ABR metadata";
+            return MetadataUtil.NO_ABR_METADATA_MESSAGE;
         }
         if (isFlac) {
             parseTextTag(entries.value);
         }
         if (parseError) {
-            return "Couldn't parse metadata: " + parseError;
+            console.error("Couldn't parse ABR metadata tag", parseError);
+            return MetadataUtil.MALFORMED_METADATA_MESSAGE;
+        }
+
+        // A too-new spec version keeps its own actionable message; everything
+        // normalizeAppMetadata rejects beyond that is field-validation detail
+        // that goes to the console behind one generic message.
+        if (Number.isInteger(rawMetadata?.version)
+            && rawMetadata.version > MetadataUtil.MAX_SUPPORTED_ABR_VERSION) {
+            return MetadataUtil.abrVersionTooNewMessage(rawMetadata.version);
         }
 
         const trailingImages = !isFlac && rawMetadata?.version === 6;
         const metadata = MetadataUtil.normalizeAppMetadata(rawMetadata,
             trailingImages ? null : entries.images, { trailingImages });
+        // Both rejection shapes surface as the shared malformed message:
+        // the non-object payload is already logged inside
+        // normalizeAppMetadata, and the field-validation detail is logged
+        // here since nothing else sees it.
+        if (typeof metadata === "string") {
+            if (metadata !== MetadataUtil.MALFORMED_METADATA_MESSAGE) {
+                console.error("Invalid ABR metadata", metadata);
+            }
+            return MetadataUtil.MALFORMED_METADATA_MESSAGE;
+        }
         if (trailingImages && typeof metadata !== "string" && metadata.images.length) {
             MetadataUtil.#imageScanStarts.set(metadata, entries.scanStart);
         }
         return metadata;
+    }
+
+    /**
+     * Actionable message for files declaring a spec version this player
+     * doesn't understand. Shared by the guard in normalizeAppMetadata and
+     * the pre-normalize check in loadAppMetadata so both render identically.
+     */
+    static abrVersionTooNewMessage(version) {
+        return `This file uses ABR metadata version ${version},`
+            + ` which is newer than this player supports`
+            + ` (up to version ${MetadataUtil.MAX_SUPPORTED_ABR_VERSION}).`
+            + ` Update the browser player.`;
     }
 
     /**
@@ -82,17 +174,16 @@ class MetadataUtil {
         { trailingImages = false } = {}) {
 
         if (!rawMetadata || typeof rawMetadata !== "object" || Array.isArray(rawMetadata)) {
-            return "Couldn't parse metadata"
+            console.error("ABR metadata payload is not an object:",
+                rawMetadata === null ? "null" : (Array.isArray(rawMetadata) ? "array" : typeof rawMetadata));
+            return MetadataUtil.MALFORMED_METADATA_MESSAGE
         }
 
         // Reject newer-spec files before touching any other field, so unknown
         // future shapes can't trigger parse/validation errors first.
         if (Number.isInteger(rawMetadata["version"])
             && rawMetadata["version"] > MetadataUtil.MAX_SUPPORTED_ABR_VERSION) {
-            return `This file uses ABR metadata version ${rawMetadata["version"]},`
-                + ` which is newer than this player supports`
-                + ` (up to version ${MetadataUtil.MAX_SUPPORTED_ABR_VERSION}).`
-                + ` Please update the browser player.`;
+            return MetadataUtil.abrVersionTooNewMessage(rawMetadata["version"]);
         }
 
         const textSegmentResult = MetadataUtil.normalizeTextSegments(rawMetadata["text_segments"]);
