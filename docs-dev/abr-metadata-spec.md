@@ -398,14 +398,28 @@ leaves of the conceptual flattened `text_segments` sequence:
 - `mime`: image media type
 - `width`, `height`: native pixel dimensions, so readers can reserve layout space before
   the bytes load
+- `page` (optional): a positive integer marking an image of an *image page*, a source
+  page with no text (eg a cover, a color insert or a chapter title page). Adjacent
+  entries with the same anchor, position and `page` value belong to one page. The value
+  is a grouping key, not a sequence: values may skip numbers. Absent for images among
+  the text.
 
 Producer rules: an image of a phrase group anchors `"before"` the group's first leaf or
 `"after"` its last leaf, so it never falls inside a nested subdivision group. Entries at
-the same anchor and position are in display order. When embedding is enabled, each
-concat export carries the full book's images alongside its full text, even where
-no audio is playable in that part. Writers omit the field when there are no images.
+the same anchor and position are in display order. Image-page entries lead the
+`"before"` entries of a section's first leaf and trail the `"after"` entries of its
+last leaf. When embedding is enabled, each concat export carries the full book's images
+alongside its full text, even where no audio is playable in that part. Writers omit the
+field when there are no images, and `page` on images among the text.
 
-Readers drop malformed entries and never reject a payload because of them. For v6 MP4,
+Readers drop malformed entries and never reject a payload because of them. A malformed
+`page` is ignored, not the entry. The browser player shows the image pages at a
+section's edges outside the section's text block, one card per run of consecutive
+image-page entries (it doesn't render the page boundaries within a run, except that
+the book's first image page, normally the cover, gets a card of its own), and any other
+`page` entry as a regular image; readers that ignore `page` show all images at their
+anchors. `page` was added under the version 5 forward-compatibility rule and does not
+change the version. For v6 MP4,
 valid placements are rendered before their container entries are looked up; any missing
 images can then be shown as unavailable in their reserved space. Images are display-only:
 they do not take part in bookmarks, sections, playback identity or timing.

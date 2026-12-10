@@ -126,6 +126,8 @@ class PhraseGroup:
             is_dialog: bool = False,
             images_before: list[str] | None = None,
             images_after: list[str] | None = None,
+            images_before_pages: list[int] | None = None,
+            images_after_pages: list[int] | None = None,
     ):
         self._presentable_text_memo: str | None = None
         self._presentable_text_lf_ansi_memo: str | None = None
@@ -142,6 +144,33 @@ class PhraseGroup:
         # See docs-dev/epub-images.md
         self.images_before: list[str] = list(images_before or [])
         self.images_after: list[str] = list(images_after or [])
+        # Image page ordinal of each images_before / images_after entry
+        # (parallel lists): 0 = an image among the text; n >= 1 = an image of
+        # image page n (a text-less EPUB document), which the browser player
+        # shows outside the section's text, in one card per run of pages.
+        # Entries with equal adjacent ordinals are one page. Empty = all 0.
+        # Read through `image_pages()`, which treats a list that doesn't match
+        # its image list as empty.
+        self.images_before_pages: list[int] = list(images_before_pages or [])
+        self.images_after_pages: list[int] = list(images_after_pages or [])
+
+    def image_pages(self, position: str) -> list[int]:
+        """
+        The image page ordinal of each image of `position` ("before" or
+        "after"), 0 for images among the text. See `images_before_pages`.
+        """
+        images, pages = (
+            (self.images_before, self.images_before_pages)
+            if position == "before"
+            else (self.images_after, self.images_after_pages)
+        )
+        if len(pages) != len(images) or not all(PhraseGroup._is_page_ordinal(page) for page in pages):
+            return [0] * len(images)
+        return list(pages)
+
+    @staticmethod
+    def _is_page_ordinal(value: Any) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
     @property
     def phrases(self) -> list[Phrase]:
@@ -255,6 +284,10 @@ class PhraseGroup:
             result["images_before"] = list(self.images_before)
         if self.images_after:
             result["images_after"] = list(self.images_after)
+        for key, position in (("images_before_pages", "before"), ("images_after_pages", "after")):
+            pages = self.image_pages(position)
+            if any(pages):
+                result[key] = pages
         result["phrases"] = self.to_json_dict_list()
         return result
 
@@ -283,12 +316,20 @@ class PhraseGroup:
                 is_dialog = value.get("is_dialog", False) is True
                 images_before = PhraseGroup._image_list_from_json(value.get("images_before"))
                 images_after = PhraseGroup._image_list_from_json(value.get("images_after"))
+                images_before_pages = PhraseGroup._image_pages_from_json(
+                    value.get("images_before_pages"), value.get("images_before"), images_before
+                )
+                images_after_pages = PhraseGroup._image_pages_from_json(
+                    value.get("images_after_pages"), value.get("images_after"), images_after
+                )
             else:
                 phrase_dicts = value
                 voice_index = 0
                 is_dialog = False
                 images_before = []
                 images_after = []
+                images_before_pages = []
+                images_after_pages = []
 
             if not isinstance(phrase_dicts, list):
                 return f"Expected phrase list: {phrase_dicts}"
@@ -316,6 +357,8 @@ class PhraseGroup:
                 is_dialog=is_dialog,
                 images_before=images_before,
                 images_after=images_after,
+                images_before_pages=images_before_pages,
+                images_after_pages=images_after_pages,
             )
             text_groups.append(group)
 
@@ -328,6 +371,17 @@ class PhraseGroup:
         if not isinstance(value, list):
             return []
         return [item for item in value if isinstance(item, str) and item]
+
+    @staticmethod
+    def _image_pages_from_json(value: Any, raw_images: Any, images: list[str]) -> list[int]:
+        # Display-only data: a malformed value, or one that no longer lines up
+        # with its image list (malformed image entries were dropped), means
+        # "all images among the text"
+        if not isinstance(value, list) or not isinstance(raw_images, list) or len(raw_images) != len(images):
+            return []
+        if len(value) != len(images) or not all(PhraseGroup._is_page_ordinal(item) for item in value):
+            return []
+        return list(value)
 
     @staticmethod
     def phrase_groups_to_json_list(groups: list[PhraseGroup]) -> list[dict]:

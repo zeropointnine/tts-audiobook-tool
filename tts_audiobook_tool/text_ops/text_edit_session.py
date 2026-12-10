@@ -281,12 +281,14 @@ class TextEditSession:
                     voice_index=phrase_group.voice_index,
                     is_dialog=phrase_group.is_dialog,
                     images_before=phrase_group.images_before,
+                    images_before_pages=phrase_group.images_before_pages,
                 )
                 right_group = PhraseGroup(
                     phrases=phrase_group.phrases[boundary:],
                     voice_index=phrase_group.voice_index,
                     is_dialog=phrase_group.is_dialog,
                     images_after=phrase_group.images_after,
+                    images_after_pages=phrase_group.images_after_pages,
                 )
                 right_item = StagedPhraseGroup(
                     item_id=self.take_item_id(),
@@ -325,7 +327,8 @@ class TextEditSession:
 
         Preserves:
         - voice_index, is_dialog and display image references
-          (images_before / images_after) of the PhraseGroup.
+          (images_before / images_after, with their image page ordinals) of
+          the PhraseGroup.
         - ``SECTION_BREAK`` and ``PHRASE_QUOTE_END`` on the original group's
           last phrase, because these semantic reasons cannot be recovered from
           the isolated spot-edit text.
@@ -387,6 +390,8 @@ class TextEditSession:
                     is_dialog=original_group.is_dialog,
                     images_before=original_group.images_before,
                     images_after=original_group.images_after,
+                    images_before_pages=original_group.images_before_pages,
+                    images_after_pages=original_group.images_after_pages,
                 )
 
                 # A change which only affected trailing whitespace re-creates

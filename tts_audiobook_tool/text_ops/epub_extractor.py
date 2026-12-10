@@ -5,7 +5,7 @@ import posixpath
 import re
 import shutil
 import importlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html import unescape
 from urllib.parse import unquote, urlsplit
 from collections.abc import Callable
@@ -92,18 +92,28 @@ class EpubImageAnchor:
     `path` is the image resource's package path (EbookLib `file_name` form).
     `word_offset` is the number of words of the containing text (a slice, an
     extraction result or an assembled chapter) that precede the image.
+    `source_href` is the document the image is in, set once the anchor joins an
+    assembled chapter (splits a dropped chapter's images into image pages).
     """
     path: str
     word_offset: int
+    source_href: str = ""
 
 
 @dataclass(frozen=True)
 class EpubImagePage:
-    """A text-less image page after a chapter's last text (see `EpubExtractor.take_opening_pages`)."""
+    """
+    A text-less image page: the images of one source document that has no
+    text. Shown outside the text by the browser player (in the card of its run
+    of pages) when it is in a chapter's `opening_pages` / `closing_pages`.
+    Also the unit
+    `EpubExtractor.take_opening_pages` decides on. See docs-dev/epub-images.md
+    """
     href: str
-    # The page's anchors, as added to the chapter being assembled
+    # The page's anchors, in document order. Their word offsets are unused
+    # once the page is in a chapter's opening or closing pages.
     anchors: list[EpubImageAnchor]
-    is_front_matter: bool
+    is_front_matter: bool = False
 
 
 @dataclass
@@ -116,6 +126,16 @@ class EpubTextChapter:
     styled: StyledText | None = None
     # Display images, in document order, with offsets into `text`
     images: list[EpubImageAnchor] = field(default_factory=list)
+    # Image pages (text-less documents) that belong to no section with text,
+    # shown in cards of their own outside the chapter's text, in reading
+    # order: those before the chapter (pages before the book's first TOC
+    # target, text-less TOC sections such as "Cover" or "Color Gallery",
+    # dropped sections), and those after it with no text following (eg a bonus
+    # gallery at the end of the book). The chapter's own image-only pages (its
+    # title page, an opening spread, an illustration of its last scene) are in
+    # `images`. See docs-dev/epub-images.md
+    opening_pages: list[EpubImagePage] = field(default_factory=list)
+    closing_pages: list[EpubImagePage] = field(default_factory=list)
 
 
 @dataclass
@@ -1128,38 +1148,80 @@ class EpubExtractor:
                 href=source_chapter.href,
                 text=result.text,
                 styled=result.styled,
-                images=list(result.images),
+                images=[replace(image, source_href=source_chapter.href) for image in result.images],
             )
             for source_chapter, result in extracted_chapters
         ]
+        # Without navigation, documents after the book's last text are pages
+        # trailing it, not text-less sections: they stay among its text
         return EpubExtractor.keep_chapters_carrying_images(
-            chapters, [bool(chapter.text.strip()) for chapter in chapters]
+            chapters, [bool(chapter.text.strip()) for chapter in chapters], trailing_pages_inline=True
         )
 
     @staticmethod
     def keep_chapters_carrying_images(
             chapters: list[EpubTextChapter],
             keep_flags: list[bool],
+            trailing_pages_inline: bool = False,
     ) -> list[EpubTextChapter]:
         """
         Returns the chapters to keep. Images of dropped chapters (eg image-only
-        cover and insert pages) move to the start of the next kept chapter, or,
-        when no kept chapter follows, to the end of the last one.
-        See docs-dev/epub-images.md
+        cover and insert pages) become image pages, one per source document,
+        that open the next kept chapter, or, when no kept chapter follows, close
+        the last one (or, with `trailing_pages_inline`, join the images after
+        its text). A dropped chapter's own opening and closing pages move with
+        them. See docs-dev/epub-images.md
         """
         kept: list[EpubTextChapter] = []
-        pending: list[EpubImageAnchor] = []
+        pending: list[EpubImagePage] = []
         for chapter, keep in zip(chapters, keep_flags, strict=True):
             if not keep:
-                pending.extend(EpubImageAnchor(image.path, 0) for image in chapter.images)
+                pending.extend(chapter.opening_pages)
+                pending.extend(EpubExtractor.split_image_pages(chapter.images, chapter.href))
+                pending.extend(chapter.closing_pages)
                 continue
             if pending:
-                chapter.images = pending + chapter.images
+                chapter.opening_pages = EpubExtractor.merge_image_pages(pending + chapter.opening_pages)
                 pending = []
             kept.append(chapter)
         if pending and kept:
-            kept[-1].images.extend(EpubImageAnchor(image.path, EPUB_IMAGE_OFFSET_END) for image in pending)
+            if trailing_pages_inline:
+                kept[-1].images.extend(
+                    EpubImageAnchor(anchor.path, EPUB_IMAGE_OFFSET_END, anchor.source_href)
+                    for page in pending
+                    for anchor in page.anchors
+                )
+            else:
+                kept[-1].closing_pages = EpubExtractor.merge_image_pages(kept[-1].closing_pages + pending)
         return kept
+
+    @staticmethod
+    def split_image_pages(anchors: list[EpubImageAnchor], fallback_href: str) -> list[EpubImagePage]:
+        """
+        Image pages of `anchors`, one per run of anchors from one source
+        document (`source_href`, else `fallback_href`)
+        """
+        pages: list[EpubImagePage] = []
+        for anchor in anchors:
+            EpubExtractor.append_image_page(pages, EpubImagePage(anchor.source_href or fallback_href, [anchor]))
+        return pages
+
+    @staticmethod
+    def append_image_page(pages: list[EpubImagePage], page: EpubImagePage) -> None:
+        """Appends `page`, merged into the last page when both are of the same document."""
+        if pages and pages[-1].href == page.href:
+            last = pages[-1]
+            pages[-1] = EpubImagePage(last.href, last.anchors + page.anchors, last.is_front_matter)
+        else:
+            pages.append(page)
+
+    @staticmethod
+    def merge_image_pages(pages: list[EpubImagePage]) -> list[EpubImagePage]:
+        """`pages` with adjacent pages of the same document merged."""
+        result: list[EpubImagePage] = []
+        for page in pages:
+            EpubExtractor.append_image_page(result, page)
+        return result
 
     @staticmethod
     def assemble_navigation_text_chapters(
@@ -1179,12 +1241,25 @@ class EpubExtractor:
         gap_images: list[str] = []
         gap_all_displayed = True
         gap_has_blank_document = False
-        # Images of the chapter being assembled, with offsets into its joined
-        # text; kept across flushes while that chapter has no text yet
+        # Images among the text of the chapter being assembled, with offsets
+        # into its joined text
         chapter_images: list[EpubImageAnchor] = []
+        # Image pages before the first text of the chapter being assembled
+        # that belong to no section with text: pages before the book's first
+        # navigation target, and those of text-less TOC sections ("Cover",
+        # "Color Gallery"). Kept across flushes while the chapter has no text.
+        opening_pages: list[EpubImagePage] = []
+        # Image pages of the current navigation section before its first text
+        # (its title page, an opening spread moved to it). They are the
+        # section's own, among its text images, once its text arrives; if
+        # another target supersedes the still-empty section, they are pages of
+        # a text-less TOC section (opening_pages).
+        section_pages: list[EpubImagePage] = []
         # Text-less image pages after the chapter's last text part, and that
         # part's document: when the next navigation target arrives, some may
-        # open the next chapter instead (opening_page_side)
+        # open the next chapter instead (opening_page_side). Their anchors are
+        # in chapter_images, where the rest stay: a page trailing a chapter's
+        # text is usually an illustration of its last scene.
         trailing_pages: list[EpubImagePage] = []
         last_text_href = ""
         chapter_word_count = 0
@@ -1195,7 +1270,7 @@ class EpubExtractor:
 
         def flush_text_chapter() -> None:
             nonlocal text_parts, styled_parts, current_target, fallback_title, fallback_href, used_navigation
-            nonlocal chapter_images, chapter_word_count, separators
+            nonlocal chapter_images, opening_pages, chapter_word_count, separators
             if not text_parts:
                 return
             title = current_target.title if current_target is not None else fallback_title
@@ -1215,12 +1290,14 @@ class EpubExtractor:
             text_chapters.append(EpubTextChapter(
                 title=title, href=href, text=text, styled=styled,
                 images=chapter_images,
+                opening_pages=opening_pages,
             ))
             used_navigation = used_navigation or current_target is not None
             text_parts = []
             styled_parts = []
             separators = []
             chapter_images = []
+            opening_pages = []
             chapter_word_count = 0
             current_target = None
             fallback_title = ""
@@ -1241,34 +1318,60 @@ class EpubExtractor:
             for text_slice in slices:
                 if text_slice.navigation_target is not None:
                     if text_parts:
-                        opening_pages = EpubExtractor.take_opening_pages(
+                        # Trailing pages open the next chapter, or stay among
+                        # this one's text images
+                        moved_pages = EpubExtractor.take_opening_pages(
                             trailing_pages,
                             last_text_href,
                             source_chapter.href,
                             target_is_title_page=not text_slice.text.strip(),
                             target_is_back_matter=EpubExtractor.is_back_matter_from(extracted_chapters, document_index),
                         )
-                        opening_anchors = [anchor for page in opening_pages for anchor in page.anchors]
-                        if opening_anchors:
-                            moved = {id(anchor) for anchor in opening_anchors}
-                            chapter_images = [anchor for anchor in chapter_images if id(anchor) not in moved]
+                        moved_anchor_ids = {id(anchor) for page in moved_pages for anchor in page.anchors}
+                        if moved_anchor_ids:
+                            chapter_images = [anchor for anchor in chapter_images if id(anchor) not in moved_anchor_ids]
                         flush_text_chapter()
                         trailing_pages = []
-                        chapter_images.extend(EpubImageAnchor(anchor.path, 0) for anchor in opening_anchors)
-                    elif current_target is not None:
-                        warning = EpubExtractor.format_warning(
-                            "Omitted empty EPUB navigation section before",
-                            f"{text_slice.navigation_target.href}: {current_target.title}",
-                        )
-                        warnings.append(warning)
-                        significant_warnings.append(warning)
+                        section_pages = EpubExtractor.merge_image_pages(moved_pages)
+                    else:
+                        # The previous section had no text
+                        opening_pages = EpubExtractor.merge_image_pages(opening_pages + section_pages)
+                        section_pages = []
+                        if current_target is not None:
+                            warning = EpubExtractor.format_warning(
+                                "Omitted empty EPUB navigation section before",
+                                f"{text_slice.navigation_target.href}: {current_target.title}",
+                            )
+                            warnings.append(warning)
+                            significant_warnings.append(warning)
                     current_target = text_slice.navigation_target
 
                 slice_anchors = [
-                    EpubImageAnchor(image.path, chapter_word_count + min(image.word_offset, count_words(text_slice.text)))
+                    EpubImageAnchor(
+                        image.path,
+                        chapter_word_count + min(image.word_offset, count_words(text_slice.text)),
+                        source_chapter.href,
+                    )
                     for image in text_slice.images
                 ]
-                chapter_images.extend(slice_anchors)
+                if not text_slice.text.strip() and not text_parts:
+                    # Before any text of the chapter: the current section's
+                    # page, or one belonging to no section
+                    if slice_anchors:
+                        EpubExtractor.append_image_page(
+                            section_pages if current_target is not None else opening_pages,
+                            EpubImagePage(source_chapter.href, slice_anchors),
+                        )
+                else:
+                    if not text_parts and section_pages:
+                        # The section's first text: its pages precede it
+                        chapter_images.extend(
+                            EpubImageAnchor(anchor.path, 0, anchor.source_href)
+                            for page in section_pages
+                            for anchor in page.anchors
+                        )
+                        section_pages = []
+                    chapter_images.extend(slice_anchors)
                 if not text_slice.text.strip():
                     if text_parts and slice_anchors and text_slice.navigation_target is None:
                         trailing_pages.append(EpubImagePage(
@@ -1315,17 +1418,23 @@ class EpubExtractor:
                 )
             ):
                 current_target = None
+                # Its pages belong to no section with text
+                opening_pages = EpubExtractor.merge_image_pages(opening_pages + section_pages)
+                section_pages = []
 
         if text_parts:
+            # Pages after the book's last text stay among its images
             flush_text_chapter()
         elif current_target is not None:
             warning = f"Omitted empty EPUB navigation section: {current_target.title}"
             warnings.append(warning)
             significant_warnings.append(warning)
-        if chapter_images and text_chapters:
-            # Images after the last text of the book
-            text_chapters[-1].images.extend(
-                EpubImageAnchor(image.path, EPUB_IMAGE_OFFSET_END) for image in chapter_images
+        leftover_pages = opening_pages + section_pages
+        if leftover_pages and text_chapters:
+            # Pages with no text after them: a text-less last TOC section (eg a
+            # bonus illustration gallery)
+            text_chapters[-1].closing_pages = EpubExtractor.merge_image_pages(
+                text_chapters[-1].closing_pages + leftover_pages
             )
 
         return text_chapters, used_navigation

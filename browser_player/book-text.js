@@ -356,6 +356,8 @@ class BookText {
 
     /**
      * First image placeholder in the span's section text block, if it precedes the span.
+     * Image page cards are outside the block (they belong to no section), so
+     * they are never revealed.
      */
     _getLeadingSectionImage(span) {
         const textBlock = span.closest(".textHolder");
@@ -503,7 +505,11 @@ class BookText {
      * Build DOM from normalized flat leaves and nested-entry group ranges.
      *
      * Each display section becomes a <section class="textHolder"> holding
-     * paragraphs (<p>), section dividers (<hr>) and image holders. Entries are
+     * paragraphs (<p>), section dividers (<hr>) and image holders. The run of
+     * image pages at each of its edges (overlay entries with `page`) gets a
+     * card of its own before or after it (_takeEdgeImagePageRun,
+     * _makeImagePageCard); the book's first image page (the cover) gets one of
+     * its own. Entries are
      * first emitted as a flat token stream (_appendFlatSegment,
      * _appendSegmentGroup), which _layoutSection then lays out into paragraphs.
      * See docs-dev/browser-player-paragraph-structure.md
@@ -526,7 +532,20 @@ class BookText {
         this.imageHolders = [];
 
         const fragment = document.createDocumentFragment();
+        let imagePageCardCount = 0;
         for (const [sectionIndex, section] of sectionRanges.entries()) {
+            // The image pages at the section's edges get a card of their own
+            // per edge, so they are taken out of the anchors before the
+            // section's tokens
+            const openingRun = this._takeEdgeImagePageRun(section.startIndex, "before");
+            const closingRun = this._takeEdgeImagePageRun(this._getLastEntryStart(section), "after");
+            // The book's first image page (the cover) gets a card of its own
+            const openingCards = sectionIndex === 0 ? BookText._splitFirstImagePage(openingRun) : [openingRun];
+            for (const card of openingCards.filter((images) => images.length > 0)) {
+                fragment.appendChild(this._makeImagePageCard(card, "opensSection", sectionIndex));
+                imagePageCardCount++;
+            }
+
             const tokens = [];
             let i = section.startIndex;
             while (i < section.endIndex) {
@@ -554,10 +573,14 @@ class BookText {
             }
 
             fragment.appendChild(textBlock);
+            if (closingRun.length > 0) {
+                fragment.appendChild(this._makeImagePageCard(closingRun, "closesSection", sectionIndex));
+                imagePageCardCount++;
+            }
         }
 
         this.textHolder.replaceChildren(fragment);
-        this.textHolder.classList.toggle("multipleTextHolders", sectionRanges.length > 1);
+        this.textHolder.classList.toggle("multipleTextHolders", sectionRanges.length + imagePageCardCount > 1);
         this.textHolder.style.display = "block";
         for (const textBlock of this.textHolder.querySelectorAll(".textHolder")) {
             textBlock.style.display = "block";
@@ -986,6 +1009,76 @@ class BookText {
         }
     }
 
+    /** First leaf of a display section's last top-level entry (a nested group or a flat leaf). */
+    _getLastEntryStart(section) {
+        const lastLeaf = section.endIndex - 1;
+        const group = BookText._findGroup(this.textSegmentGroups || [], lastLeaf);
+        return group && group.startIndex >= section.startIndex ? group.startIndex : lastLeaf;
+    }
+
+    /**
+     * Removes and returns the image pages at a section edge: the leading run of
+     * image-page entries (`page` set) of the entry's "before" images, or the
+     * trailing run of its "after" images. Image-page entries elsewhere stay
+     * and render among the text, as do all entries of files without pages.
+     * The run's page boundaries (`page` values) are not used: on a vertical
+     * scroll, consecutive pages (one image each in typical light novels) read
+     * as one run, so the whole run shares one card. See docs-dev/epub-images.md
+     * @returns {Array} overlay entries, possibly none
+     */
+    _takeEdgeImagePageRun(entryStartIndex, position) {
+        const anchor = this._getImageAnchor(entryStartIndex);
+        const images = anchor ? anchor[position] : null;
+        if (!images || images.length === 0) {
+            return [];
+        }
+        if (position === "before") {
+            let count = 0;
+            while (count < images.length && images[count].page) {
+                count++;
+            }
+            return images.splice(0, count);
+        }
+        let start = images.length;
+        while (start > 0 && images[start - 1].page) {
+            start--;
+        }
+        return images.splice(start);
+    }
+
+    /**
+     * Splits a run of image-page entries into its first page (adjacent entries
+     * with the first entry's `page` value) and the rest. Used for the book's
+     * first run, whose first page is the cover: the importer places a detected
+     * cover as the book's first image page, and without one the first image
+     * page is normally the cover page.
+     * @returns {Array<Array>} [first page, rest]
+     */
+    static _splitFirstImagePage(run) {
+        let count = 0;
+        while (count < run.length && run[count].page === run[0].page) {
+            count++;
+        }
+        return [run.slice(0, count), run.slice(count)];
+    }
+
+    /**
+     * A card of its own for a run of image pages (text-less EPUB pages), styled
+     * like a section's text block but holding only the pages' images. It
+     * belongs to no section: no spans, no data-section-index.
+     * @param {string} edge - "opensSection" or "closesSection" (data attribute
+     *     naming the display section the run is before or after)
+     */
+    _makeImagePageCard(images, edge, sectionIndex) {
+        const card = document.createElement("section");
+        card.className = "textHolder textHolderStandalone startsWithImage endsWithImage";
+        card.dataset[edge] = sectionIndex;
+        for (const image of images) {
+            card.appendChild(this._makeImageHolder(image));
+        }
+        return card;
+    }
+
     /**
      * Block-level placeholder sized from the image's native dimensions, so lazy
      * loading does not shift layout (and the auto-scroll to the playing segment).
@@ -1149,24 +1242,6 @@ class BookText {
         }
         const groups = Array.isArray(textSegmentGroups) ? textSegmentGroups : [];
 
-        // Groups are ordered and non-overlapping; binary search for the container
-        const findGroup = (leafIndex) => {
-            let lo = 0;
-            let hi = groups.length - 1;
-            while (lo <= hi) {
-                const mid = Math.floor((lo + hi) / 2);
-                const group = groups[mid];
-                if (leafIndex < group.startIndex) {
-                    hi = mid - 1;
-                } else if (leafIndex >= group.endIndex) {
-                    lo = mid + 1;
-                } else {
-                    return group;
-                }
-            }
-            return null;
-        };
-
         for (const image of images) {
             if (!image || !Number.isInteger(image.leafIndex) || image.leafIndex < 0 || image.leafIndex >= leafCount) {
                 continue;
@@ -1174,7 +1249,7 @@ class BookText {
             if (image.position !== "before" && image.position !== "after") {
                 continue;
             }
-            const group = findGroup(image.leafIndex);
+            const group = BookText._findGroup(groups, image.leafIndex);
             const entryStart = group ? group.startIndex : image.leafIndex;
             let anchor = anchors.get(entryStart);
             if (!anchor) {
@@ -1184,6 +1259,27 @@ class BookText {
             anchor[image.position].push(image);
         }
         return anchors;
+    }
+
+    /**
+     * The nested group containing a leaf, or null. Groups are ordered and
+     * non-overlapping (binary search).
+     */
+    static _findGroup(groups, leafIndex) {
+        let lo = 0;
+        let hi = groups.length - 1;
+        while (lo <= hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            const group = groups[mid];
+            if (leafIndex < group.startIndex) {
+                hi = mid - 1;
+            } else if (leafIndex >= group.endIndex) {
+                lo = mid + 1;
+            } else {
+                return group;
+            }
+        }
+        return null;
     }
 
     static _isPlayableSegment(segment) {

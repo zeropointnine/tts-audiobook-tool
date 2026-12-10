@@ -37,6 +37,18 @@ Values are file names in the project's `images/` subdirectory (`PROJECT_IMAGES_S
 in `constants.py`). Lists keep document order. They are written to `project.json` only
 when non-empty, and malformed values are dropped on load.
 
+Two parallel lists mark which of those images are [image pages](#image-pages):
+
+- `images_before_pages: list[int]` / `images_after_pages: list[int]`: the image page
+  ordinal of each entry of `images_before` / `images_after`. 0 is an image among the
+  text, n ≥ 1 an image of image page n; adjacent entries with one ordinal are one page.
+
+They are written only when an entry is a page, and read through
+`PhraseGroup.image_pages(position)`. A list that doesn't line up with its image list
+(wrong length, non-ordinal values, or image entries dropped on load) reads as all 0, so
+those images render among the text as before. Older builds ignore the keys and drop
+them on re-save, with the same result; re-apply restores them.
+
 ### Why "before" and "after"
 
 Between groups G-1 and G in one section, "after G-1" and "before G" render in the same
@@ -89,8 +101,8 @@ handles references as follows:
 
 | Operation | References |
 |---|---|
-| Edit a line's text | kept on the re-created group (both lists) |
-| Split a line | `images_before` go to the left part, `images_after` to the right part, so images stay at their text position |
+| Edit a line's text | kept on the re-created group (both lists, with their page ordinals) |
+| Split a line | `images_before` go to the left part, `images_after` to the right part, so images stay at their text position; page ordinals go with their lists |
 | Delete lines or a section | deleted with the groups, silently; not moved to neighboring groups |
 
 The editor has no merge operation. Re-applying from the EPUB restores deleted
@@ -247,9 +259,13 @@ space breaks look right either way.
 
 Image-only spine documents (cover pages, color inserts, illustration pages), empty
 navigation sections and non-vocalizable sections produce no text, but their images are
-kept. They move to the start of the next kept section, or to the end of the last
-section (`EPUB_IMAGE_OFFSET_END`) when none follows
-(`EpubExtractor.keep_chapters_carrying_images`). Image-only sections skipped by
+kept. They become [image pages](#image-pages), one per source document, that open the
+next kept section, or close the last section when none follows
+(`EpubExtractor.keep_chapters_carrying_images`). Without navigation (spine fallback),
+image-only documents after the book's last text instead stay among its images, like
+any page that trails a chapter's text. A dropped section that spans several
+documents is split by `EpubImageAnchor.source_href`, and its own opening and closing
+pages move with it. Image-only sections skipped by
 `EpubSectionSkipDetector` join them: `EpubExtractor.record_section_skip` keeps them
 with `suppress_text` set instead of dropping them whole, so a skipped color insert
 survives where a skipped copyright page's logo does not. Dropping text-less sections
@@ -260,15 +276,18 @@ while their images still display.
 
 A text-less image page (a spine document with images and no text) next to a section
 boundary must go to one side: the end of the previous section (`images_after` of its
-last group) or the start of the next (`images_before` of its first). The table of
-contents decides most cases. `assemble_navigation_text_chapters` resolves the rest:
+last group) or the start of the next (`images_before` of its first), among that
+section's text images either way. Only pages of TOC sections with no text get
+[image page](#image-pages) cards. The table of contents decides most cases.
+`assemble_navigation_text_chapters` resolves the rest:
 
 | Image page | Placed |
 |---|---|
-| Is the TOC target of the next section | start of that section |
-| Belongs to a TOC section with no text ("Insert", "Color Illustrations") | start of the next kept section ([above](#images-of-dropped-sections)) |
+| Is the TOC target of the next section, or between that target and its first text | start of that section |
+| Belongs to a TOC section with no text ("Insert", "Color Illustrations") | card before the next kept section ([above](#images-of-dropped-sections)); with no text after it, card after the last section |
 | Has no TOC entry, after the previous section's text and before the next section's TOC target | `EpubExtractor.opening_page_side`, below |
-| Has no TOC entry, inside one section | after the text before it ([paragraph break](#illustration-pages-between-documents)) |
+| Has no TOC entry, after the book's last text | end of the last section |
+| Has no TOC entry, inside one section | among the text, after the text before it ([paragraph break](#illustration-pages-between-documents)) |
 
 For a page with no TOC entry at a boundary, `opening_page_side` decides, best effort:
 
@@ -334,6 +353,123 @@ other section's text block (and section navigation reveals images only at a sect
 start). Placement is display data, so re-apply recomputes it for existing projects
 without changing text or audio.
 
+## Image pages
+
+Images of pages that have no text are shown by the browser player in **cards of their
+own**, `<section class="textHolder textHolderStandalone">` blocks styled like a
+section's text block, even though in project and ABR terms they form no section. A run
+of consecutive image pages shares one card. This
+is a display-only workaround for the `Book` model having no place for content that
+isn't spoken ([why](#why-not-image-only-sections)).
+
+**An image page** is an EPUB source document that, after the importer's text filtering,
+has no text and at least one image that passes the display filters (not decorative,
+readable). "Text filtering" is what import drops anyway: a document without extracted
+text, a section without vocalizable text (checked per assembled section, so an
+ornament-only document inside a chapter still counts as text), or an image-only section
+the skip detector drops (`suppress_text`). One document is one page, however many
+images it holds; a page whose images are all filtered out is dropped. Text-less slices
+of one document (a TOC target inside a file) merge into one page. The data keeps page
+boundaries (page ordinals); the player puts each run of pages at a section edge into
+one card, since on a vertical scroll consecutive pages (one image each in the light
+novels surveyed: 163 image-only documents in 8 volumes from Yen Press, J-Novel Club and
+Seven Seas, none with two images) read as one run.
+
+**Rule:** an image page goes into a card only when it belongs to no section that has
+text: a page before the book's first TOC target, or a page of a TOC section with no
+text ("Cover", "Color Gallery", "Characters", the book's title page, a bonus gallery).
+A section's own image-only pages stay among its text, as before: its title page (the
+TOC target, eg Agents of the Four Seasons' "CHAPTER 1" image page), the other half of
+an opening spread, and pages trailing its text, which are usually illustrations of its
+last scene (Witch and Mercenary vol. 3 ends Chapter 1 with one, filed as
+"Chapter 1 … image").
+
+| Image source | Result |
+|---|---|
+| Illustration page between two text parts of one section | among the text, as before |
+| Image-only block inside a document that has text, or an image at its top or bottom | among the text (not an image page) |
+| A section's title page: its TOC target, or text-less documents between it and the section's first text; an opening spread page `opening_page_side` moves to it | among the text, at the section's start, as before |
+| Page trailing a section's text with no TOC entry: pages `opening_page_side` keeps with the previous section, pages after the book's last text | among the text, at the section's end, as before |
+| Pages before the book's first TOC target (eg an untargeted cover page); pages of text-less TOC sections, including those the skip detector judges non-reading ("Cover", "Title Page") | one card before the next section's block |
+| Text-less TOC sections with no text after them (eg a bonus illustration gallery at the end of the book), and non-vocalizable sections dropped there | one card after the last section's block |
+
+Without usable navigation (spine fallback), each document is its own section, so every
+image-only document before a section's text goes into a card. A text-less TOC target
+whose file name or title contains a non-reading term (eg `title`, `cover`) counts as a
+non-reading section, so a chapter title page named like `chapter2_title.xhtml` goes
+into a card (and its TOC title is lost, as before).
+
+The detected **cover** is always the book's first image page (page 1 of the first
+group's `images_before`), and the player gives the book's first image page a card of
+its own, so the cover is never merged with the inserts after it. Without a detected
+cover, the first image page is normally the cover page in the reading order.
+
+### Extraction
+
+`EpubTextChapter.opening_pages` / `closing_pages` (`list[EpubImagePage]`) carry a
+chapter's image pages, separate from `images` (the images among its text), so
+`place_anchors` never sees them. They are filled:
+
+- in `assemble_navigation_text_chapters`: text-less slices before a chapter's first
+  text are held as the current navigation section's pages (`section_pages`); its first
+  text puts them in its `images` at offset 0, while a next target superseding the
+  still-empty section (or the non-reading-section reset) makes them `opening_pages`,
+  as are text-less slices before any target. `take_opening_pages` moves trailing pages
+  to the next section's pages; the rest stay in the flushed chapter's `images`, as do
+  pages after the book's last text. Opening pages with no text after them close the
+  last chapter;
+- in `keep_chapters_carrying_images`: a dropped chapter's opening pages, its `images`
+  split into one page per `source_href`, and its closing pages, open the next kept
+  chapter or close the last one (in the spine fallback, `trailing_pages_inline` puts
+  those at the book's end among the last chapter's images instead).
+
+Text, styled text and separators are unchanged by this routing: the gap state that
+decides [illustration paragraph breaks](#illustration-pages-between-documents) reads the
+slices' images directly.
+
+### Placement
+
+`assign_epub_images` appends each page's displayable images to the section's first
+group's `images_before` (opening pages, ahead of any images among the text) or its last
+group's `images_after` (closing pages, after them), with consecutive ordinals per list
+in `images_before_pages` / `images_after_pages`. Page images count towards
+decorative-by-reuse like any other reference. Files are numbered in display order:
+cover, then per section its opening pages, images among the text, closing pages.
+
+### ABR and player
+
+Overlay entries of page images carry an optional `page` (see
+[ABR export](#abr-export)). `BookText._populateText` takes the leading run of `page`
+entries of a section's first entry's "before" images, and the trailing run of its last
+entry's "after" images, and renders each run as one card before or after the
+section's block (`_takeEdgeImagePageRun`). Page boundaries within a run (the `page`
+values) are not rendered, except that the book's first page (the cover) is split off
+into a card of its own (`_splitFirstImagePage`). Cards carry `data-opens-section` /
+`data-closes-section`, hold no spans and have no `data-section-index`, so clicks,
+highlighting and seeking ignore them. `page` entries anywhere else (third-party data,
+or a file whose `sections` fall back to a single block) render among the text, as do
+all entries of files without `page`. Older players ignore `page` and show the images
+inside the section's block.
+
+### Why not image-only sections
+
+A model that holds content that isn't spoken is the proper fix, and was deferred:
+
+- **Image-only phrase groups** shift group indices, which name generated audio files
+  and are user-visible line numbers, generate ranges, validation and bookmark keys (see
+  [Rejected alternative](#rejected-alternative-image-only-pseudo-groups)).
+- **Image-only sections without groups** keep indices but break the rule that a section
+  is a non-empty group range (section start indices, break sounds, M4B chapters, editor
+  pruning, the import commit path, ABR `sections`). Older players treat an empty
+  section range as malformed and collapse the book into one block, so it needs an ABR
+  version bump.
+- **The extraction rules are needed either way**; only the presentation layer would be
+  replaced. Placement is recomputed by re-apply, so a later structural model needs one
+  re-apply per project, not a migration.
+
+Revisit when a second "shown but not spoken" need appears, such as navigable image
+sections or displayed-but-unread text.
+
 ## Placement and filtering
 
 [epub_images.py](../tts_audiobook_tool/text_ops/epub_images.py) places anchors on groups
@@ -355,8 +491,10 @@ nearest preceding matched word is used.
   it is a [small content image](#small-content-images), or a resource referenced at
   least `DECORATIVE_MIN_REFERENCE_COUNT` (3) times (a reused scene-break ornament);
 - drops images Pillow can't read or that aren't JPEG/PNG/GIF/WebP (eg SVG files);
-- places the **cover** first in `images_before` of the book's first group, once,
-  removing other references to it. The cover is exempt from the decorative filter.
+- places the **cover** first in `images_before` of the book's first group, once, as
+  image page 1 (a card of its own), removing other references to it. The cover is exempt
+  from the decorative filter;
+- places [image pages](#placement) at the section edges.
 
 ### Small content images
 
@@ -477,6 +615,12 @@ sequence:
 - `"before"` anchors to the group's first text-segment leaf, `"after"` to its last
   leaf. An image never lands inside a nested group's inline span, and the end of the
   book is "after" on the last leaf.
+- `page` (optional, a positive integer) marks an image of an [image page](#image-pages):
+  adjacent entries of one anchor and position with the same value are one page, shown
+  outside the section's text, in the card of its run. It is a grouping key, not a
+  sequence (a missing file leaves a
+  gap), and is omitted for images among the text. A malformed value is ignored, never
+  the entry.
 - `width` / `height` are native pixel dimensions, so the player can reserve layout space
   before the bytes load.
 - `id` matches the container entry name.
@@ -574,8 +718,12 @@ for placement and spacing details.
   so layout and auto-scroll to the playing segment stay stable.
 - Loaded images get a white background, so transparent line art stays legible in the
   dark theme.
+- [Image pages](#abr-and-player) at a section's edges render as one card per edge,
+  before or after the section's block; the book's first image page (the cover) has a
+  card of its own.
 - Section navigation (`navigation-panel.js`) scrolls a section's leading images into
-  view, not just its first playable leaf.
+  view, not just its first playable leaf. Image page cards are outside the section's
+  block and are not revealed.
 
 ## Code map
 
@@ -624,9 +772,12 @@ for placement and spacing details.
 - **Publisher promo images** in sections the skip detector keeps (eg the logo on
   J-Novel's "About J-Novel Club" page) still appear. The skip detector's
   English-oriented rules decide this, not the image code.
-- **Back-matter image pages** after the last chapter land at the start of the following
-  kept section (eg "About J-Novel Club" on Rebuild World v5). Visually this is the same
-  place as "after the last chapter"; only the section block differs.
+- **Back-matter image pages** after the last chapter open the following kept section
+  (eg "About J-Novel Club" on Rebuild World v5). Visually this is the same place as
+  "after the last chapter"; only the section they attach to differs.
+- **Image page cards are a workaround**: they have no title or navigation entry, and
+  the text editor deletes them with their section's first or last group (see
+  [Why not image-only sections](#why-not-image-only-sections)).
 - **URL mode** can learn the true size from `Content-Range` when exposed by CORS;
   otherwise it checks the lengths of received image ranges.
 - **Older players** with a v5 version ceiling cannot read v6 exports. A v6 player can
@@ -652,8 +803,11 @@ Accounting for this class needs two things the code doesn't have:
    belonging to neither section, alongside the existing "previous" and "next"
    outcomes of `opening_page_side`.
 2. **Representation:** a way to store and render an image that belongs to no section.
-   Every image now attaches to a phrase group (`images_before` / `images_after`), so it
-   always lives inside some section's text.
+   Every image attaches to a phrase group (`images_before` / `images_after`), so it
+   always belongs to some section. [Image page](#image-pages) cards render the pages
+   of text-less TOC sections outside the sections' text blocks; a boundary page with
+   no TOC entry still goes inline into the previous or next section. A "neither"
+   outcome could reuse the card rendering for it.
 
 Neither is useful without the other. A detected "neither" page has nowhere to go
 without a representation, and a representation has nothing to hold without detection.
@@ -679,8 +833,8 @@ treats galleries as ambiguous, which is evidence of the same gap.
 
 A misplacement costs little: the image renders in the same spot on screen, only in the
 other section's text block, on the other side of a section divider (in files with
-break audio), and section navigation reveals it only when it opens a section. So this
-is only worth pursuing if a survey shows a real population of such pages, the way the
+break audio), and section navigation reveals it only when it opens a section. So this is only
+worth pursuing if a survey shows a real population of such pages, the way the
 opening-spread rule was first checked against 97 books.
 
 ### Detection: a "neither" heuristic
@@ -708,7 +862,9 @@ consistently title cards, galleries and maps rather than misread openers or clos
 #### A between-sections position (display-only)
 
 A third placement: before a section, outside its text block, rendered between the two
-sections' blocks in the player.
+sections' blocks in the player. The rendering half exists for the pages of text-less
+TOC sections ([Image pages](#image-pages): `page` entries and cards); a "neither"
+outcome would route boundary pages there too.
 
 - **Project data:** eg `BookSection.images_before`, written only when non-empty.
 - **ABR:** a `"before"` anchor on the next section's first leaf plus a flag such as

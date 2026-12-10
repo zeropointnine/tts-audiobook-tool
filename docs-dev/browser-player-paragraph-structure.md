@@ -173,6 +173,12 @@ sit between paragraphs or inside one:
   sides), images stay inside the paragraph, which continues after them. The holder is
   a `<span>` with `display: block`, so it is valid phrasing content.
 - At a section's edge, or next to a divider, images are always siblings.
+- **Image pages** (overlay entries with `page`) at a section's edges are taken out of
+  the token stream before layout and rendered as one card per edge (the book's first
+  image page, the cover, in a card of its own), sibling
+  `.textHolder.textHolderStandalone` blocks holding only image holders, before or
+  after the section's block ([epub-images.md](epub-images.md#abr-and-player)). They get
+  the section blocks' card styling and spacing, with both edges padded as image edges.
 
 ### Line breaks are classified before they are dropped
 

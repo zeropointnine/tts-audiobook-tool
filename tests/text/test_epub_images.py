@@ -16,6 +16,7 @@ from tts_audiobook_tool.text_ops.epub_extractor import (
     BeautifulSoupEpubChapterTextExtractor,
     EpubExtractor,
     EpubImageAnchor,
+    EpubImagePage,
     EpubSourceChapter,
     EpubTextChapter,
 )
@@ -83,22 +84,72 @@ def test_image_only_document_counts_as_image_only_chapter_for_svg() -> None:
     assert BeautifulSoupEpubChapterTextExtractor.is_image_only_chapter(html)
 
 
+def page_paths(pages: list[EpubImagePage]) -> list[tuple[str, list[str]]]:
+    return [(page.href, [anchor.path for anchor in page.anchors]) for page in pages]
+
+
 def test_spine_assembly_carries_images_of_image_only_documents_forward() -> None:
     # Without navigation, image-only spine documents are dropped as sections;
-    # their images move to the start of the next kept chapter, or to the end
-    # of the book when nothing follows.
+    # each becomes an image page opening the next kept chapter. With nothing
+    # following, they trail the last chapter's text, among its images.
     source = [
         EpubSourceChapter("Cover", "Text/cover.xhtml", "application/xhtml+xml", '<img src="cover.jpg"/>'),
-        EpubSourceChapter("C1", "Text/c1.xhtml", "application/xhtml+xml", "<p>Alpha beta.</p>"),
+        EpubSourceChapter("Insert", "Text/insert.xhtml", "application/xhtml+xml", '<img src="i1.jpg"/><img src="i2.jpg"/>'),
+        EpubSourceChapter("C1", "Text/c1.xhtml", "application/xhtml+xml", '<p>Alpha beta.</p><img src="in.jpg"/>'),
         EpubSourceChapter("End", "Text/end.xhtml", "application/xhtml+xml", '<img src="end.jpg"/>'),
     ]
     extractor = BeautifulSoupEpubChapterTextExtractor()
     chapters = EpubExtractor.make_spine_text_chapters([(chapter, extractor.extract_text(chapter)) for chapter in source])
     assert len(chapters) == 1
-    assert chapters[0].images == [
-        EpubImageAnchor("Text/cover.jpg", 0),
-        EpubImageAnchor("Text/end.jpg", EPUB_IMAGE_OFFSET_END),
+    assert chapters[0].images[-1] == EpubImageAnchor("Text/end.jpg", EPUB_IMAGE_OFFSET_END, "Text/end.xhtml")
+    assert [anchor.path for anchor in chapters[0].images] == ["Text/in.jpg", "Text/end.jpg"]
+    assert page_paths(chapters[0].opening_pages) == [
+        ("Text/cover.xhtml", ["Text/cover.jpg"]),
+        ("Text/insert.xhtml", ["Text/i1.jpg", "Text/i2.jpg"]),
     ]
+    assert chapters[0].closing_pages == []
+
+
+def test_dropped_chapter_spanning_documents_gives_one_page_per_document() -> None:
+    # A chapter dropped as non-vocalizable can hold images of several
+    # documents; each document is its own page. Its own opening and closing
+    # pages move along in order.
+    dropped = EpubTextChapter(
+        "Illustrations", "Text/a.xhtml", "* * *",
+        images=[
+            EpubImageAnchor("a1.jpg", 0, "Text/a.xhtml"),
+            EpubImageAnchor("a2.jpg", 0, "Text/a.xhtml"),
+            EpubImageAnchor("b1.jpg", 3, "Text/b.xhtml"),
+        ],
+        opening_pages=[EpubImagePage("Text/o.xhtml", [EpubImageAnchor("o.jpg", 0)])],
+        closing_pages=[EpubImagePage("Text/c.xhtml", [EpubImageAnchor("c.jpg", 0)])],
+    )
+    kept = EpubTextChapter(
+        "One", "Text/one.xhtml", "Text.",
+        opening_pages=[EpubImagePage("Text/t.xhtml", [EpubImageAnchor("t.jpg", 0)])],
+    )
+    chapters = EpubExtractor.keep_chapters_carrying_images([dropped, kept], [False, True])
+    assert chapters == [kept]
+    assert page_paths(kept.opening_pages) == [
+        ("Text/o.xhtml", ["o.jpg"]),
+        ("Text/a.xhtml", ["a1.jpg", "a2.jpg"]),
+        ("Text/b.xhtml", ["b1.jpg"]),
+        ("Text/c.xhtml", ["c.jpg"]),
+        ("Text/t.xhtml", ["t.jpg"]),
+    ]
+
+
+def test_dropped_chapters_after_the_last_kept_one_close_it() -> None:
+    # With no kept chapter after them, dropped (eg non-vocalizable) sections'
+    # pages close the last kept one, in cards of their own
+    kept = EpubTextChapter(
+        "One", "Text/one.xhtml", "Text.",
+        closing_pages=[EpubImagePage("Text/c.xhtml", [EpubImageAnchor("c.jpg", 0)])],
+    )
+    dropped = EpubTextChapter("Gallery", "Text/g.xhtml", "", images=[EpubImageAnchor("g.jpg", 0)])
+    chapters = EpubExtractor.keep_chapters_carrying_images([kept, dropped], [True, False])
+    assert chapters == [kept]
+    assert page_paths(kept.closing_pages) == [("Text/c.xhtml", ["c.jpg"]), ("Text/g.xhtml", ["g.jpg"])]
 
 
 def test_place_anchors_defaults_to_after_preceding_group() -> None:
@@ -148,11 +199,63 @@ def test_assign_filters_decorative_images_and_places_cover_once() -> None:
     assignment = assign_epub_images([(groups, chapter)], library)
 
     assert groups[0].images_before == ["img-0001.jpg"]
+    # The cover is an image page
+    assert groups[0].images_before_pages == [1]
     assert groups[0].images_after == ["img-0002.jpg"]
+    assert groups[0].images_after_pages == []
     assert groups[1].images_after == [] and groups[2].images_after == []
     assert sorted(assignment.files) == ["img-0001.jpg", "img-0002.jpg"]
     assert assignment.files["img-0001.jpg"] == library.resources["cover.jpg"]
     assert (assignment.num_placed, assignment.num_decorative, assignment.num_unavailable) == (2, 4, 1)
+
+
+def test_assign_places_image_pages_at_section_edges_with_page_ordinals() -> None:
+    # Opening pages lead the first group's images_before, ahead of images among
+    # the text; closing pages trail the last group's images_after. Each page
+    # gets an ordinal (its images share it); images among the text get 0.
+    # Pages whose images are all filtered out are dropped. Files are numbered
+    # in display order: cover, opening pages, text images, closing pages.
+    groups = [group("One.\n\n"), group("Two.")]
+    chapter = EpubTextChapter(
+        "T", "t", "One.\n\nTwo.",
+        images=[EpubImageAnchor("top.jpg", 0), EpubImageAnchor("mid.jpg", 1), EpubImageAnchor("end.jpg", 2)],
+        opening_pages=[
+            EpubImagePage("p1", [EpubImageAnchor("cover.jpg", 0)]),
+            EpubImagePage("p2", [EpubImageAnchor("a.jpg", 0), EpubImageAnchor("b.jpg", 0)]),
+            EpubImagePage("p3", [EpubImageAnchor("orn.jpg", 0)]),
+            EpubImagePage("p4", [EpubImageAnchor("c.jpg", 0)]),
+        ],
+        closing_pages=[EpubImagePage("p5", [EpubImageAnchor("d.jpg", 0)])],
+    )
+    names = ("cover.jpg", "a.jpg", "b.jpg", "c.jpg", "d.jpg", "top.jpg", "mid.jpg", "end.jpg")
+    library = make_library(**{name: jpeg() for name in names}, **{"orn.jpg": jpeg(66, 146)})
+    library.cover_path = "cover.jpg"
+
+    assignment = assign_epub_images([(groups, chapter)], library)
+
+    assert groups[0].images_before == ["img-0001.jpg", "img-0002.jpg", "img-0003.jpg", "img-0004.jpg", "img-0005.jpg"]
+    assert groups[0].images_before_pages == [1, 2, 2, 3, 0]
+    assert groups[0].images_after == ["img-0006.jpg"]
+    assert groups[0].images_after_pages == []
+    assert groups[1].images_after == ["img-0007.jpg", "img-0008.jpg"]
+    assert groups[1].images_after_pages == [0, 1]
+    assert assignment.files["img-0005.jpg"] == library.resources["top.jpg"]
+    assert assignment.files["img-0008.jpg"] == library.resources["d.jpg"]
+    assert assignment.num_placed == 8
+
+
+def test_assign_counts_page_images_towards_reuse() -> None:
+    # Reuse across pages and text makes an image decorative, as before pages existed
+    groups = [group("One.")]
+    chapter = EpubTextChapter(
+        "T", "t", "One.",
+        images=[EpubImageAnchor("r.jpg", 1)],
+        opening_pages=[EpubImagePage("p1", [EpubImageAnchor("r.jpg", 0)])],
+        closing_pages=[EpubImagePage("p2", [EpubImageAnchor("r.jpg", 0)])],
+    )
+    assignment = assign_epub_images([(groups, chapter)], make_library(**{"r.jpg": jpeg()}))
+    assert (groups[0].images_before, groups[0].images_after) == ([], [])
+    assert assignment.num_decorative == 3
 
 
 def words(count: int) -> str:
@@ -236,6 +339,45 @@ def test_phrase_group_image_references_round_trip_through_json() -> None:
     assert (loaded[1].images_before, loaded[1].images_after) == (["img-0001.jpg"], ["img-0002.png"])
 
 
+def test_phrase_group_image_page_ordinals_round_trip_through_json() -> None:
+    # Ordinals are written only when an image page is present, and load only
+    # while they line up with their image list: otherwise every image is
+    # "among the text" (rendered as before), never a load error
+    with_pages = PhraseGroup(
+        [Phrase("A.", Reason.PARAGRAPH)],
+        images_before=["p.jpg", "q.jpg", "t.jpg"], images_before_pages=[1, 1, 0],
+        images_after=["u.jpg"], images_after_pages=[0],
+    )
+    (written,) = PhraseGroup.phrase_groups_to_json_list([with_pages])
+    assert written["images_before_pages"] == [1, 1, 0]
+    assert "images_after_pages" not in written
+
+    loaded = PhraseGroup.phrase_groups_from_json_list([written])
+    assert not isinstance(loaded, str)
+    assert loaded[0].image_pages("before") == [1, 1, 0]
+    assert loaded[0].image_pages("after") == [0]
+
+    for bad_images, bad_pages in (
+        (["p.jpg", 5, "t.jpg"], [1, 1, 0]),  # an image entry dropped on load
+        (["p.jpg", "q.jpg"], [1, 1, 0]),  # length mismatch
+        (["p.jpg", "q.jpg", "t.jpg"], [1, -1, 0]),  # not an ordinal
+        (["p.jpg", "q.jpg", "t.jpg"], [1, True, 0]),
+        (["p.jpg", "q.jpg", "t.jpg"], "1,1,0"),
+    ):
+        loaded = PhraseGroup.phrase_groups_from_json_list(
+            [dict(written, images_before=bad_images, images_before_pages=bad_pages)]
+        )
+        assert not isinstance(loaded, str)
+        assert not any(loaded[0].image_pages("before"))
+
+
+def test_phrase_group_image_pages_ignores_mismatched_ordinals() -> None:
+    # A marker list that no longer matches its image list reads as all-inline
+    stale = PhraseGroup([Phrase("A.", Reason.PARAGRAPH)], images_before=["a.jpg"], images_before_pages=[1, 2])
+    assert stale.image_pages("before") == [0]
+    assert "images_before_pages" not in stale.to_json_dict()
+
+
 def write_image_epub(path: str) -> None:
     from ebooklib import epub
 
@@ -275,9 +417,11 @@ def write_image_epub(path: str) -> None:
 
 def test_import_epub_places_title_mid_chapter_end_and_cover_images(tmp_path: Path) -> None:
     # Typical light-novel layout: the chapter-title illustration page precedes
-    # the chapter's text (before its first group), a mid-chapter illustration
-    # page follows text (after the preceding group), a trailing image page ends
-    # the book (after the last group), and the metadata-only cover comes first.
+    # the chapter's text (inline, before its first group), a mid-chapter
+    # illustration page follows text (inline, after the preceding group), a
+    # trailing image page ends the book (inline, after the last group, as an
+    # illustration of the last scene), and the metadata-only cover comes first
+    # (an image page).
     path = str(tmp_path / "book.epub")
     write_image_epub(path)
 
@@ -292,6 +436,15 @@ def test_import_epub_places_title_mid_chapter_end_and_cover_images(tmp_path: Pat
         ([], []),
         ([], []),
         ([], ["img-0004.jpg"]),
+    ]
+    pages = [(group.image_pages("before"), group.image_pages("after")) for group in result.phrase_groups]
+    # The cover is a card; the title page is Chapter One's own (its TOC target)
+    assert pages == [
+        ([1, 0], []),
+        ([], [0]),
+        ([], []),
+        ([], []),
+        ([], [0]),
     ]
     assert sorted(result.images) == ["img-0001.jpg", "img-0002.jpg", "img-0003.jpg", "img-0004.jpg"]
 
@@ -445,6 +598,8 @@ def test_illustration_page_between_documents_is_a_paragraph_break(tmp_path: Path
     assert "After a plain split.\n\n\nAfter an ornament page." in text
     before = next(group for group in result.phrase_groups if "Before the page." in group.text)
     assert (before.last_reason, before.images_after) == (Reason.PARAGRAPH, ["img-0001.jpg"])
+    # Text on both sides: not an image page of its own
+    assert before.image_pages("after") == [0]
 
 
 @pytest.mark.parametrize(("is_illustration_gap", "opens_with_scene_break", "expected"), [
@@ -489,15 +644,22 @@ def write_toc_epub(path: str, documents: list[tuple[str, str, str | None]], imag
 
 
 def placements(path: str) -> list[str]:
-    """Each group's text, with its images: `[before] text [after]`."""
+    """
+    Each group's text, with its images: `[before] text [after]`. An image of an
+    image page is suffixed with its page ordinal (`img-0001.jpg#1`).
+    """
     result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
     out = []
     for group in result.phrase_groups:
+        def names(position: str) -> str:
+            images = group.images_before if position == "before" else group.images_after
+            pages = group.image_pages(position)
+            return ",".join(f"{name}#{page}" if page else name for name, page in zip(images, pages))
         text = group.text.strip()
         if group.images_before:
-            text = f"[{','.join(group.images_before)}] {text}"
+            text = f"[{names('before')}] {text}"
         if group.images_after:
-            text = f"{text} [{','.join(group.images_after)}]"
+            text = f"{text} [{names('after')}]"
         out.append(text)
     return out
 
@@ -517,6 +679,7 @@ def test_opening_spread_page_before_a_title_page_opens_the_next_chapter(tmp_path
         ("chapter009", "<p>Start of two.</p>", None),
     ], OPENING_IMAGES)
 
+    # Both pages are the chapter's own: inline before its text, not cards
     assert placements(path) == ["End of one.", "[img-0001.jpg,img-0002.jpg] Start of two."]
 
 
@@ -527,7 +690,7 @@ def test_opening_spread_without_file_name_hints_follows_the_title_page(tmp_path:
     write_toc_epub(path, [
         ("text_a", "<p>End of one.</p>", "One"),
         ("art_page", figure("art.jpg"), None),
-        ("title_page", figure("title.jpg"), "Two"),
+        ("heading_page", figure("title.jpg"), "Two"),
         ("text_b", "<p>Start of two.</p>", None),
     ], OPENING_IMAGES)
 
@@ -572,7 +735,7 @@ def test_page_before_a_back_matter_title_page_stays_at_the_previous_end(tmp_path
     write_toc_epub(path, [
         ("story_end", "<p>End of the story.</p>", "Last Chapter"),
         ("closing_page", back_matter.format(figure("art.jpg")), None),
-        ("gallery_title", back_matter.format(figure("title.jpg")), "Characters So Far"),
+        ("gallery_heading", back_matter.format(figure("title.jpg")), "Characters So Far"),
         ("gallery_text", back_matter.format("<p>Monica Everett.</p>"), None),
     ], OPENING_IMAGES)
 
@@ -619,6 +782,67 @@ def test_title_page_mislabelled_as_back_matter_still_opens_a_chapter(tmp_path: P
     ], OPENING_IMAGES)
 
     assert placements(path) == ["End of one.", "[img-0001.jpg,img-0002.jpg] Start of two."]
+
+
+def test_image_only_sections_without_text_are_separate_pages(tmp_path: Path) -> None:
+    # Image-only documents that belong to no section with text are one card
+    # each, in reading order: a page before the first TOC target, a text-less
+    # TOC section's documents (a two-image document is one card), and a
+    # non-reading TOC section ("Title Page"). The chapter's own title page
+    # (its TOC target) stays inline before its text.
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("cover", figure("c.jpg"), None),
+        ("insert1", figure("i1.jpg"), "Color Inserts"),
+        ("insert2", figure("i2.jpg") + figure("i3.jpg"), None),
+        ("titlepage", figure("tp.jpg"), "Title Page"),
+        ("opener1", figure("t.jpg"), "One"),
+        ("text1", "<p>Start of one.</p>", None),
+    ], {name: jpeg() for name in ("c.jpg", "i1.jpg", "i2.jpg", "i3.jpg", "tp.jpg", "t.jpg")})
+
+    assert placements(path) == [
+        "[img-0001.jpg#1,img-0002.jpg#2,img-0003.jpg#3,img-0004.jpg#3,img-0005.jpg#4,img-0006.jpg] Start of one.",
+    ]
+
+
+def test_pages_trailing_the_last_text_stay_among_it(tmp_path: Path) -> None:
+    # Pages after the book's last text, with no TOC entry, are illustrations
+    # of its last scene: they stay among the text like an illustration page
+    # between two text parts (Witch and Mercenary vol. 3 ends Chapter 1 this
+    # way, before Chapter 2's TOC target)
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("text1", "<p>Start of one.</p>", "One"),
+        ("illus", figure("mid.jpg"), None),
+        ("text2", "<p>End of one.</p>", None),
+        ("after", figure("a.jpg"), None),
+    ], {name: jpeg() for name in ("mid.jpg", "a.jpg")})
+
+    assert placements(path) == ["Start of one. [img-0001.jpg]", "End of one. [img-0002.jpg]"]
+
+
+def test_text_less_toc_section_at_the_end_closes_the_book(tmp_path: Path) -> None:
+    # A text-less TOC section after the last text (eg Grimgar's "Premium Bonus
+    # Illustrations") gets cards of its own, after any images among the text
+    path = str(tmp_path / "book.epub")
+    write_toc_epub(path, [
+        ("text1", "<p>End of one.</p>" + figure("in.jpg"), "One"),
+        ("gallery1", figure("g1.jpg"), "Bonus Illustrations"),
+        ("gallery2", figure("g2.jpg"), None),
+    ], {name: jpeg() for name in ("in.jpg", "g1.jpg", "g2.jpg")})
+
+    assert placements(path) == ["End of one. [img-0001.jpg,img-0002.jpg#1,img-0003.jpg#2]"]
+
+
+def test_merge_image_pages_joins_adjacent_pages_of_one_document() -> None:
+    # Text-less slices of one document (split by TOC fragments) are one page
+    pages = EpubExtractor.merge_image_pages([
+        EpubImagePage("a", [EpubImageAnchor("1", 0)]),
+        EpubImagePage("a", [EpubImageAnchor("2", 0)]),
+        EpubImagePage("b", [EpubImageAnchor("3", 0)]),
+        EpubImagePage("a", [EpubImageAnchor("4", 0)]),
+    ])
+    assert page_paths(pages) == [("a", ["1", "2"]), ("b", ["3"]), ("a", ["4"])]
 
 
 @pytest.mark.parametrize(("html", "expected"), [

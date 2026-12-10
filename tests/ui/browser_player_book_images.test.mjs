@@ -400,6 +400,102 @@ test("scrollToIndex can reveal a section's leading image", () => {
     assert.deepEqual(scrolls, [["image", "start"], ["span", "center"], ["span", "center"]]);
 });
 
+const pageImage = (id, leafIndex, position, page) => ({ ...image(id, leafIndex, position), page });
+
+/** Each top-level card: "page(opens N)" / "page(closes N)" with its images, or "section N" with its content. */
+const renderCards = (bookText) => bookText.textHolder.children.map((card) => {
+    if (card.dataset.opensSection !== undefined) {
+        return [`opens ${card.dataset.opensSection}`, ...card.children.map(render)];
+    }
+    if (card.dataset.closesSection !== undefined) {
+        return [`closes ${card.dataset.closesSection}`, ...card.children.map(render)];
+    }
+    return [`section ${card.dataset.sectionIndex}`, ...card.children.map(render)];
+});
+
+// Image pages (entries with `page`) at a section's edges get a card of their
+// own per edge: the leading run of the first entry's "before" images precedes
+// the section, the trailing run of its last entry's "after" images follows
+// it. The whole run shares one card, whatever its page values, except that
+// the book's first image page (the cover) has a card of its own. Images among
+// the text (no page) stay in the section's card, inside the image-page cards.
+test("image page runs at section edges render as one card each", () => {
+    const bookText = makeBook();
+    bookText.init(
+        [leaf("One.\n\n"), leaf("Two.\n\n\n"), leaf("Three, "), leaf("four.")],
+        false,
+        [{ start_index: 0, end_index: 2 }, { start_index: 2, end_index: 4 }],
+        [{ groupIndex: 0, startIndex: 2, endIndex: 4, leafCount: 2 }],
+        [
+            pageImage("cover", 0, "before", 1),
+            pageImage("ins1", 0, "before", 2),
+            pageImage("ins2", 0, "before", 2),
+            image("top", 0, "before"),
+            image("end1", 1, "after"),
+            pageImage("close1", 1, "after", 1),
+            pageImage("gallery1", 2, "before", 5),
+            pageImage("gallery2", 2, "before", 6),
+            pageImage("last", 3, "after", 1), // anchored inside the group: its end
+        ],
+    );
+
+    assert.deepEqual(plain(renderCards(bookText)), [
+        ["opens 0", "[img:cover]"],
+        ["opens 0", "[img:ins1]", "[img:ins2]"],
+        ["section 0", "[img:top]", "¶<One.>", "¶<Two.>", "[img:end1]"],
+        ["closes 0", "[img:close1]"],
+        ["opens 1", "[img:gallery1]", "[img:gallery2]"],
+        ["section 1", "¶{<Three,> <four.>}"],
+        ["closes 1", "[img:last]"],
+    ]);
+    const cards = bookText.textHolder.children;
+    assert.ok(cards[0].classList.contains("textHolderStandalone"));
+    assert.ok(cards[0].classList.contains("startsWithImage") && cards[0].classList.contains("endsWithImage"));
+    assert.equal(cards[0].dataset.sectionIndex, undefined);
+    // Card images load like any other
+    assert.equal(bookText.imageHolders.length, 9);
+    // No card holds spans; span indexing is unaffected
+    assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3]);
+});
+
+// A first run that is only the cover (possibly several images of one page)
+// is one card; there is nothing to split off.
+test("a cover alone is one card", () => {
+    const bookText = makeBook();
+    bookText.init([leaf("One.")], false, [], [], [
+        pageImage("cover-a", 0, "before", 1),
+        pageImage("cover-b", 0, "before", 1),
+    ]);
+    assert.deepEqual(plain(renderCards(bookText)), [
+        ["opens 0", "[img:cover-a]", "[img:cover-b]"],
+        ["section 0", "¶<One.>"],
+    ]);
+});
+
+// Image-page entries anywhere but a section edge render among the text, as
+// do entries after an image among the text. Without section ranges (a single
+// display block), only the book's start and end are edges. Files without
+// pages render as before.
+test("image pages away from a section edge render among the text", () => {
+    const leaves = [leaf("One.\n\n"), leaf("Two.\n\n"), leaf("Three.")];
+    const bookText = makeBook();
+    bookText.init(leaves, false, [], [], [
+        image("inline", 0, "before"),
+        pageImage("p1", 0, "before", 1),
+        pageImage("mid", 1, "before", 1),
+        pageImage("end", 2, "after", 1),
+    ]);
+
+    assert.deepEqual(plain(renderCards(bookText)), [
+        ["section 0", "[img:inline]", "[img:p1]", "¶<One.>", "[img:mid]", "¶<Two.>", "¶<Three.>"],
+        ["closes 0", "[img:end]"],
+    ]);
+
+    const old = makeBook();
+    old.init(leaves, false, [], [], [image("a", 0, "before"), image("b", 2, "after")]);
+    assert.deepEqual(plain(renderCards(old)), [["section 0", "[img:a]", "¶<One.>", "¶<Two.>", "¶<Three.>", "[img:b]"]]);
+});
+
 // Local files are sliced lazily (no bytes read); URL mode fetches exactly the
 // image's byte range at low priority. Both blobs carry the overlay's mime type.
 test("image blobs come from a lazy slice or a low-priority range read", async () => {

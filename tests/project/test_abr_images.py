@@ -231,6 +231,41 @@ def test_make_abr_images_maps_groups_to_leaves_and_deduplicates_blobs(tmp_path: 
     ]
     assert [blob.id for blob in result.blobs] == ["img-0001", "img-0002"]
     assert result.missing_file_names == ["missing.jpg"]
+    assert all(image.page is None for image in result.overlay)
+
+
+def test_make_abr_images_carries_image_page_ordinals(tmp_path: Path) -> None:
+    # Images of image pages carry their page ordinal; images among the text
+    # carry none. A missing file leaves a gap in the ordinals, which only group.
+    for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
+        (tmp_path / name).write_bytes(image_bytes())
+    groups = [
+        PhraseGroup(
+            [Phrase("x.", Reason.PARAGRAPH)],
+            images_before=["a.jpg", "missing.jpg", "b.jpg", "c.jpg", "d.jpg"],
+            images_before_pages=[1, 2, 3, 3, 0],
+        ),
+    ]
+
+    result = make_abr_images(groups, str(tmp_path), [0], text_segment_count=1)
+
+    assert [(image.id, image.page) for image in result.overlay] == [
+        ("img-a", 1), ("img-b", 3), ("img-c", 3), ("img-d", None),
+    ]
+
+
+def test_overlay_page_round_trips_and_malformed_page_keeps_the_image() -> None:
+    # `page` is written only when set; a malformed value loads as None rather
+    # than dropping the entry (the image then shows among the text)
+    paged = IMAGE._replace(page=2)
+    assert "page" not in IMAGE.to_dict() and paged.to_dict()["page"] == 2
+    payload = json.loads(make_meta((paged,)).to_json_string())
+    loaded = AppMetadata.get_from_json_string(json.dumps(payload))
+    assert isinstance(loaded, AppMetadata) and loaded.images == (paged,)
+    for bad in (0, -1, 1.5, "2", True, None):
+        payload["images"][0]["page"] = bad
+        loaded = AppMetadata.get_from_json_string(json.dumps(payload))
+        assert isinstance(loaded, AppMetadata) and loaded.images == (IMAGE,)
 
 
 def rgba_png_bytes(size: tuple[int, int], alpha: int) -> bytes:

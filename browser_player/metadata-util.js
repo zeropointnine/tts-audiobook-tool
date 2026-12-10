@@ -398,8 +398,8 @@ class MetadataUtil {
 
     /**
      * Validates the optional top-level `images` overlay. Malformed entries are
-     * dropped silently. Returns [{id, leafIndex, position, mime, width, height}]
-     * in overlay order.
+     * dropped silently. Returns [{id, leafIndex, position, mime, width, height,
+     * page?}] in overlay order.
      */
     static normalizeImageOverlay(rawImages, textSegmentCount) {
         if (!Array.isArray(rawImages)) {
@@ -427,7 +427,13 @@ class MetadataUtil {
             if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
                 continue;
             }
-            images.push({ id, leafIndex, position, mime, width, height });
+            const image = { id, leafIndex, position, mime, width, height };
+            // Optional image page (a card of its own at a section edge); a
+            // malformed value is dropped, never the entry
+            if (Number.isInteger(raw.page) && raw.page > 0) {
+                image.page = raw.page;
+            }
+            images.push(image);
         }
         return images;
     }

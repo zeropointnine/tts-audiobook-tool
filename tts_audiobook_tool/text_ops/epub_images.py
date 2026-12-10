@@ -29,6 +29,7 @@ from tts_audiobook_tool.l import L
 from tts_audiobook_tool.text_ops.epub_extractor import (
     BeautifulSoupEpubChapterTextExtractor,
     EpubImageAnchor,
+    EpubImagePage,
     EpubSourceChapter,
     EpubTextChapter,
     count_words,
@@ -504,7 +505,12 @@ def assign_epub_images(
     Replaces the image references of every group in `sections` (in book order;
     a section paired with no EPUB chapter only has its references cleared) and
     returns the referenced image files. The cover image is placed first, before
-    the first group of the book.
+    the first group of the book, as an image page.
+
+    Image pages (`EpubTextChapter.opening_pages` / `closing_pages`) lead the
+    section's first group's `images_before` and trail its last group's
+    `images_after`, with their page ordinals in `images_before_pages` /
+    `images_after_pages` (see docs-dev/epub-images.md).
 
     `references` (from `scan_image_references`) tells which small images are
     content; without it, every small image is decorative.
@@ -515,6 +521,8 @@ def assign_epub_images(
     for group in all_groups:
         group.images_before = []
         group.images_after = []
+        group.images_before_pages = []
+        group.images_after_pages = []
     assignment = EpubImageAssignment()
     if not all_groups:
         return assignment
@@ -522,7 +530,12 @@ def assign_epub_images(
     reference_counts: dict[str, int] = {}
     for _, chapter in sections:
         if chapter is not None:
-            for anchor in chapter.images:
+            page_anchors = [
+                anchor
+                for page in (*chapter.opening_pages, *chapter.closing_pages)
+                for anchor in page.anchors
+            ]
+            for anchor in (*chapter.images, *page_anchors):
                 reference_counts[anchor.path] = reference_counts.get(anchor.path, 0) + 1
 
     cover_path = library.usable_cover_path()
@@ -559,15 +572,46 @@ def assign_epub_images(
                 assignment.files[file_name] = data
         return file_names[path]
 
+    def append_page(group: PhraseGroup, position: str, file_names: list[str]) -> None:
+        """Appends one image page's files to the group's `position` list, with the next page ordinal."""
+        images, pages = (
+            (group.images_before, group.images_before_pages)
+            if position == "before"
+            else (group.images_after, group.images_after_pages)
+        )
+        # Ordinals lists are kept parallel while placing
+        pages.extend([0] * (len(images) - len(pages)))
+        ordinal = max(pages, default=0) + 1
+        images.extend(file_names)
+        pages.extend([ordinal] * len(file_names))
+        assignment.num_placed += len(file_names)
+
+    def page_file_names(page: EpubImagePage) -> list[str]:
+        result: list[str] = []
+        for anchor in page.anchors:
+            if not is_displayable(anchor.path):
+                continue
+            file_name = file_name_for(anchor.path)
+            if file_name is None:
+                assignment.num_unavailable += 1
+                continue
+            result.append(file_name)
+        return result
+
     if cover_path:
         cover_file_name = file_name_for(cover_path)
         if cover_file_name is not None:
-            all_groups[0].images_before.append(cover_file_name)
-            assignment.num_placed += 1
+            append_page(all_groups[0], "before", [cover_file_name])
 
     for groups, chapter in sections:
         if chapter is None or not groups:
             continue
+        # Opening pages, then images among the text, then closing pages, so
+        # file numbering follows display order
+        for page in chapter.opening_pages:
+            page_files = page_file_names(page)
+            if page_files:
+                append_page(groups[0], "before", page_files)
         anchors = [anchor for anchor in chapter.images if is_displayable(anchor.path)]
         for group_index, position, anchor in place_anchors(groups, chapter.text, anchors):
             file_name = file_name_for(anchor.path)
@@ -577,6 +621,21 @@ def assign_epub_images(
             group = groups[group_index]
             (group.images_before if position == "before" else group.images_after).append(file_name)
             assignment.num_placed += 1
+        for page in chapter.closing_pages:
+            page_files = page_file_names(page)
+            if page_files:
+                append_page(groups[-1], "after", page_files)
+
+    for group in all_groups:
+        # Pad to parallel lists; all-zero lists are dropped
+        for images, pages in (
+            (group.images_before, group.images_before_pages),
+            (group.images_after, group.images_after_pages),
+        ):
+            if any(pages):
+                pages.extend([0] * (len(images) - len(pages)))
+            else:
+                pages.clear()
 
     return assignment
 

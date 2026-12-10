@@ -216,6 +216,21 @@ test("normalizes the image overlay and drops malformed entries", () => {
     assert.deepEqual(plain(MetadataUtil.normalizeImageOverlay("nope", 2)), []);
 });
 
+// The optional image page marker passes through when it is a positive
+// integer; a malformed one is dropped, never the entry itself.
+test("normalizes the optional image page marker", () => {
+    const pages = MetadataUtil.normalizeImageOverlay([
+        image({ id: "a", page: 2 }),
+        image({ id: "b" }),
+        image({ id: "c", page: 0 }),
+        image({ id: "d", page: "1" }),
+        image({ id: "e", page: 1.5 }),
+        image({ id: "f", page: null }),
+    ], 2).map(({ id, page }) => ({ id, page }));
+
+    assert.deepEqual(plain(pages), [{ id: "a", page: 2 }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }, { id: "f" }]);
+});
+
 // Overlay entries are only usable when the container holds matching bytes;
 // without any container locations (eg a bare JSON payload) there are no images.
 test("joins overlay images with container locations", () => {

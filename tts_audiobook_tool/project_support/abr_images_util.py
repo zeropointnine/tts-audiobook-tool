@@ -155,7 +155,8 @@ def make_abr_images(
     in this output file.
 
     "before" anchors to the group's first text-segment leaf, "after" to its
-    last leaf, so an image never falls inside a subdivided group.
+    last leaf, so an image never falls inside a subdivided group. Images of
+    image pages carry their page ordinal (`AppMetadataImage.page`).
 
     Pass the same `cache` for every output file of one export to prepare each
     image only once.
@@ -195,7 +196,7 @@ def make_abr_images(
             ("before", group.images_before, first_leaf),
             ("after", group.images_after, last_leaf),
         ):
-            for file_name in file_names:
+            for file_name, page in zip(file_names, group.image_pages(position), strict=True):
                 prepared = load(file_name)
                 if prepared is None:
                     continue
@@ -206,6 +207,7 @@ def make_abr_images(
                     mime=prepared.info.media_type,
                     width=prepared.info.width,
                     height=prepared.info.height,
+                    page=page or None,
                 ))
     result.overlay = tuple(overlay)
     return result

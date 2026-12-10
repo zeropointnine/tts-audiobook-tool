@@ -69,9 +69,15 @@ class AppMetadataImage(NamedTuple):
     mime: str
     width: int
     height: int
+    # Image page of the entry (>= 1), or None for an image among the text.
+    # Adjacent entries of one (leaf, position) with equal values are one image
+    # page. The browser player shows image pages at a section edge outside
+    # the text, one card per run. A grouping key, not a sequence. Written
+    # only when set.
+    page: int | None = None
 
     def to_dict(self) -> dict:
-        return {
+        result: dict[str, Any] = {
             "id": self.id,
             "leaf_index": self.leaf_index,
             "position": self.position,
@@ -79,6 +85,9 @@ class AppMetadataImage(NamedTuple):
             "width": self.width,
             "height": self.height,
         }
+        if self.page is not None:
+            result["page"] = self.page
+        return result
 
     @staticmethod
     def from_dict(d: Any) -> AppMetadataImage | None:
@@ -100,7 +109,10 @@ class AppMetadataImage(NamedTuple):
         assert isinstance(leaf_index, int) and isinstance(width, int) and isinstance(height, int)
         if leaf_index < 0 or width <= 0 or height <= 0:
             return None
-        return AppMetadataImage(id, leaf_index, position, mime, width, height)
+        # A malformed page marker doesn't drop the image: it shows among the text
+        raw_page = d.get("page")
+        page = raw_page if isinstance(raw_page, int) and _is_int(raw_page) and raw_page > 0 else None
+        return AppMetadataImage(id, leaf_index, position, mime, width, height, page)
 
 
 class AbrImageBlob(NamedTuple):

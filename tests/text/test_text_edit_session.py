@@ -433,10 +433,13 @@ def test_split_and_update_preserve_dialog_flag() -> None:
 
 
 def test_split_keeps_images_at_their_text_position() -> None:
-    # Images before the group lead the left part; images after it trail the right part.
+    # Images before the group lead the left part; images after it trail the
+    # right part. Their image page ordinals go with them.
     source = make_phrase_group("First. ", "Second.")
     source.images_before = ["img-0001.jpg"]
+    source.images_before_pages = [1]
     source.images_after = ["img-0002.jpg", "img-0003.jpg"]
+    source.images_after_pages = [0, 1]
     session = TextEditSession(Book(sections=[BookSection(phrase_groups=[source])]))
 
     session.split_phrase_group(session.phrase_groups[0].item_id, PhraseGroupSplitPoint(1))
@@ -444,6 +447,7 @@ def test_split_keeps_images_at_their_text_position() -> None:
     left, right = (item.phrase_group for item in session.phrase_groups)
     assert (left.images_before, left.images_after) == (["img-0001.jpg"], [])
     assert (right.images_before, right.images_after) == ([], ["img-0002.jpg", "img-0003.jpg"])
+    assert (left.image_pages("before"), right.image_pages("after")) == ([1], [0, 1])
 
 
 def test_update_preserves_images() -> None:
@@ -451,6 +455,7 @@ def test_update_preserves_images() -> None:
     session = make_single_group_session("Original.")
     group = session.phrase_groups[0].phrase_group
     group.images_before = ["img-0001.jpg"]
+    group.images_before_pages = [1]
     group.images_after = ["img-0002.jpg"]
 
     session.update_phrase_group_text(
@@ -461,6 +466,7 @@ def test_update_preserves_images() -> None:
     assert edited.text == "Modified."
     assert edited.images_before == ["img-0001.jpg"]
     assert edited.images_after == ["img-0002.jpg"]
+    assert (edited.image_pages("before"), edited.image_pages("after")) == ([1], [0])
 
 
 def test_update_trailing_whitespace_only_change_is_noop() -> None:

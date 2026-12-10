@@ -213,14 +213,22 @@ class TextMenu:
         phrases = [phrase for group in project.phrase_groups for phrase in group.phrases]
         previous_fmts = [phrase.fmt for phrase in phrases]
         groups = list(project.phrase_groups)
-        previous_images = [(list(group.images_before), list(group.images_after)) for group in groups]
+        previous_images = [
+            (
+                list(group.images_before), list(group.images_after),
+                list(group.images_before_pages), list(group.images_after_pages),
+            )
+            for group in groups
+        ]
 
         def revert() -> None:
             for phrase, fmt in zip(phrases, previous_fmts, strict=True):
                 phrase.fmt = fmt
-            for group, (images_before, images_after) in zip(groups, previous_images, strict=True):
-                group.images_before = images_before
-                group.images_after = images_after
+            for group, images in zip(groups, previous_images, strict=True):
+                (
+                    group.images_before, group.images_after,
+                    group.images_before_pages, group.images_after_pages,
+                ) = images
 
         print(f"{COL_DIM_ITALICS}Reading EPUB file... ", end="", flush=True)
         try:

@@ -88,6 +88,8 @@ A valid navigation target can point to a cover, ornament, plate, or chapter-open
 
 If readable content follows before another usable navigation target, that content starts the pending logical section. This supports EPUBs that place a chapter image or title artwork in one spine document and the chapter text in the next. If a later usable target arrives first, it supersedes the still-empty pending target; the importer does not create an empty marker or duplicate the later text. The omitted empty target is diagnosable through warnings when it materially affects navigation mapping.
 
+The images of such image-only starts are not lost. When readable content follows, they are that section's own leading images. When a later target supersedes the still-empty target, they become [image pages](epub-images.md#image-pages), which the browser player shows in a card of their own; they remain section-less, and no empty section is emitted for them.
+
 ## Non-reading Targets
 
 A navigation table can contain links that are not part of the audiobook reading stream. Examples include:
