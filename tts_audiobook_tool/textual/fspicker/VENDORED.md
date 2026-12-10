@@ -39,6 +39,12 @@ with upstream.
   its own copies (location, flags, entry list) and publishes only if no newer
   scan has started. Upstream left the old rows actionable and let a
   superseded scan leak entries into the new listing.
+- The list sorts case-insensitively within each group (directories first):
+  the sort key folds names (`casefold()`), with the raw name as tiebreaker, so
+  eg "Apple" and "apricot" interleave. Upstream sorted on the raw name, which
+  compares by code point: every upper-case name came first, before any
+  lower-case one. Tab completion already matched case-insensitively
+  (`suggest_path.py`); now the listing agrees with it.
 - Links aren't followed: typed paths and directories opened from the list
   are made absolute with `.`/`..` removed as text (`absolute_path` in
   `pick_spec.py`), so a pick keeps the path the user selected. Upstream

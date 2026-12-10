@@ -167,6 +167,28 @@ def test_directory_mode_lists_files_dimmed_and_unselectable(tmp_path: Path) -> N
     run(exercise())
 
 
+def test_list_sorts_case_insensitively_within_directories_first(tmp_path: Path) -> None:
+    # Names interleave regardless of case (a raw sort would list every
+    # upper-case name first); equal-folded names fall back to raw-name order
+    for name in ("beta", "Alpha", "gamma"):
+        (tmp_path / name).mkdir()
+    expected = ["..", "Alpha", "beta", "gamma"]
+    if sys.platform != "win32":
+        # A case-insensitive filesystem can't hold both spellings
+        (tmp_path / "Book").mkdir()
+        (tmp_path / "book").mkdir()
+        expected = ["..", "Alpha", "beta", "Book", "book", "gamma"]
+    app = _Host(PickerScreen(PickSpec.choose_directory(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            assert _names(nav) == expected
+
+    run(exercise())
+
+
 # --- Choose file shares the same typed-path handling
 
 def test_file_open_typed_directory_navigates_and_typed_file_returns(tmp_path: Path) -> None:

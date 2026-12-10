@@ -420,11 +420,20 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self._location = self._location.parent
 
     def _sort(self, entries: Iterable[DirectoryEntry]) -> Iterable[DirectoryEntry]:
-        """Sort the entries as per the value of `sort_display`."""
+        """Sort the entries as per the value of `sort_display`.
+
+        Within each group (directories first) names sort case-insensitively,
+        the raw name breaking ties, so eg "Apple" and "apricot" interleave
+        rather than all upper-case names coming first.
+        """
         if self.sort_display:
             return sorted(
                 entries,
-                key=lambda entry: (not is_dir(entry.location), entry.location.name),
+                key=lambda entry: (
+                    not is_dir(entry.location),
+                    entry.location.name.casefold(),
+                    entry.location.name,
+                ),
             )
         return entries
 
