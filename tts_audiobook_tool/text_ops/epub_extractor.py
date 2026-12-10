@@ -1088,8 +1088,8 @@ class EpubExtractor:
                 # speakable text. Keeping them would force a section whose
                 # groups are all non-vocalizable, so skip them outright.
                 warning = EpubExtractor.format_warning(
-                    "EPUB section has no vocalizable text and was skipped:",
-                    chapter.title or chapter.href,
+                    "Skipped:",
+                    f"{chapter.title or chapter.href} (no speakable text)",
                 )
                 warnings.append(warning)
                 significant_warnings.append(warning)
@@ -1338,12 +1338,15 @@ class EpubExtractor:
                         opening_pages = EpubExtractor.merge_image_pages(opening_pages + section_pages)
                         section_pages = []
                         if current_target is not None:
+                            # A text-less navigation section is logged but not
+                            # reported: no text is lost and its images (if any)
+                            # ride along with the carry-over instead of being
+                            # dropped (see docs-dev/epub-images.md).
                             warning = EpubExtractor.format_warning(
-                                "Omitted empty EPUB navigation section before",
-                                f"{text_slice.navigation_target.href}: {current_target.title}",
+                                "Omitted:",
+                                f"{current_target.title} (empty section before {text_slice.navigation_target.href})",
                             )
                             warnings.append(warning)
-                            significant_warnings.append(warning)
                     current_target = text_slice.navigation_target
 
                 slice_anchors = [
@@ -1426,9 +1429,13 @@ class EpubExtractor:
             # Pages after the book's last text stay among its images
             flush_text_chapter()
         elif current_target is not None:
-            warning = f"Omitted empty EPUB navigation section: {current_target.title}"
+            # Log-only, like the "empty section before" warning above: a
+            # text-less last section loses no text and keeps its images.
+            warning = EpubExtractor.format_warning(
+                "Omitted:",
+                f"{current_target.title} (empty section)",
+            )
             warnings.append(warning)
-            significant_warnings.append(warning)
         leftover_pages = opening_pages + section_pages
         if leftover_pages and text_chapters:
             # Pages with no text after them: a text-less last TOC section (eg a
@@ -2116,22 +2123,21 @@ class EpubExtractor:
             significant_warnings: list[str],
     ) -> None:
         """
-        Records a skipped section's warning. An image-only skipped section (a
+        Records a skipped section. An image-only skipped section (a
         color insert or title-page scan whose whole document is one image) is
         appended back with `suppress_text` set: its text stays out of the book,
         but its images survive through the dropped-section carry-over instead
-        of being lost with the section. Text-bearing skipped sections (copyright
-        boilerplate, TOC, promo, praise) are dropped as before, so their logos
-        and thumbnails do not resurface at a chapter's edge.
+        of being lost with the section. Since nothing is taken away — there is
+        no text and its images are kept — it is only logged, not reported.
+        Text-bearing skipped sections (copyright boilerplate, TOC, promo,
+        praise) are dropped as before, so their logos and thumbnails do not
+        resurface at a chapter's edge; they are both logged and reported.
         See docs-dev/epub-images.md.
         """
-        EpubExtractor.append_skipped_section_warning(
-            warnings,
-            significant_warnings,
-            source_chapter,
-            decision.reason,
-        )
+        warning = EpubExtractor.format_skipped_section_warning(source_chapter, decision.reason)
+        warnings.append(warning)
         if EpubSectionSkipDetector.is_text_bearing_spine_document(source_chapter.html):
+            significant_warnings.append(warning)
             return
         source_chapter.suppress_text = True
         source_chapter.navigation_targets = []
@@ -2139,14 +2145,16 @@ class EpubExtractor:
 
     @staticmethod
     def format_skipped_section_warning(source_chapter: EpubSourceChapter, reason: str) -> str:
+        # Uniform report line: Skipped: <href> (<category>): "<preview>"
+        # Image-only skipped sections have no preview.
+        detail = f"{source_chapter.href} ({reason})"
         preview = EpubExtractor.ellipsize_text(
             EpubSectionSkipDetector.html_to_text_preview(source_chapter.html),
-            100,
+            40,
         )
-        return EpubExtractor.format_warning(
-            "Skipped EPUB section:",
-            f"{source_chapter.href} ({reason}): {preview}",
-        )
+        if preview:
+            detail += f': "{preview}"'
+        return EpubExtractor.format_warning("Skipped:", detail)
 
     @staticmethod
     def format_warning(label: str, detail: str) -> str:

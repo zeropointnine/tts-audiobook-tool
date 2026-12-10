@@ -9,6 +9,7 @@ from typing import Any
 @dataclass(frozen=True)
 class EpubSectionSkipDecision:
     should_skip: bool = False
+    # Short user-facing skip category shown in import reports, eg "table of contents".
     reason: str = ""
 
 
@@ -223,7 +224,7 @@ class EpubSectionSkipDetector:
             readable_spine_count,
         )
         if has_label_signal and is_in_scan_window:
-            return EpubSectionSkipDecision(True, "publication metadata href or title signal")
+            return EpubSectionSkipDecision(True, "copyright page")
 
         text = EpubSectionSkipDetector.html_to_text_preview(html)
         signal_count = 0
@@ -236,14 +237,11 @@ class EpubSectionSkipDetector:
         # pages beyond the fixed scan windows, and mid-spine reading content does not carry multiple
         # publication metadata phrases in a section this short.
         if has_label_signal and has_corroborating_content:
-            return EpubSectionSkipDecision(
-                True,
-                f"publication metadata href/title signal plus text signals ({signal_count})",
-            )
+            return EpubSectionSkipDecision(True, "copyright page")
 
         if not has_label_signal and EpubSectionSkipDetector.is_within_front_matter_scan_limit(readable_spine_index) \
                 and has_corroborating_content:
-            return EpubSectionSkipDecision(True, f"publication metadata text signals ({signal_count})")
+            return EpubSectionSkipDecision(True, "copyright page")
 
         return EpubSectionSkipDecision()
 
@@ -275,11 +273,11 @@ class EpubSectionSkipDetector:
         )
 
         if is_in_scan_window and has_href_or_title_signal and has_link_structure:
-            return EpubSectionSkipDecision(True, "table of contents href/title signal plus link structure")
+            return EpubSectionSkipDecision(True, "table of contents")
         if is_in_scan_window and has_heading_signal and has_link_structure:
-            return EpubSectionSkipDecision(True, "table of contents heading signal plus link structure")
+            return EpubSectionSkipDecision(True, "table of contents")
         if is_early_spine_section and anchor_count >= EpubSectionSkipDetector.TOC_MIN_ANCHORS and has_short_line_pattern:
-            return EpubSectionSkipDecision(True, "table of contents link density and short-line pattern")
+            return EpubSectionSkipDecision(True, "table of contents")
 
         return EpubSectionSkipDecision()
 
@@ -309,7 +307,7 @@ class EpubSectionSkipDetector:
         if signal_count < EpubSectionSkipDetector.PROMOTIONAL_MIN_SIGNALS:
             return EpubSectionSkipDecision()
 
-        return EpubSectionSkipDecision(True, f"promotional text signals ({signal_count})")
+        return EpubSectionSkipDecision(True, "promotional page")
 
     @staticmethod
     def detect_praise_or_ad_card_skip(
@@ -346,18 +344,12 @@ class EpubSectionSkipDetector:
 
         heading_line = EpubSectionSkipDetector.extract_praise_heading_line(text)
         if heading_line and (attribution_count >= 1 or quote_count >= EpubSectionSkipDetector.PRAISE_MIN_QUOTES):
-            return EpubSectionSkipDecision(
-                True,
-                f"praise or ad-card heading signal ({attribution_count} attribution lines)",
-            )
+            return EpubSectionSkipDecision(True, "praise or ad page")
 
         if not heading_line \
                 and attribution_count >= EpubSectionSkipDetector.PRAISE_MIN_ATTRIBUTIONS \
                 and quote_count >= EpubSectionSkipDetector.PRAISE_MIN_QUOTES:
-            return EpubSectionSkipDecision(
-                True,
-                f"praise or ad-card attribution and quote pattern ({attribution_count} attribution lines)",
-            )
+            return EpubSectionSkipDecision(True, "praise or ad page")
 
         return EpubSectionSkipDecision()
 

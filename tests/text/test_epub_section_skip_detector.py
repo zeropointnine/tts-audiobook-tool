@@ -49,7 +49,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("publication metadata", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_skips_labeled_section_in_back_scan_window(self):
         decision = EpubSectionSkipDetector.detect_publication_metadata_skip(
@@ -61,7 +61,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("href or title", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_does_not_skip_labeled_section_in_middle(self):
         decision = EpubSectionSkipDetector.detect_publication_metadata_skip(
@@ -112,7 +112,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("text signals", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_does_not_skip_real_chapter_with_single_copyright_word(self):
         html = """
@@ -181,7 +181,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("href or title", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_skip_colophon_by_href_when_early(self):
         decision = EpubSectionSkipDetector.detect_publication_metadata_skip(
@@ -193,7 +193,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("href or title", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_skips_labeled_section_corroborated_by_content_beyond_scan_limit(self):
         # Mirrors a light novel whose 7 image-only cover/insert pages pushed the copyright page
@@ -222,7 +222,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("href/title signal plus text signals", decision.reason)
+        self.assertEqual(decision.reason, "copyright page")
 
     def test_detect_publication_metadata_does_not_skip_labeled_weakly_signaled_section_beyond_scan_limit(self):
         decision = EpubSectionSkipDetector.detect_publication_metadata_skip(
@@ -254,7 +254,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("href/title", decision.reason)
+        self.assertEqual(decision.reason, "table of contents")
 
     def test_detect_table_of_contents_skip_by_heading_and_link_structure(self):
         decision = EpubSectionSkipDetector.detect_table_of_contents_skip(
@@ -266,7 +266,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("heading", decision.reason)
+        self.assertEqual(decision.reason, "table of contents")
 
     def test_detect_table_of_contents_skip_by_link_density_and_short_lines(self):
         html = "<html><body>" + "".join(f'<p><a href="c{i}.xhtml">Part {i}</a></p>' for i in range(1, 7)) + "</body></html>"
@@ -280,7 +280,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("link density", decision.reason)
+        self.assertEqual(decision.reason, "table of contents")
 
     def test_detect_table_of_contents_size_ceiling(self):
         # Protect bundled reading content for every TOC signal, including a single-file book.
@@ -343,7 +343,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("table of contents", decision.reason)
+        self.assertEqual(decision.reason, "table of contents")
 
     def test_detect_table_of_contents_does_not_skip_labeled_toc_in_middle(self):
         decision = EpubSectionSkipDetector.detect_table_of_contents_skip(
@@ -412,7 +412,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("promotional", decision.reason)
+        self.assertEqual(decision.reason, "promotional page")
 
     def test_detect_promotional_section_skips_within_wider_promotional_window(self):
         # Publisher "discover your next read" pages can sit a few sections above the final
@@ -471,7 +471,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("praise or ad-card heading", decision.reason)
+        self.assertEqual(decision.reason, "praise or ad page")
 
     def test_detect_praise_skip_in_front_matter(self):
         # Endorsement pages appear at the start of some books too (The Narrator audit example).
@@ -532,7 +532,7 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
         )
 
         self.assertTrue(decision.should_skip)
-        self.assertIn("attribution and quote pattern", decision.reason)
+        self.assertEqual(decision.reason, "praise or ad page")
 
     def test_detect_praise_does_not_skip_middle_of_spine(self):
         # Position constrains the rule even when heading and attributions are present.

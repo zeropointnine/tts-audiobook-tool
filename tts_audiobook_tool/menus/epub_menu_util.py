@@ -72,7 +72,9 @@ class EpubMenuUtil:
         """
         result = None
         try:
-            print(f"{COL_DIM_ITALICS}Importing epub file... ", end="", flush=True)
+            link = text_util.make_terminal_hyperlink(epub_path, epub_path, is_file=True)
+            printt(f"{COL_DIM_ITALICS}Importing {link} ...")
+            printt()
             result = EpubExtractor.import_epub(
                 epub_path=epub_path,
                 max_words=max_words,
@@ -80,12 +82,9 @@ class EpubMenuUtil:
                 language_code=language_code,
                 dialog_segmentation=dialog_segmentation,
             )
-            print(f"\r{Ansi.ERASE_REST_OF_LINE}", end="", flush=True)
         except ImportError as e:
-            print(f"\r{Ansi.ERASE_REST_OF_LINE}", end="", flush=True)
             ask.ask_error(str(e))
         except Exception as e:
-            print(f"\r{Ansi.ERASE_REST_OF_LINE}", end="", flush=True)
             ask.ask_error(f"Error importing EPUB: {e}")
         return result
 
@@ -93,7 +92,7 @@ class EpubMenuUtil:
     def print_import_info(epub_import_result: EpubImportResult) -> None:
         printt(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}")
         for warning in epub_import_result.significant_warnings:
-            if warning.startswith(("Skipped EPUB section:", "Omitted empty EPUB navigation section")):
+            if warning.startswith("Skipped:"):
                 # Replace the extractor's styling only in the import report.
                 label, separator, detail = text_util.strip_ansi_codes(warning).partition(": ")
                 if separator:
@@ -101,8 +100,9 @@ class EpubMenuUtil:
                     continue
             printt(f"- {warning}")
         num_sections = len(epub_import_result.chapters)
-        noun = make_noun("EPUB section", "EPUB sections", num_sections)
-        printt(make_label_value_string("- Imported", f"{num_sections} {noun}", is_accent=False))
+        noun = make_noun("section", "sections", num_sections)
+        # The count is the number worth scanning for, so it gets the accent.
+        printt(f"{COL_DIM}- Imported:{COL_DEFAULT} {COL_ACCENT}{num_sections}{COL_DEFAULT} {noun}")
         printt()
 
     @staticmethod

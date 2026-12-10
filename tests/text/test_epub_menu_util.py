@@ -100,15 +100,16 @@ class TestEpubMenuUtil(unittest.TestCase):
 
     def test_print_import_info_styles_section_warnings_and_shortens_count(self):
         # The report replaces the extractor's dim details with dim labels instead.
+        # Only "Skipped:" warnings reach the report; text-less "Omitted:" and
+        # image-only skips are log-only.
         result = EpubImportResult(
             phrase_groups=[],
             raw_text="",
             section_start_indices=[],
             chapters=[EpubTextChapter("Chapter", "chapter.xhtml", "Text.")] * 8,
             significant_warnings=[
-                f"Skipped EPUB section: {COL_DIM}Text/copyright.xhtml (metadata): Copyright…{COL_DEFAULT}",
-                f"Omitted empty EPUB navigation section before {COL_DIM}Text/title.xhtml: Insert{COL_DEFAULT}",
-                "Unrelated warning: kept as-is",
+                f"Skipped: {COL_DIM}Text/copyright.xhtml (copyright page): \"Copyright…\"{COL_DEFAULT}",
+                "EPUB navigation target does not map to a spine document: Text/missing.xhtml",
             ],
         )
 
@@ -117,10 +118,9 @@ class TestEpubMenuUtil(unittest.TestCase):
 
         self.assertEqual(printt.call_args_list, [
             call(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}"),
-            call(f"{COL_DIM}- Skipped EPUB section:{COL_DEFAULT} Text/copyright.xhtml (metadata): Copyright…"),
-            call(f"{COL_DIM}- Omitted empty EPUB navigation section before Text/title.xhtml:{COL_DEFAULT} Insert"),
-            call("- Unrelated warning: kept as-is"),
-            call(f"{COL_DIM}- Imported:{COL_DEFAULT} 8 EPUB sections"),
+            call(f"{COL_DIM}- Skipped:{COL_DEFAULT} Text/copyright.xhtml (copyright page): \"Copyright…\""),
+            call("- EPUB navigation target does not map to a spine document: Text/missing.xhtml"),
+            call(f"{COL_DIM}- Imported:{COL_DEFAULT} {COL_ACCENT}8{COL_DEFAULT} sections"),
             call(),
         ])
 

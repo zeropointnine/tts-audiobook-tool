@@ -485,7 +485,10 @@ def test_skipped_image_only_section_keeps_its_images(tmp_path: Path) -> None:
     result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
 
     assert [chapter.title for chapter in result.chapters] == ["Chapter One"]
-    assert any("Skipped EPUB section" in warning for warning in result.warnings)
+    assert any("Skipped:" in warning for warning in result.warnings)
+    # Image-only skips are log-only: no text is lost and the images are kept,
+    # so they stay out of the import report.
+    assert not any("Skipped:" in warning for warning in result.significant_warnings)
     # The insert's image rides to the start of the one kept chapter
     assert result.phrase_groups[0].images_before == ["img-0001.jpg"]
     assert sorted(result.images) == ["img-0001.jpg"]

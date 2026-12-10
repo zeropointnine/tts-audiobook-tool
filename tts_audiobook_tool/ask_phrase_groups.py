@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from tts_audiobook_tool import ask
+from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.app_types import SegmentationStrategy
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
 from tts_audiobook_tool.constants import *
@@ -59,7 +59,9 @@ def get_from_text_file(
         ask.ask_error(f"Error: {e}")
         return [], "", ""
 
-    print(f"{COL_DIM_ITALICS}Segmenting text... ", end="", flush=True)
+    link = text_util.make_terminal_hyperlink(path, path, is_file=True)
+    printt(f"{COL_DIM_ITALICS}Importing {link} ...")
+    printt()
     phrase_groups = PhraseGrouper.text_to_groups(
         raw_text,
         pysbd_lang=pysbd_language,
@@ -67,7 +69,6 @@ def get_from_text_file(
         strategy=segmentation_strategy,
         dialog_segmentation=dialog_segmentation,
     )
-    print(f"\r{Ansi.ERASE_REST_OF_LINE}", end="", flush=True)
 
     if not phrase_groups:
         ask.ask_enter_to_continue("No text segments.")

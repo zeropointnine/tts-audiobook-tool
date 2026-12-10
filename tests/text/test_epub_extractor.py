@@ -248,7 +248,7 @@ class TestEpubExtractor(unittest.TestCase):
         self.assertEqual(result.section_start_indices, [1])
         self.assertEqual([chapter.title for chapter in result.chapters], ["Chapter 1", "Chapter 2"])
         self.assertIn(
-            f"EPUB section has no vocalizable text and was skipped: {COL_DIM}Divider{COL_DEFAULT}",
+            f"Skipped: {COL_DIM}Divider (no speakable text){COL_DEFAULT}",
             result.warnings,
         )
 
@@ -583,8 +583,10 @@ class TestEpubExtractor(unittest.TestCase):
 
         self.assertEqual([chapter.title for chapter in result.chapters], ["Second"])
         self.assertEqual(result.chapters[0].text, "Readable prose.")
-        self.assertTrue(any("Omitted empty EPUB navigation section" in warning for warning in result.warnings))
-        self.assertTrue(any("Omitted empty EPUB navigation section" in warning for warning in result.significant_warnings))
+        self.assertTrue(any("Omitted:" in warning for warning in result.warnings))
+        # A text-less navigation section is logged but not reported: no text
+        # is lost and its images ride along with the carry-over.
+        self.assertFalse(any("Omitted:" in warning for warning in result.significant_warnings))
 
     def test_import_epub_falls_back_to_spine_sections_when_fragment_targets_are_unusable(self):
         source_chapters = [
@@ -967,7 +969,7 @@ class TestEpubExtractor(unittest.TestCase):
         self.assertIn("Text/titlepage.xhtml", kept_hrefs)
         self.assertIn("Text/chapter001.xhtml", kept_hrefs)
         skip_warning = next(warning for warning in warnings if "copyright.xhtml" in warning)
-        self.assertIn("publication metadata", skip_warning)
+        self.assertIn("copyright page", skip_warning)
         self.assertIn(skip_warning, significant_warnings)
 
     def test_load_source_chapters_skips_trailing_newsletter_signup_section(self):
@@ -1038,7 +1040,7 @@ class TestEpubExtractor(unittest.TestCase):
         self.assertIn("Text/chapter001.xhtml", kept_hrefs)
         self.assertNotIn("Text/praise.xhtml", kept_hrefs)
         skip_warning = next(warning for warning in warnings if "praise.xhtml" in warning)
-        self.assertIn("praise or ad-card", skip_warning)
+        self.assertIn("praise or ad page", skip_warning)
         self.assertIn(skip_warning, significant_warnings)
 
     def test_load_source_chapters_warns_for_navigation_target_outside_spine(self):
@@ -1434,25 +1436,39 @@ class TestEpubExtractor(unittest.TestCase):
             html="""
             <html><body>
                 <h1>Copyright</h1>
-                <p>Copyright © 2024 Example Press. All rights reserved. ISBN 978-1-2345-6789-0.</p>
+                <p>© 2024 Example Press.</p>
             </body></html>
             """,
         )
 
-        warning = EpubExtractor.format_skipped_section_warning(chapter, "publication metadata text signals (3)")
+        warning = EpubExtractor.format_skipped_section_warning(chapter, "copyright page")
 
         self.assertEqual(
             warning,
-            f"Skipped EPUB section: {COL_DIM}Text/copyright.xhtml (publication metadata text signals (3)): "
-            f"Copyright Copyright © 2024 Example Press. All rights reserved. ISBN 978-1-2345-6789-0.{COL_DEFAULT}",
+            f"Skipped: {COL_DIM}Text/copyright.xhtml (copyright page): "
+            f"\"Copyright © 2024 Example Press.\"{COL_DEFAULT}",
         )
         self.assertEqual(
             strip_ansi_codes(warning),
-            "Skipped EPUB section: Text/copyright.xhtml (publication metadata text signals (3)): "
-            "Copyright Copyright © 2024 Example Press. All rights reserved. ISBN 978-1-2345-6789-0.",
+            "Skipped: Text/copyright.xhtml (copyright page): \"Copyright © 2024 Example Press.\"",
         )
 
-    def test_format_skipped_section_warning_ellipsizes_removed_content_preview_to_100_chars(self):
+    def test_format_skipped_section_warning_omits_preview_for_textless_section(self):
+        chapter = EpubSourceChapter(
+            title="Insert",
+            href="Text/insert.xhtml",
+            media_type="application/xhtml+xml",
+            html='<html><body><div class="wrap"><img src="insert001.jpg"/></div></body></html>',
+        )
+
+        warning = EpubExtractor.format_skipped_section_warning(chapter, "copyright page")
+
+        self.assertEqual(
+            strip_ansi_codes(warning),
+            "Skipped: Text/insert.xhtml (copyright page)",
+        )
+
+    def test_format_skipped_section_warning_ellipsizes_removed_content_preview_to_40_chars(self):
         chapter = EpubSourceChapter(
             title="Contents",
             href="Text/toc.xhtml",
@@ -1460,11 +1476,11 @@ class TestEpubExtractor(unittest.TestCase):
             html="<html><body><h1>Contents</h1><p>" + "word " * 40 + "</p></body></html>",
         )
 
-        warning = EpubExtractor.format_skipped_section_warning(chapter, "table of contents heading signal plus link structure")
+        warning = EpubExtractor.format_skipped_section_warning(chapter, "table of contents")
         preview = strip_ansi_codes(warning).rsplit(": ", 1)[1]
 
-        self.assertEqual(len(preview), 100)
-        self.assertTrue(preview.endswith("…"))
+        self.assertEqual(len(preview.strip('"')), 40)
+        self.assertTrue(preview.endswith('…"'))
 
     def test_append_skipped_section_warning_makes_skip_visible_to_user_fyi_prompt(self):
         warnings: list[str] = []
@@ -1480,7 +1496,7 @@ class TestEpubExtractor(unittest.TestCase):
             warnings,
             significant_warnings,
             chapter,
-            "table of contents heading signal plus link structure",
+            "table of contents",
         )
 
         self.assertEqual(warnings, significant_warnings)
