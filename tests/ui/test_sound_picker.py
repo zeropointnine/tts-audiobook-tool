@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from rich.text import Text
 from textual.app import App
-from textual.widgets import Select, Static
+from textual.widgets import Input, Select, Static
 
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.app_types import FileDialogType, Sound
@@ -146,6 +146,28 @@ async def _highlight(pilot, nav: DirectoryNavigation, name: str) -> None:
 async def _play(pilot) -> None:
     await pilot.press("p")
     await pilot.pause()
+
+
+def test_no_matches_at_root_clears_preview_target(tmp_path: Path, monkeypatch, player: _FakePlayer) -> None:
+    # Model a root with no parent entry to take the highlight when filtering hides the file.
+    monkeypatch.setattr(DirectoryNavigation, "is_root", property(lambda _nav: True))
+    audio_path = tmp_path / "example.wav"
+    audio_path.touch()
+    app = _host(tmp_path)
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = await _ready(pilot, app, tmp_path)
+            await wait_until(pilot, lambda: app.dialog.highlighted_path == audio_path, what="file highlighted")
+            app.dialog.query_one("#name-filter", Input).value = "no match"
+            await wait_until(pilot, lambda: nav.highlighted is None, what="no highlight")
+            await wait_until(pilot, lambda: app.dialog.highlighted_path is None, what="preview target cleared")
+            assert not _hint(app)
+            nav.focus()
+            await _play(pilot)
+            assert not player.ranges
+
+    run(exercise())
 
 
 async def _stop(pilot) -> None:

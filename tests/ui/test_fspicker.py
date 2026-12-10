@@ -15,7 +15,7 @@ from textual.widgets.option_list import Option
 
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
 from tts_audiobook_tool.textual.fspicker.parts import DirectoryNavigation, DriveNavigation, directory_navigation
-from tts_audiobook_tool.textual.fspicker.picker_screen import FileFilter
+from tts_audiobook_tool.textual.fspicker.picker_screen import FileFilter, NameFilter
 from tts_audiobook_tool.textual.fspicker.safe_tests import is_dir, is_file, is_symlink
 from tts_audiobook_tool.textual.fspicker.suggest_path import SuggestPath
 from textual_editor_stubs import run, wait_until
@@ -721,6 +721,212 @@ def test_subclass_adds_widgets_without_disturbing_the_base(tmp_path: Path) -> No
 
     run(exercise())
     assert app.result == (tmp_path / "a.wav").resolve()
+
+
+# --- Name filter
+
+def _listed(nav: DirectoryNavigation) -> list[str]:
+    """Entry names, or the prompt of a placeholder (eg, "No matches")."""
+    options = [nav.get_option_at_index(i) for i in range(nav.option_count)]
+    return [
+        option.location.name if isinstance(option, directory_navigation.DirectoryEntry) else str(option.prompt).strip()
+        for option in options
+    ]
+
+
+def _name_filter(dialog: PickerScreen) -> NameFilter:
+    return dialog.query_one("#name-filter", NameFilter)
+
+
+def test_name_filter_sits_flush_right_on_the_path_line(tmp_path: Path) -> None:
+    # One line holds the directory shown (left) and the name filter (right), before the list in tab order
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            dialog = app.dialog
+            group = dialog.query_one("#name-filter-group")
+            path = dialog.query_one("#current-directory")
+            assert group.region.y == path.region.y
+            assert group.region.right == dialog.query_one("#location-bar").content_region.right
+            assert _name_filter(dialog).region.width == 12
+            chain = dialog.focus_chain
+            assert chain.index(_name_filter(dialog)) < chain.index(dialog.navigation)
+
+    run(exercise())
+
+
+def test_name_filter_narrows_files_and_directories_case_insensitively(tmp_path: Path) -> None:
+    # A plain substring, matched case-insensitively against directories and files alike;
+    # ".." stays, and the highlight moves to the first match
+    (tmp_path / "Alpha.txt").write_text("x")
+    (tmp_path / "beta.txt").write_text("x")
+    (tmp_path / "alphabet_dir").mkdir()
+    (tmp_path / "other_dir").mkdir()
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            _name_filter(app.dialog).value = "LPH"
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "alphabet_dir", "Alpha.txt"], what="filtered")
+            assert nav.highlighted == 1
+            _name_filter(app.dialog).value = ""
+            await wait_until(pilot, lambda: len(_listed(nav)) == 5, what="unfiltered")
+            assert nav.highlighted == 0
+
+    run(exercise())
+
+
+def test_name_filter_reuses_scan_and_file_filter_results(tmp_path: Path, monkeypatch) -> None:
+    # Typing and clearing use the scan snapshot, including the active file filter.
+    # Changing the dropdown refreshes that filter even while a name is entered.
+    (tmp_path / "alpha-dir").mkdir()
+    (tmp_path / "alpha.wav").touch()
+    (tmp_path / "alpha.txt").touch()
+    checked: list[str] = []
+
+    def wav_only(path: Path) -> bool:
+        checked.append(path.name)
+        return path.suffix == ".wav"
+
+    filters = Filters(("WAV", wav_only), ("All", lambda _path: True))
+    app = _Host(PickerScreen(PickSpec.choose_file(filters=filters), tmp_path))
+
+    def unexpected_check(path: Path) -> bool:
+        pytest.fail(f"Rechecked {path} after scanning")
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            assert _listed(nav) == ["..", "alpha-dir", "alpha.wav"]
+            assert set(checked) == {"alpha.txt", "alpha.wav"}
+            checked.clear()
+            for check in ("is_dir", "is_file", "is_symlink"):
+                monkeypatch.setattr(directory_navigation, check, unexpected_check)
+
+            name_filter = _name_filter(app.dialog)
+            name_filter.value = "txt"
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "No matches"], what="both filters applied")
+            name_filter.value = ""
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "alpha-dir", "alpha.wav"], what="name cleared")
+            name_filter.value = "txt"
+            await wait_until(pilot, lambda: nav.name_filter == "txt", what="name filter active")
+            app.dialog.query_one("#file-filter", FileFilter).value = 1
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "alpha.txt"], what="new file filter applied")
+            assert not checked
+
+    run(exercise())
+
+
+def test_name_filter_lists_no_matches_placeholder(tmp_path: Path) -> None:
+    # Nothing matching leaves ".." (highlighted) above a disabled placeholder
+    (tmp_path / "a.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            _name_filter(app.dialog).value = "zzz"
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "No matches"], what="no matches")
+            assert nav.get_option_at_index(1).disabled
+            assert nav.highlighted == 0
+
+    run(exercise())
+
+
+def test_name_filter_clears_on_navigation(tmp_path: Path) -> None:
+    # The filter was for the directory it was typed in: entering a match shows the new one in full
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "inner.txt").write_text("x")
+    (tmp_path / "other.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            _name_filter(app.dialog).value = "su"
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "sub"], what="filtered")
+            nav.focus()
+            await pilot.press("enter")
+            await _loaded(pilot, nav, tmp_path / "sub")
+            await wait_until(pilot, lambda: _name_filter(app.dialog).value == "", what="filter cleared")
+            assert nav.name_filter == ""
+            assert _listed(nav) == ["..", "inner.txt"]
+
+    run(exercise())
+
+
+def test_name_filter_takes_typed_keys_and_ignores_enter(tmp_path: Path) -> None:
+    # Printable keys go to the filter, not to screen hotkeys ("." toggles hidden files
+    # elsewhere), and Enter there neither confirms nor navigates
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / ".hidden").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            name_filter = _name_filter(app.dialog)
+            name_filter.focus()
+            await pilot.press("full_stop", "t")
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "a.txt"], what="filtered")
+            assert name_filter.value == ".t" and not nav.show_hidden
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.result is _UNSET and nav.location == tmp_path and name_filter.has_focus
+
+    run(exercise())
+
+
+def test_name_filter_escape_clears_then_cancels(tmp_path: Path) -> None:
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await _loaded(pilot, app.dialog.navigation, tmp_path)
+            name_filter = _name_filter(app.dialog)
+            name_filter.focus()
+            await pilot.press("x", "escape")
+            await pilot.pause()
+            assert name_filter.value == "" and app.result is _UNSET
+            await pilot.press("escape")
+            await wait_until(pilot, lambda: app.result is None, what="cancel")
+
+    run(exercise())
+
+
+def test_name_filter_hidden_and_cleared_when_narrow(tmp_path: Path) -> None:
+    # Below NAME_FILTER_MIN_WIDTH the filter is hidden, and cleared so no unseen text narrows the list
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / "b.txt").write_text("x")
+    app = _Host(PickerScreen(PickSpec.choose_file(), tmp_path))
+    width = PickerScreen.NAME_FILTER_MIN_WIDTH
+
+    async def exercise() -> None:
+        async with app.run_test(size=(width, 24)) as pilot:
+            nav = app.dialog.navigation
+            await _loaded(pilot, nav, tmp_path)
+            group = app.dialog.query_one("#name-filter-group")
+            name_filter = _name_filter(app.dialog)
+            assert group.display
+            name_filter.focus()
+            name_filter.value = "a"
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "a.txt"], what="filtered")
+            await pilot.resize_terminal(width - 1, 24)
+            await wait_until(pilot, lambda: not group.display, what="hidden")
+            await wait_until(pilot, lambda: _listed(nav) == ["..", "a.txt", "b.txt"], what="unfiltered")
+            assert name_filter.value == "" and nav.has_focus
+            await pilot.resize_terminal(width, 24)
+            await wait_until(pilot, lambda: group.display, what="shown")
+
+    run(exercise())
 
 
 # --- Scanning a directory

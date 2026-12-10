@@ -6,7 +6,6 @@ from __future__ import annotations
 
 ##############################################################################
 # Python imports.
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -62,9 +61,13 @@ class DirectoryEntry(Option):
     LINK_ICON: Final[Text] = Text.from_markup(":link:")
     """The icon to use for links."""
 
-    def __init__(self, location: Path, styles: DirectoryEntryStyling, disabled: bool = False) -> None:
+    def __init__(
+        self, location: Path, styles: DirectoryEntryStyling, *, is_directory: bool, disabled: bool = False
+    ) -> None:
         self.location: Path = location.absolute()
         """The location of this directory entry."""
+        self.is_directory = is_directory
+        """The type observed during the scan (or known for `..`)."""
         self._styles = styles
         super().__init__(self._as_renderable(location), disabled=disabled)
 
@@ -179,7 +182,7 @@ class DirectoryEntry(Option):
             # Always a directory, and nothing in it worth a size or time; not
             # asked of the OS, which can't answer when the directory shown
             # can't be entered (eg, `chmod 000`)
-            prompt.add_row("", DEFAULT_FOLDER_ICON, self._name(location), "", "", "")
+            prompt.add_row("", DEFAULT_FOLDER_ICON, ".. ", "", "", "")
         else:
             prompt.add_row(
                 "",
@@ -245,6 +248,9 @@ class DirectoryNavigation(ReverseHighlightOptionList):
     SCANNING_PROMPT: ClassVar[str] = " ..."
     """The placeholder listed while a scan is running (indented to the icon column)."""
 
+    NO_MATCHES_PROMPT: ClassVar[str] = "    No matches"
+    """The placeholder listed when the name filter matches nothing (indented to the name column)."""
+
     @dataclass
     class _BaseMessage(Message):
         """Base class for directory navigation messages."""
@@ -267,8 +273,11 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         path: Path = MakePath.of()
         """The path to the entry that was selected."""
 
-    class Highlighted(_PathMessage):
-        """Message sent when an entry in the display is highlighted."""
+    @dataclass
+    class Highlighted(_BaseMessage):
+        """Message sent when an entry is highlighted, or no highlight remains."""
+
+        path: Path | None
 
     class Selected(_PathMessage):
         """Message sent when a file is selected (Enter, or a double click)."""
@@ -296,6 +305,12 @@ class DirectoryNavigation(ReverseHighlightOptionList):
 
     file_filter: var[Filter | None] = var[Filter | None](None)
     """The active file filter."""
+
+    name_filter: var[str] = var("")
+    """Only entries whose names contain this (case-insensitively) are listed; `..` always is.
+
+    Reset on every change of location.
+    """
 
     files_selectable: var[bool] = var(True)
     """Can files be highlighted and selected? If not, they're listed dimmed (eg, in a directory picker)."""
@@ -325,6 +340,8 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self.location = location
         self._entries: list[DirectoryEntry] = []
         """The entries in the list of directories, from the latest finished scan."""
+        self._filtered_entries: list[DirectoryEntry] = []
+        """Entries in display order, with the file-type filter already applied."""
         self._scan_generation = 0
         """Bumped by every scan; only the latest scan may publish its results."""
         self._scanning = False
@@ -361,12 +378,22 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """Settle the highlight somewhere useful if it's not anywhere.
 
         Never on a disabled entry: those can't be highlighted (and
-        `validate_highlighted` doesn't skip them by itself).
+        `validate_highlighted` doesn't skip them by itself). With a name filter,
+        on the first match, falling back to `..` if no match can be highlighted.
         """
-        if self.highlighted is None:
-            self.highlighted = next(
-                (index for index, option in enumerate(self.options) if not option.disabled), None
-            )
+        if self.highlighted is not None:
+            return
+        enabled = [index for index, option in enumerate(self.options) if not option.disabled]
+        if self.name_filter:
+            matches = [index for index in enabled if not self._is_parent_entry(self.options[index])]
+            if matches:
+                self.highlighted = matches[0]
+                return
+        self.highlighted = enabled[0] if enabled else None
+
+    @staticmethod
+    def _is_parent_entry(option: Option) -> bool:
+        return isinstance(option, DirectoryEntry) and option.location.name == ".."
 
     @property
     def is_scanning(self) -> bool:
@@ -395,47 +422,29 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         """
         return path.name.startswith(".") and path.name != ".."
 
-    def hide(self, path: Path) -> bool:
-        """Should we hide the given path?
-
-        Args:
-            path: The path to test.
-
-        Returns:
-            `True` if the path should be hidden, `False` if not.
-        """
-        # If there's a custom filter in place, give that a go first...
-        if (
-            self.file_filter is not None
-            and is_file(path)
-            and not self.file_filter(path)
-        ):
-            return True
-        # Either there is no custom filter, or whatever we're looking at
-        # passed so far; not do final checks.
-        return self.is_hidden(path) and not self.show_hidden
-
     def action_navigate_up(self) -> None:
         """Navigate to the parent location"""
         self._location = self._location.parent
 
-    def _sort(self, entries: Iterable[DirectoryEntry]) -> Iterable[DirectoryEntry]:
-        """Sort the entries as per the value of `sort_display`.
+    def _refresh_filtered_entries(self) -> None:
+        """Apply the file filter and sort order before interactive name filtering.
 
-        Within each group (directories first) names sort case-insensitively,
-        the raw name breaking ties, so eg "Apple" and "apricot" interleave
-        rather than all upper-case names coming first.
+        A custom file filter can do I/O; don't call it again on every keystroke.
         """
+        file_filter = self.file_filter
+        entries = [
+            entry for entry in self._entries
+            if entry.is_directory or file_filter is None or file_filter(entry.location)
+        ]
         if self.sort_display:
-            return sorted(
-                entries,
-                key=lambda entry: (
-                    not is_dir(entry.location),
-                    entry.location.name.casefold(),
-                    entry.location.name,
-                ),
-            )
-        return entries
+            # Directories before files, with the raw name breaking casefold ties
+            entries.sort(key=lambda entry: (
+                not entry.is_directory,
+                entry.location.name.casefold(),
+                entry.location.name,
+            ))
+        self._filtered_entries = entries
+        self._repopulate_display()
 
     @property
     def _styles(self) -> DirectoryEntryStyling:
@@ -469,19 +478,27 @@ class DirectoryNavigation(ReverseHighlightOptionList):
                 self.add_option(Option(self.SCANNING_PROMPT, disabled=True))
             else:
                 if not self.is_root:
-                    self.add_option(DirectoryEntry(self._location / "..", styles))
-                self.add_options(
-                    self._sort(
-                        entry for entry in self._entries if not self.hide(entry.location)
-                    )
-                )
+                    self.add_option(DirectoryEntry(self._location / "..", styles, is_directory=True))
+                needle = self.name_filter.casefold()
+                shown = [
+                    entry for entry in self._filtered_entries
+                    if (self.show_hidden or not self.is_hidden(entry.location))
+                    and (not needle or needle in entry.location.name.casefold())
+                ]
+                self.add_options(shown)
+                if needle and not shown:
+                    self.add_option(Option(self.NO_MATCHES_PROMPT, disabled=True))
         self._settle_highlight()
+        if self.highlighted is None:
+            # OptionList only emits a highlight event for a selectable option.
+            self.post_message(self.Highlighted(self, None))
 
     def _scan(self) -> None:
         """Clear the list and start scanning the current location."""
         self._scan_generation += 1
         self._scanning = True
         self._entries = []
+        self._filtered_entries = []
         self._repopulate_display()
         self._load(self._location, self.files_selectable, self._scan_generation)
 
@@ -509,11 +526,11 @@ class DirectoryNavigation(ReverseHighlightOptionList):
                 if worker.is_cancelled:
                     return
                 if is_dir(entry):
-                    entries.append(DirectoryEntry(location / entry.name, styles))
+                    entries.append(DirectoryEntry(location / entry.name, styles, is_directory=True))
                 elif is_file(entry):
-                    entries.append(
-                        DirectoryEntry(location / entry.name, styles, disabled=not files_selectable)
-                    )
+                    entries.append(DirectoryEntry(
+                        location / entry.name, styles, is_directory=False, disabled=not files_selectable
+                    ))
         except OSError as scan_error:
             # Not just permissions: raised out of a thread worker, any error closes the app
             error = scan_error
@@ -535,10 +552,13 @@ class DirectoryNavigation(ReverseHighlightOptionList):
         self._entries = entries
         if error is not None:
             self.post_message(self.ScanFailed(self, location, error))
-        self._repopulate_display()
+        self._refresh_filtered_entries()
 
     def _watch__location(self) -> None:
         """Reload the content if the location changes."""
+        # A name filter is for the directory it was typed in; reset without its
+        # watcher, as the scan repopulates the list anyway
+        self.set_reactive(DirectoryNavigation.name_filter, "")
         self.post_message(self.Changed(self))
         self._scan()
 
@@ -552,10 +572,14 @@ class DirectoryNavigation(ReverseHighlightOptionList):
 
     def _watch_sort_display(self) -> None:
         """Refresh the display if the sort option has been changed."""
-        self._repopulate_display()
+        self._refresh_filtered_entries()
 
     def _watch_file_filter(self) -> None:
         """Refresh the display when the file filter has been changed."""
+        self._refresh_filtered_entries()
+
+    def _watch_name_filter(self) -> None:
+        """Refresh the display when the name filter has been changed."""
         self._repopulate_display()
 
     def toggle_hidden(self) -> None:

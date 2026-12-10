@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import ClassVar, NamedTuple
 
 from rich.cells import cell_len
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.reactive import var
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static
 from textual.widgets._select import SelectCurrent, SelectOverlay
 
 from .parts import (
@@ -62,6 +62,35 @@ class HeaderExtras(Vertical):
 
 class InputBar(Horizontal):
     """The bar holding the path input, any extras, and the buttons."""
+
+
+class LocationBar(Horizontal):
+    """The line above the list: the directory shown on the left, the name filter flush right."""
+
+
+class NameFilter(Input):
+    """The name filter's input: narrows the list to entries whose names contain its text.
+
+    Escape clears the text, or cancels the picker if there's none. Enter does nothing.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "clear_or_cancel", show=False),
+    ]
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(compact=True, **kwargs)
+
+    async def action_clear_or_cancel(self) -> None:
+        if self.value:
+            self.value = ""
+        else:
+            await self.run_action("screen.cancel")
+
+    async def action_submit(self) -> None:
+        # Not posting `Submitted`: the filter applies as it's typed, and nothing
+        # up the DOM should mistake its Enter for a confirmation
+        pass
 
 
 # The ignore covers a mismatch within Textual itself: `SelectOverlay._on_blur`
@@ -147,7 +176,9 @@ class PickerScreen(ModalScreen[Path | None]):
     (`DirectoryNavigation`), `#path-input` (`Input`), `#select` (`Button`).
     Optional: `#new-directory` (`Button`, when the spec has `offer_mkdir`),
     `#select-target` (`SelectTarget`, in directory pickers; the
-    `compose_footer` section), `#current-directory`, `#drives` (Windows),
+    `compose_footer` section), `#location-bar` (the `compose_current_directory`
+    section) holding `#current-directory` and `#name-filter-group` (with
+    `#name-filter`, a `NameFilter`; hidden below `NAME_FILTER_MIN_WIDTH`), `#drives` (Windows),
     `#file-filter` (when the spec has filters), `#header-main` (holds the
     `compose_header` section), `#header-extras` (flush right in the header;
     the `compose_header_extras` section) and `#escape-hint` (in it).
@@ -211,6 +242,27 @@ class PickerScreen(ModalScreen[Path | None]):
             color: #888888;
         }
 
+        /* The directory shown, over a COL_DIM rule, with the name filter flush right */
+        #location-bar {
+            height: auto;
+            border-bottom: solid #888888;
+        }
+        #name-filter-group {
+            width: auto;
+            height: 1;
+            padding-right: 1;
+            Label {
+                margin-right: 1;
+            }
+        }
+        #name-filter {
+            width: 12;
+            background: $panel;
+        }
+        &.-narrow #name-filter-group {
+            display: none;
+        }
+
         #navigation {
             height: 1fr;
             padding: 0;
@@ -261,6 +313,15 @@ class PickerScreen(ModalScreen[Path | None]):
         Binding("full_stop", "toggle_hidden"),
         Binding("escape", "cancel"),
         Binding("ctrl+n", "new_directory"),
+    ]
+
+    NAME_FILTER_MIN_WIDTH: ClassVar[int] = 60
+    """Narrower than this (in cells), the name filter is hidden, and cleared."""
+
+    # Unannotated: Textual's own annotation (`ClassVar[...] | None`) reads as an instance variable
+    HORIZONTAL_BREAKPOINTS = [
+        (0, "-narrow"),
+        (NAME_FILTER_MIN_WIDTH, "-wide"),
     ]
 
     MODE_UI: ClassVar[dict[tuple[Kind, Existence], ModeUI]] = {
@@ -374,7 +435,12 @@ class PickerScreen(ModalScreen[Path | None]):
         yield Static("[ESC] cancel", id="escape-hint", markup=False)
 
     def compose_current_directory(self) -> Iterable[Widget]:
-        yield CurrentDirectory(id="current-directory")
+        """The line above the list: the directory shown, and the name filter flush right."""
+        yield LocationBar(
+            CurrentDirectory(id="current-directory"),
+            Horizontal(Label("Name:"), NameFilter(id="name-filter"), id="name-filter-group"),
+            id="location-bar",
+        )
 
     def compose_navigation(self) -> Iterable[Widget]:
         if sys.platform == "win32":
@@ -486,6 +552,27 @@ class PickerScreen(ModalScreen[Path | None]):
         for select_target in self.query("#select-target").results(SelectTarget):
             decision = decide(self.spec, self.path_input.value, self.location, from_button=True)
             select_target.target = decision.path if isinstance(decision, Choose) else None
+
+    # --- Name filter
+
+    @on(Input.Changed, "#name-filter")
+    def _apply_name_filter(self, event: Input.Changed) -> None:
+        self.navigation.name_filter = event.value
+
+    @on(DirectoryNavigation.Changed, "#navigation")
+    def _clear_name_filter(self) -> None:
+        """Blank the filter on navigating (the list has already dropped it): it was for the old directory."""
+        for name_filter in self.query("#name-filter").results(NameFilter):
+            name_filter.value = ""
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Clear the name filter as it's hidden, so the list isn't narrowed by text that can't be seen."""
+        if event.size.width >= self.NAME_FILTER_MIN_WIDTH:
+            return
+        for name_filter in self.query("#name-filter").results(NameFilter):
+            if name_filter.has_focus:
+                self.navigation.focus()
+            name_filter.value = ""
 
     @on(DriveNavigation.DriveSelected)
     def _change_drive(self, event: DriveNavigation.DriveSelected) -> None:

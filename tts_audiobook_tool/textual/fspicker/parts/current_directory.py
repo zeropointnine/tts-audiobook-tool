@@ -19,7 +19,8 @@ class CurrentDirectory(Label):
     """A widget to show the current directory.
 
     This widget is used in the header of the picker dialogs to display the
-    directory currently shown.
+    directory currently shown. Shortened from the left (with a leading `…`)
+    to fit its width.
     """
 
     DEFAULT_CSS = """
@@ -27,7 +28,6 @@ class CurrentDirectory(Label):
         width: 1fr;
         padding-left: 1;
         padding-right: 1;
-        border-bottom: solid #888888;
     }
     """
 
