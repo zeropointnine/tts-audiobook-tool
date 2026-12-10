@@ -15,7 +15,7 @@ from tts_audiobook_tool.app_types import BookSection, SegmentationStrategy
 from tts_audiobook_tool.app_support import app_text
 from tts_audiobook_tool.constants import COL_DEFAULT, COL_DIM, PROJECT_TEXT_EPUB_FILE_NAME
 from tts_audiobook_tool.text_util import strip_ansi_codes
-from tts_audiobook_tool.text_ops.epub_section_skip_detector import EpubSectionSkipDetector
+from tts_audiobook_tool.text_ops.epub_section_skip_detector import EpubSectionSkipDecision, EpubSectionSkipDetector
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.app_types.phrase import PhraseGroup, Reason
 from tts_audiobook_tool.text_ops.phrase_grouper import PhraseGrouper
@@ -72,6 +72,12 @@ class EpubSourceChapter:
     # (epub_images.make_display_image_predicate); None when unknown, in which
     # case every image-only block is a spacer. See `append_node_text`.
     is_display_image: Callable[[str], bool] | None = None
+    # Skipped as reading text by EpubSectionSkipDetector, but kept in the
+    # pipeline for its images: extraction yields no text, slices or navigation,
+    # so assembly treats it as a text-less image page and the dropped-section
+    # carry-over moves its images to the next kept chapter. Only set for
+    # image-only sections; text-bearing skips are dropped as before.
+    suppress_text: bool = False
 
 
 # `EpubImageAnchor.word_offset` value meaning "after all of the text"
@@ -295,6 +301,16 @@ class BeautifulSoupEpubChapterTextExtractor:
         )
         text = self.normalize_output_text("".join(pieces))
         image_piece_anchors = self.resolve_image_sources(chapter.href, image_sources)
+        if chapter.suppress_text:
+            # A section skipped as text but kept for its images (see
+            # `EpubSourceChapter.suppress_text`). The DOM walk above still
+            # decides which images are block illustrations (not inline gaiji);
+            # no text, slices, styles or navigation targets are produced, so
+            # assembly treats it as a text-less image page.
+            return EpubTextExtractionResult(
+                text="",
+                images=self.make_image_anchors(pieces, image_piece_anchors, 0),
+            )
         slices, navigation_warnings, has_unresolved_navigation_target = self.make_text_slices(
             chapter,
             pieces,
@@ -1607,11 +1623,12 @@ class EpubExtractor:
                 source_chapter.html,
             )
             if publication_metadata_skip_decision.should_skip:
-                EpubExtractor.append_skipped_section_warning(
+                EpubExtractor.record_section_skip(
+                    source_chapters,
+                    source_chapter,
+                    publication_metadata_skip_decision,
                     warnings,
                     significant_warnings,
-                    source_chapter,
-                    publication_metadata_skip_decision.reason,
                 )
                 continue
 
@@ -1623,11 +1640,12 @@ class EpubExtractor:
                 source_chapter.html,
             )
             if toc_skip_decision.should_skip:
-                EpubExtractor.append_skipped_section_warning(
+                EpubExtractor.record_section_skip(
+                    source_chapters,
+                    source_chapter,
+                    toc_skip_decision,
                     warnings,
                     significant_warnings,
-                    source_chapter,
-                    toc_skip_decision.reason,
                 )
                 continue
 
@@ -1637,11 +1655,12 @@ class EpubExtractor:
                 source_chapter.html,
             )
             if promotional_skip_decision.should_skip:
-                EpubExtractor.append_skipped_section_warning(
+                EpubExtractor.record_section_skip(
+                    source_chapters,
+                    source_chapter,
+                    promotional_skip_decision,
                     warnings,
                     significant_warnings,
-                    source_chapter,
-                    promotional_skip_decision.reason,
                 )
                 continue
 
@@ -1651,11 +1670,12 @@ class EpubExtractor:
                 source_chapter.html,
             )
             if praise_skip_decision.should_skip:
-                EpubExtractor.append_skipped_section_warning(
+                EpubExtractor.record_section_skip(
+                    source_chapters,
+                    source_chapter,
+                    praise_skip_decision,
                     warnings,
                     significant_warnings,
-                    source_chapter,
-                    praise_skip_decision.reason,
                 )
                 continue
 
@@ -1977,6 +1997,36 @@ class EpubExtractor:
         warning = EpubExtractor.format_skipped_section_warning(source_chapter, reason)
         warnings.append(warning)
         significant_warnings.append(warning)
+
+    @staticmethod
+    def record_section_skip(
+            source_chapters: list[EpubSourceChapter],
+            source_chapter: EpubSourceChapter,
+            decision: EpubSectionSkipDecision,
+            warnings: list[str],
+            significant_warnings: list[str],
+    ) -> None:
+        """
+        Records a skipped section's warning. An image-only skipped section (a
+        color insert or title-page scan whose whole document is one image) is
+        appended back with `suppress_text` set: its text stays out of the book,
+        but its images survive through the dropped-section carry-over instead
+        of being lost with the section. Text-bearing skipped sections (copyright
+        boilerplate, TOC, promo, praise) are dropped as before, so their logos
+        and thumbnails do not resurface at a chapter's edge.
+        See docs-dev/epub-images.md.
+        """
+        EpubExtractor.append_skipped_section_warning(
+            warnings,
+            significant_warnings,
+            source_chapter,
+            decision.reason,
+        )
+        if EpubSectionSkipDetector.is_text_bearing_spine_document(source_chapter.html):
+            return
+        source_chapter.suppress_text = True
+        source_chapter.navigation_targets = []
+        source_chapters.append(source_chapter)
 
     @staticmethod
     def format_skipped_section_warning(source_chapter: EpubSourceChapter, reason: str) -> str:

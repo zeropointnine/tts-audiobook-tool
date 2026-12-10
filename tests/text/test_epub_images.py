@@ -296,6 +296,48 @@ def test_import_epub_places_title_mid_chapter_end_and_cover_images(tmp_path: Pat
     assert sorted(result.images) == ["img-0001.jpg", "img-0002.jpg", "img-0003.jpg", "img-0004.jpg"]
 
 
+def test_skipped_image_only_section_keeps_its_images(tmp_path: Path) -> None:
+    # A J-Novel-Club-style `frontmatterN.xhtml` color insert: the label-only
+    # publication-metadata skip drops the section as text, but because the
+    # document is image-only its image survives through the dropped-section
+    # carry-over instead of being lost with the section.
+    path = str(tmp_path / "book.epub")
+    from ebooklib import epub
+
+    book = epub.EpubBook()
+    book.set_identifier("skip-image-test")
+    book.set_title("Skip Image Test")
+    book.set_language("en")
+    book.add_item(epub.EpubImage(uid="fm", file_name="Images/fm.jpg", media_type="image/jpeg", content=jpeg()))
+    front_matter = epub.EpubHtml(uid="fm1", file_name="Text/frontmatter1.xhtml", title="Front Matter")
+    front_matter.content = (
+        '<html><body><section epub:type="frontmatter titlepage">'
+        '<img src="../Images/fm.jpg"/></section></body></html>'
+    )
+    book.add_item(front_matter)
+    chapter_one = epub.EpubHtml(uid="c1", file_name="Text/c1.xhtml", title="Chapter One")
+    chapter_one.content = "<html><body><h1>Chapter One</h1><p>First paragraph here.</p></body></html>"
+    book.add_item(chapter_one)
+    nav = epub.EpubItem(uid="nav", file_name="Navigation/nav.xhtml", media_type="application/xhtml+xml")
+    nav.properties = ["nav"]
+    nav.content = (
+        '<html><body><nav epub:type="toc"><ol>'
+        '<li><a href="../Text/c1.xhtml">Chapter One</a></li>'
+        "</ol></nav></body></html>"
+    )
+    book.add_item(nav)
+    book.spine = [front_matter, chapter_one]
+    epub.write_epub(path, book)
+
+    result = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+
+    assert [chapter.title for chapter in result.chapters] == ["Chapter One"]
+    assert any("Skipped EPUB section" in warning for warning in result.warnings)
+    # The insert's image rides to the start of the one kept chapter
+    assert result.phrase_groups[0].images_before == ["img-0001.jpg"]
+    assert sorted(result.images) == ["img-0001.jpg"]
+
+
 def write_chapter_epub(path: str, body: str | list[str], images: dict[str, bytes]) -> None:
     """
     A one-chapter EPUB (with a navigation document) whose images are in Images/.

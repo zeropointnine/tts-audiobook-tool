@@ -126,8 +126,12 @@ spine fallback).
   image with a `gaiji` class, or whose nearest non-inline ancestor directly contains
   readable text. A caption in a separate block does not count.
 - Images in sections dropped by `EpubSectionSkipDetector` (copyright, ads, TOC) are
-  never extracted. This drops publisher logos and ad thumbnails. The cover is handled
-  separately (see below).
+  never extracted, which drops publisher logos and ad thumbnails. One exception: an
+  image-only skipped section — a document whose whole body is images, eg a J-Novel
+  Club `frontmatterN` color insert — is kept with its text suppressed
+  (`EpubSourceChapter.suppress_text`), so its images survive through the carry-over
+  below instead of being lost with the section. Text-bearing skipped sections are
+  dropped as before. The cover is handled separately (see below).
 
 ### Illustrations and space breaks
 
@@ -245,9 +249,12 @@ Image-only spine documents (cover pages, color inserts, illustration pages), emp
 navigation sections and non-vocalizable sections produce no text, but their images are
 kept. They move to the start of the next kept section, or to the end of the last
 section (`EPUB_IMAGE_OFFSET_END`) when none follows
-(`EpubExtractor.keep_chapters_carrying_images`). Dropping text-less sections means
-"Color Illustrations"-style TOC entries don't appear in section navigation, while their
-images still display.
+(`EpubExtractor.keep_chapters_carrying_images`). Image-only sections skipped by
+`EpubSectionSkipDetector` join them: `EpubExtractor.record_section_skip` keeps them
+with `suppress_text` set instead of dropping them whole, so a skipped color insert
+survives where a skipped copyright page's logo does not. Dropping text-less sections
+means "Color Illustrations"-style TOC entries don't appear in section navigation,
+while their images still display.
 
 ### Image pages at section edges
 
