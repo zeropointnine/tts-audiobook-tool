@@ -1,5 +1,14 @@
 /* Shared */
 
+/* Heading elements carry document structure only: their look comes from
+   classes and context (#headerTitle, book text headings), not browser
+   defaults */
+h1, h2 {
+    margin: 0;
+    font-size: inherit;
+    font-weight: inherit;
+}
+
 .noTransition {
     transition: none !important;
 }
@@ -796,21 +805,24 @@ html, body {
     --holder-pad-bottom: var(--holder-pad-x);
 }
 
-/* Paragraphs (book-text.js _layoutSection). A paragraph is separated from
-   what precedes it by one line, like the blank line of the source text; after
-   a space break (three or more line breaks, without a section divider), by
-   two. Next to images and dividers, margins collapse, so the larger margin
-   alone spaces them. `white-space: pre-wrap` (inherited from .textHolder)
-   still keeps indentation, repeated spaces, and any line breaks left inside
-   segment spans. The em values are fallbacks for browsers without lh. */
-.textHolder > p {
+/* Paragraphs and headings (book-text.js _layoutSection). A paragraph is
+   separated from what precedes it by one line, like the blank line of the
+   source text; after a space break (three or more line breaks, without a
+   section divider), by two. Headings (<h2>, paragraphs whose text is all
+   heading-styled) are spaced like paragraphs; their look comes from the
+   .fmtHeading spans inside them. Next to images and dividers, margins
+   collapse, so the larger margin alone spaces them. `white-space: pre-wrap`
+   (inherited from .textHolder) still keeps indentation, repeated spaces, and
+   any line breaks left inside segment spans. The em values are fallbacks for
+   browsers without lh. */
+.textHolder > :is(p, h2) {
     margin: 0;
 }
-.textHolder > * + p {
+.textHolder > * + :is(p, h2) {
     margin-top: 1.6em;
     margin-top: 1lh;
 }
-.textHolder > p.afterSpaceBreak {
+.textHolder > :is(p, h2).afterSpaceBreak {
     margin-top: 3.2em;
     margin-top: 2lh;
 }

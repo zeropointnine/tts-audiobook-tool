@@ -606,7 +606,7 @@ def test_header_advertises_multi_select_and_m_opens_it() -> None:
     # dialog (offered from within multi-select instead); "s" does nothing.
     app, _ = make_voiced_app()
     select_line = Text.from_ansi(app.header_lines[2]).plain
-    assert select_line.endswith("- [M] Multi-select")
+    assert select_line.endswith("[M] Multi-select dialog")
     assert "[S]" not in select_line and "[D]" not in select_line
     assert "Enter manually" not in select_line
 
@@ -716,7 +716,7 @@ def test_v_opens_voice_list_which_assigns_to_selected_lines() -> None:
 
 def test_dialog_lines_item_selects_every_dialog_line() -> None:
     # With dialog-tagged lines present, an item listing their count sits just
-    # above manual entry and selects exactly those lines.
+    # below the voice items and selects exactly those lines.
     project = StubProject(
         [
             StubPhraseGroup("Narration."),
@@ -733,8 +733,8 @@ def test_dialog_lines_item_selects_every_dialog_line() -> None:
             dialog = app.screen
             assert isinstance(dialog, MultiSelectDialog)
             assert option_texts(dialog)[-3:] == [
+                "    Any lines tagged as dialog 💬  (2 lines)",
                 "",
-                "Lines tagged as dialog (2 lines)",
                 "Enter lines manually",
             ]
             await pilot.press("end", "up", "enter")
@@ -786,7 +786,7 @@ def test_dialog_lines_item_is_omitted_without_dialog_detection() -> None:
             await pilot.press("m")
             dialog = app.screen
             assert isinstance(dialog, MultiSelectDialog)
-            assert "Lines tagged as dialog" not in " ".join(option_texts(dialog))
+            assert "Any lines tagged as dialog" not in " ".join(option_texts(dialog))
 
     run(exercise())
 

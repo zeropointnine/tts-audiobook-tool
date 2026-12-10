@@ -111,7 +111,7 @@ class VoiceLineEditorTextualApp(ContentTextualApp[EditorSaved | EditorSaveFailed
         header_lines = [
             f"{COL_ACCENT}{TITLE_EDIT_VOICE_SELECTIONS}",
             f"{COL_DIM}- Navigation keys: [UP], [DOWN], [PAGE UP/DOWN], [HOME/END]  - [CTRL-F] Find text",
-            f"{COL_DIM}- Select multiple lines: [SHIFT] + navigation keys  - [CTRL-A] Select all  - [M] Multi-select",
+            f"{COL_DIM}- Select multiple lines: [SHIFT]+navigation keys  [CTRL-A] Select all  [M] Multi-select dialog",
             f"{COL_DIM}- Use keys [{COL_ACCENT}1{COL_DIM}] to [{COL_ACCENT}{highest_voice_key}{COL_DIM}] to set voice sample for selected lines  - [{COL_ACCENT}V{COL_DIM}] Voice list dialog",
             f"{COL_DIM}- Press [ESC] to finish",
         ]

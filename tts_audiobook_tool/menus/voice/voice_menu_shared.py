@@ -645,7 +645,7 @@ class VoiceMenuShared:
             if err:
                 ask.ask_error(err)
                 return
-            open_submenu(s, index)
+            print_feedback(f"Added voice {index + 1}")
 
         def make_page_items(s: State, start: int) -> list[MenuItem]:
             """The page of voices from `start`, then "More voices..." when any

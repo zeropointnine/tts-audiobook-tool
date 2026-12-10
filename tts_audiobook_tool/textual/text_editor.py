@@ -55,7 +55,7 @@ from tts_audiobook_tool.util import make_noun
 _HEADER_LINES_DEFAULT = [
     f"{COL_ACCENT}View/edit text",
     f"{COL_DIM}- Navigation keys: [UP], [DOWN], [PAGE UP/DOWN], [HOME/END]  - [CTRL-F] Find text",
-    f"{COL_DIM}- Select multiple lines: [SHIFT] + navigation keys  - [CTRL-A] Select all  - [M] Enter manually",
+    f"{COL_DIM}- Select multiple lines: [SHIFT]+navigation keys  [CTRL-A] Select all  [M] Enter manually",
     f"{COL_DIM}- Press [{COL_ACCENT}X{COL_DIM}] Delete  [E] Edit  [S] Split  [I] Import info",
     f"{COL_DIM}- Press [ESC] to finish",
 ]

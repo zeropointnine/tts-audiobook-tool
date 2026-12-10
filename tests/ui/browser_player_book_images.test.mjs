@@ -70,7 +70,8 @@ const fakeDocument = {
 
 /**
  * Serializes the fake tree compactly: <leaf>, {group}, [img:id], br/hr
- * markers, and ¶ starting a paragraph (¶+ for one after a space break).
+ * markers, ¶ starting a paragraph and § a heading (¶+ / §+ after a space
+ * break).
  */
 function render(node) {
     if (node.text !== undefined) {
@@ -83,8 +84,9 @@ function render(node) {
         return `<${node.tagName.toLowerCase()}>`;
     }
     const inner = node.children.length > 0 ? node.children.map(render).join("") : node.textContent;
-    if (node.tagName === "P") {
-        return `${node.className === "afterSpaceBreak" ? "¶+" : "¶"}${inner}`;
+    if (node.tagName === "P" || node.tagName === "H2") {
+        const mark = node.tagName === "P" ? "¶" : "§";
+        return `${mark}${node.className === "afterSpaceBreak" ? "+" : ""}${inner}`;
     }
     if (node.className.startsWith("textSegment")) {
         return `<${inner}>`;
@@ -137,7 +139,7 @@ for (const [file, name] of [
 const { BookText, ImageLoader } = context;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-const leaf = (text) => ({ text, fmt: null, time_start: 0, time_end: 1, playable: true });
+const leaf = (text, fmt = null) => ({ text, fmt, time_start: 0, time_end: 1, playable: true });
 const image = (id, leafIndex, position) => ({
     id, leafIndex, position, mime: "image/png", width: 400, height: 300, offset: 0, length: 1,
 });
@@ -309,6 +311,28 @@ test("a span containing a paragraph break stays in one paragraph", () => {
     assert.deepEqual(
         plain(layout([leaf("One.\n\n"), leaf("* * *\n\nIt began here. "), leaf("Then.")])),
         ["¶<One.>", "¶<* * *\n\nIt began here. ><Then.>"],
+    );
+});
+
+// A paragraph whose visible text is all heading-styled (fmt <h>) is an <h2>,
+// also when the heading spans several leaves. Partly styled text stays a
+// paragraph. Headings count as paragraphs for space-break spacing.
+test("heading-styled paragraphs become headings", () => {
+    assert.deepEqual(
+        plain(layout([leaf("Chapter One\n\n", "<h>Chapter One</h>\n\n"), leaf("It was cold.")])),
+        ["§<Chapter One>", "¶<It was cold.>"],
+    );
+    assert.deepEqual(
+        plain(layout([leaf("Part ", "<h>Part</h> "), leaf("Two\n\n\n", "<h>Two</h>\n\n\n"), leaf("Text.")])),
+        ["§<Part> <Two>", "¶+<Text.>"],
+    );
+    assert.deepEqual(
+        plain(layout([leaf("Text.\n\n\n"), leaf("Interlude", "<h>Interlude</h>")])),
+        ["¶<Text.>", "§+<Interlude>"],
+    );
+    assert.deepEqual(
+        plain(layout([leaf("Chapter One. ", "<h>Chapter One.</h> "), leaf("It was cold.")])),
+        ["¶<Chapter One.> <It was cold.>"],
     );
 });
 

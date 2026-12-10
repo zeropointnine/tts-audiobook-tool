@@ -1200,10 +1200,10 @@ def multi_select_option_texts(dialog: MultiSelectDialog) -> list[str]:
 def test_multi_select_lists_voice_editor_items_with_total_counts() -> None:
     # Unfiltered, the dialog lists the voice editor's items (voices, dialog
     # lines, manual entry) with plain total counts. A subheading introduces
-    # the voices, and a blank row (skipped by the cursor) precedes the
-    # trailing items.
+    # the voices, and a blank row (skipped by the cursor) separates the
+    # dialog-lines item from the remaining trailing items.
     app = make_voiced_app()
-    assert Text.from_ansi(app.header_lines[2]).plain.endswith("- [M] Multi-select")
+    assert Text.from_ansi(app.header_lines[2]).plain.endswith("[M] Multi-select dialog")
 
     async def exercise() -> None:
         async with app.run_test() as pilot:
@@ -1215,13 +1215,13 @@ def test_multi_select_lists_voice_editor_items_with_total_counts() -> None:
             assert multi_select_option_texts(dialog) == [
                 "[1] Voice 1 Alice (3 lines)",
                 "[2] Voice 2 (1 line)",
+                "    Any lines tagged as dialog 💬  (2 lines)",
                 "",
-                "Lines tagged as dialog (2 lines)",
                 "Enter lines manually",
             ]
             option_list = dialog.query_one("#multi-select-list", OptionList)
             await pilot.press("down", "down")
-            assert option_list.highlighted == 3
+            assert option_list.highlighted == 2
             await pilot.press("up")
             assert option_list.highlighted == 1
             await pilot.press("up", "1")
@@ -1245,8 +1245,8 @@ def test_multi_select_under_filter_shows_visible_counts_and_selects_visible_line
             assert multi_select_option_texts(dialog) == [
                 "[1] Voice 1 Alice (2/3 lines)",
                 "[2] Voice 2 (0/1 line)",
+                "    Any lines tagged as dialog 💬  (1/2 lines)",
                 "",
-                "Lines tagged as dialog (1/2 lines)",
                 "Enter lines manually",
             ]
             await pilot.press("1")

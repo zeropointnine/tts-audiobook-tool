@@ -114,9 +114,10 @@ def test_remote_voice_menu_tracks_selection_on_redraw_and_edit(monkeypatch):
     monkeypatch.setattr(voice_menu_shared.Project, "save", lambda _: "")
     monkeypatch.setattr(VoiceMenuShared, "voice_sample_submenu",
                         lambda current, model, index, _on_clear, **_kwargs: calls.append((model.id, index)))
-    items[2].handler(state, items[2])  # Add: a default voice, then its submenu
+    items[2].handler(state, items[2])  # Add: appends a default voice, no submenu
+    assert calls == []
     items[1].handler(state, items[1])
-    assert calls == [("breeze_tts_2_audiocpp", 1), ("breeze_tts_2_audiocpp", 0)]
+    assert calls == [("breeze_tts_2_audiocpp", 0)]
     assert state.project.voice_references[1] == Voice()
     state.project.tts_model_type = "none"
     assert captured["items"](state) == []
@@ -235,7 +236,9 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     assert events.count("clear") == 1
 
 
-def test_add_appends_default_voice_and_opens_its_submenu(monkeypatch):
+def test_add_appends_default_voice_with_feedback_and_keeps_menu_open(monkeypatch):
+    # Add confirms with feedback and stays on the voice list; the new voice's
+    # submenu opens only when the user picks the voice itself.
     project = Project(tts_model_type="mira_local", voice_references=[
         {"file_name": "existing.flac", "transcript": "text", "pan": 0.5},
     ])
@@ -246,11 +249,16 @@ def test_add_appends_default_voice_and_opens_its_submenu(monkeypatch):
     opened = []
     monkeypatch.setattr(VoiceMenuShared, "voice_sample_submenu",
                         lambda _state, _model, index, *_args, **_kwargs: opened.append(index))
+    feedback = []
+    monkeypatch.setattr(voice_menu_shared, "print_feedback",
+                        lambda message, *args, **kwargs: feedback.append(message))
     items = VoiceMenuShared.make_voice_sample_items(state, project.get_tts_model_type())
     add = find_item(state, items, voice_menu_shared.LABEL_ADD_VOICE_SAMPLE)
-    add.handler(state, add)
+    result = add.handler(state, add)
     assert project.voice_references[1] == Voice()
-    assert opened == [1]
+    assert feedback == ["Added voice 2"]
+    assert opened == []
+    assert result is not True  # the menu stays open after adding
 
 
 def test_voice_list_pages_through_more_voices_with_add_on_last_page(monkeypatch):

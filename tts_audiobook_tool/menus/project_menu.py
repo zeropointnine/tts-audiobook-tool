@@ -197,9 +197,11 @@ def on_language(state: State, __: MenuItem) -> None:
             and_prompt=True,
         )
 
-LANGUAGE_CODE_DESC = "" + \
-"""Language code is used by the app at various stages of the pipeline as a \"hint\" for:
-- Semantic segmentation of imported text
-- Prompt pre-processing
-- Whisper transcription
-- TTS inference (eg, Chatterbox, MOSS)"""
+LANGUAGE_CODE_DESC = f"""For best results, set the book's main language before importing text.
+The app uses it when splitting text into sentences and phrases and to check
+generated audio against the source with Whisper.
+
+Some speech models also use or require this setting.
+
+{COL_DIM}English (en) and Spanish (es) get enhanced checks that help avoid
+unnecessary retries when Whisper mishears uncommon words."""

@@ -11,6 +11,7 @@ The player now builds a semantic structure:
 
 ```html
 <section class="textHolder">
+  <h2>…heading-styled spans…</h2>
   <p>…segment and group spans…</p>
   <span class="bookImage">…</span>
   <p>…</p>
@@ -21,8 +22,8 @@ The player now builds a semantic structure:
 
 Goals:
 
-- **Correct structure** as a matter of principle: sections, paragraphs, thematic
-  breaks.
+- **Correct structure** as a matter of principle: sections, headings, paragraphs,
+  thematic breaks.
 - **Layout flexibility:** per-paragraph styling (indents, spacing, headings as blocks,
   justification) becomes possible, though none is planned yet.
 - **No visible change.** Exact replication of the old vertical rhythm was not a hard
@@ -116,6 +117,47 @@ tokens:
 - Dividers become `<hr>` siblings between paragraphs.
 - Line breaks at the very start or end of a section are dropped. (The `<pre>` rendered
   them as blank lines; producer text normally has none at a section start.)
+- A paragraph whose visible text is all heading-styled becomes an `<h2>`
+  ([Headings](#headings)). Since that is known only once the paragraph closes, its
+  content is collected in a document fragment and placed, as `<p>` or `<h2>`, when it
+  closes.
+
+## Headings
+
+The data signals headings through display formatting: a leaf's optional `fmt` markup
+wraps heading text in `<h>` ([text-formatting-layer.md](text-formatting-layer.md)). The
+EPUB importer emits it for text in `h1`–`h6` only, with levels deliberately merged, so
+there is one heading type. In the player, `TextFormat.masksFor` gives each character a
+style mask; heading runs become `<span class="fmtHeading">` inside the segment span.
+
+Heading formatting is character-level, not a block-level fact, so the layout decides
+per paragraph:
+
+- Each `inline` token carries its **heading coverage** (`_headingCoverage`): `none`
+  (no visible characters), `heading` (every visible character is heading-styled) or
+  `text`. A group combines its children's coverage with that of its separators, which
+  carry no heading style of their own, so visible separator text makes it `text`.
+- A paragraph's coverage combines its spans', visible text between entries (`text`)
+  and images inside it (`text`). A paragraph with coverage `heading` is an `<h2>`;
+  anything partial stays a `<p>` with its inline heading spans, as before.
+- A heading may span several leaves or groups (eg `Part ` + `Two`), as long as the
+  paragraph holds nothing else visible.
+- The segment spans stay inside the heading unchanged, so highlighting, hover, clicks
+  and bookmarks work as in paragraphs. Headings count as paragraphs for spacing
+  (`afterSpaceBreak`, the one-line gap) and for placing empty spans.
+
+**Why `<h2>`:** `<h1>` is the page's single top-level heading, the book title in the
+header (`#headerTitle`), and chapter-level headings come next, one level down, within
+their `<section>`. Using `<h1>` everywhere is valid HTML, but the nested-outline
+algorithm that would make it work was never implemented by browsers, so assistive
+technology would present every chapter heading at the book title's rank.
+
+**Look:** heading elements carry structure only. A shared reset in `main.css` sets
+`margin: 0`, `font-size: inherit` and `font-weight: inherit` on `h1, h2`, removing the
+browser defaults, so the `<h1>` header title keeps its `.bigTitleText` look, and book
+headings look exactly as before: their style comes from the `.fmtHeading` spans, and
+they are spaced like paragraphs. Restyling headings (centered, more space above) is
+now a matter of styling `.textHolder > h2`.
 
 ## Images
 
@@ -204,11 +246,10 @@ in-span line breaks (the fallback cases above) would still depend on it.
 
 ## Possible later work
 
-- **Headings as heading elements.** A paragraph whose visible text is entirely
-  `<h>`-formatted (`fmtHeading`; see
-  [text-formatting-layer.md](text-formatting-layer.md)) could be emitted as a heading
-  element instead of `<p>`. Heading levels are not preserved in `fmt`, so one level
-  would serve. It would look identical if the element inherits the same styles.
+- **Stacked headings** (eg `h1 "Chapter 1"` then `h2 "The Boy Who Lived"` in the
+  EPUB) become consecutive `<h2>`s. They could be wrapped in an `<hgroup>`, the HTML
+  element for a heading plus its subtitle, which would also let the pair be styled as
+  a unit.
 - Per-paragraph typography: indents (none after a heading or space break), paragraph
   spacing other than one blank line, drop caps.
 
@@ -216,7 +257,8 @@ in-span line breaks (the fallback cases above) would still depend on it.
 
 - `tests/ui/browser_player_book_images.test.mjs` pins the structure with a fake DOM:
   paragraph and `<br>` rules, space breaks, ornament paragraphs, the in-span fallback,
-  empty segments, image placement at boundaries and mid-paragraph, and dividers.
+  empty segments, headings, image placement at boundaries and mid-paragraph, and
+  dividers.
   `tests/ui/browser_player_text_format.test.mjs` checks formatting on the token stream.
 - Visual: *Through the Looking-Glass* (381 leaves, 241 groups) with section dividers
   forced on, a bookmark, the active highlight and synthetic images at paragraph
@@ -226,12 +268,17 @@ in-span line breaks (the fallback cases above) would still depend on it.
   was with the divider still a thin rule. The current drawing is centered within 1 px
   of where the rule was, and the content after it sits 2 px higher, the rule's own
   height.)
+- Headings: the same book with a few lines marked `<h>` (it has no heading formatting
+  of its own; no available export does) rendered pixel-identical to the version
+  before headings, in Chromium. So did the header with `#headerTitle` as `<h1>`, on
+  the load screen and with a long, two-line clamped book title.
 
 ## Implementation map
 
 | File | Responsibility |
 |---|---|
-| `browser_player/book-text.js` | `_populateText`, token emitters (`_appendFlatSegment`, `_appendSegmentGroup`, `_appendLeading`, `_appendTrailing`), `_prepareLayoutTokens`, `_layoutSection` |
-| `browser_player/main.css` | paragraph, space-break and divider spacing; bookmark anchor note |
+| `browser_player/book-text.js` | `_populateText`, token emitters (`_appendFlatSegment`, `_appendSegmentGroup`, `_appendLeading`, `_appendTrailing`), `_prepareLayoutTokens`, `_layoutSection`, heading coverage (`_headingCoverage`, `_combineCoverage`) |
+| `browser_player/main.css` | heading reset; paragraph, heading, space-break and divider spacing; bookmark anchor note |
+| `browser_player/index.html` | `#headerTitle` as the page's `<h1>` |
 | `tests/ui/browser_player_book_images.test.mjs` | structure and placement tests |
 | `tests/ui/browser_player_text_format.test.mjs` | formatting on the token stream |

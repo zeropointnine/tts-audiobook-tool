@@ -875,18 +875,18 @@ The app adopts each respective model's reference implementation logic as much as
 | TTS Model               | Setup                | Speed           | Notes                       |
 | ----------------------- | -------------------- | --------------- | --------------------------- |
 | Breeze TTS 2            | GTX 3080 Ti, Linux   | ~100% realtime  | batch size=1
-| Breeze TTS 2            | GTX 3080 Ti, Linux   | 1000% realtime   | batch size=20
+| Breeze TTS 2            | GTX 3080 Ti, Linux   | 1000% realtime  | batch size=20
 | Chatterbox Multilingual | GTX 3080 Ti, Linux   | 250% realtime   |
 | Chatterbox Multilingual | Macbook Pro M1 (MPS) | 20-35% realtime |
 | Chatterbox Turbo        | GTX 3080 Ti, Linux   | 500%+ realtime  |
 | Chatterbox Turbo        | Macbook Pro M1       | ~70% realtime   |
 | dots.tts (SOAR)         | RTX 4090, Windows    | 400% realtime   | default steps (10)
 | dots.tts (MF)           | GTX 3080 Ti, Linux   | 550% realtime   | default steps (4)
-| Fish S2-Pro             | RTX 4090, Windows    | 150% realtime   |
 | Fish S1-mini            | GTX 3080 Ti, Windows | 500%+ realtime  |
+| Fish S2-Pro             | RTX 4090, Windows    | 150% realtime   |
 | Higgs V2                | RTX 4090, Windows    | ~200% realtime  |
-| IndexTTS2               | RTX 4090, Windows    | ~150% realtime  |
 | IndexTTS2               | GTX 3080 Ti, Windows | ~90% realtime   |
+| IndexTTS2               | RTX 4090, Windows    | ~150% realtime  |
 | IndexTTS2               | Macbook Pro M1 (MPS) | ~20% realtime   |
 | MOSS-TTS v1.5           | GTS 4090, Windows    | ~50% realtime   | batch size=1, flash attn
 | MOSS-TTS-Local-Transformer-v1.5 | GTS 4090, Windows | 1000% realtime | batch size=20, flash attn
@@ -895,15 +895,15 @@ The app adopts each respective model's reference implementation logic as much as
 | Pocket TTS              | GTX 3080 Ti, Linux   | 1300% realtime  |
 | Pocket TTS              | Ryzen 7 7700, Linux  | ~200% realtime  | CPU mode
 | Pocket TTS              | Macbook Pro M1       | 350% realtime   |
-| Qwen3-TTS 1.6B          | GTX 3080 Ti, Linux   | 300% realtime   | batch size=5
 | Qwen3-TTS 1.6B          | GTX 3080 Ti, Linux   | 100% realtime   | batch size=1
+| Qwen3-TTS 1.6B          | GTX 3080 Ti, Linux   | 300% realtime   | batch size=5
 | GLM-TTS                 | GTX 3080 Ti, Linux   | 200%+ realtime  |
-| MiraTTS                 | GTX 3080 Ti, Linux   | 3000% realtime (yes rly) | batch size=10
 | MiraTTS                 | GTX 3080 Ti, Linux   | 800% realtime   | batch size=1
-| VibeVoice-Large 7B      | RTX 4090, Windows    | 600%+ realtime  | batch size=10, default steps
+| MiraTTS                 | GTX 3080 Ti, Linux   | 3000% realtime  | batch size=10
 | VibeVoice 1.5B          | GTX 3080 Ti, Linux   | 1000% realtime  | batch size=10, default steps
 | VibeVoice 1.5B          | GTX 3080 Ti, Linux   | 200%+ realtime  | batch size=1, default steps
 | VibeVoice 1.5B          | Macbook Pro M1       | ~40% realtime   |
+| VibeVoice-Large 7B      | RTX 4090, Windows    | 600%+ realtime  | batch size=10, default steps
 
 
 # Update highlights

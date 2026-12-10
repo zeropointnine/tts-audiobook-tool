@@ -11,6 +11,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from tts_audiobook_tool.constants import COL_ACCENT, COL_DIM, COL_DIM_ITALICS
+from tts_audiobook_tool.textual.textual_shared import DIALOG_MARKER
 
 # Dialog result requesting every line tagged as dialog
 DIALOG_LINES: Literal["dialog"] = "dialog"
@@ -20,7 +21,7 @@ CUT_POINTS: Literal["cut_points"] = "cut_points"
 
 MultiSelectResult = int | Literal["dialog", "manual", "cut_points"] | None
 
-LABEL_DIALOG_LINES = "Lines tagged as dialog"
+LABEL_DIALOG_LINES = "Any lines tagged as dialog"
 LABEL_MANUAL_ENTRY = "Enter lines manually"
 
 # Rows the dialog uses around its list: border (2), padding (2), and the
@@ -37,10 +38,11 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
     """List voice samples (with line counts), an optional dialog-lines item,
     cut-point selection, and manual entry.
 
-    A blank row separates the voice items from the trailing items, and a dim
-    italic subheading can optionally introduce the voice items. The blank row
-    is a disabled option, which the list's keyboard navigation and selection
-    skip over.
+    The dialog-lines item directly follows the voice items; a blank row
+    separates them from the remaining trailing items, and a dim italic
+    subheading can optionally introduce the voice items. The blank row is a
+    disabled option, which the list's keyboard navigation and selection skip
+    over.
 
     Dismisses with the chosen zero-based voice index, DIALOG_LINES,
     CUT_POINTS, MANUAL_ENTRY, or None when cancelled.
@@ -123,8 +125,8 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         The visible counts are given when the host editor's list is filtered;
         each item then shows "(visible/total lines)" instead of "(total lines)".
 
-        voices_subheading is shown above the voice items. It, like the blank
-        row before the trailing items, applies only when there are voice items.
+        voices_subheading is shown above the voice items. It applies only
+        when there are voice items.
         """
         super().__init__()
         self.voice_line_counts = list(voice_line_counts)
@@ -177,10 +179,12 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         )
 
     def trailing_results(self) -> list[MultiSelectResult]:
-        """Results of the items listed after the voices, in display order."""
+        """Results of the items listed after the blank row, in display order.
+
+        The dialog-lines item precedes the blank row, so it is not included;
+        see compose().
+        """
         results: list[MultiSelectResult] = []
-        if self.dialog_line_count is not None:
-            results.append(DIALOG_LINES)
         if self.has_split_points:
             results.append(CUT_POINTS)
         results.append(MANUAL_ENTRY)
@@ -192,7 +196,10 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         for voice_index in range(len(self.voice_line_counts)):
             options.append(Option(self.voice_option_text(voice_index)))
             self.option_results.append(voice_index)
-        if self.voice_line_counts:
+        if self.dialog_line_count is not None:
+            options.append(Option(self.trailing_option_text(DIALOG_LINES)))
+            self.option_results.append(DIALOG_LINES)
+        if self.voice_line_counts or self.dialog_line_count is not None:
             options.append(Option("", disabled=True))
             self.option_results.append(None)
         for result in self.trailing_results():
@@ -221,7 +228,8 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         if result == DIALOG_LINES:
             assert self.dialog_line_count is not None
             return Text.from_ansi(
-                f"{LABEL_DIALOG_LINES} "
+                f"{' ' * VOICE_HOTKEY_LABEL_WIDTH}"
+                f"{COL_ACCENT}{LABEL_DIALOG_LINES} {DIALOG_MARKER}  "
                 f"{self.line_count_text(self.dialog_line_count, self.visible_dialog_line_count)}"
             )
         return Text(self.cut_points_label if result == CUT_POINTS else LABEL_MANUAL_ENTRY)

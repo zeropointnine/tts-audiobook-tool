@@ -212,9 +212,9 @@ string `fmt` through unchanged; `BookText` renders it:
 - no `innerHTML` is used.
 
 Formatting never crosses a segment span, which HTML nesting would not allow anyway.
-Headings render as inline bold, larger text inside their paragraph
-([browser-player-paragraph-structure.md](browser-player-paragraph-structure.md), which
-also notes emitting heading elements as possible later work).
+Headings render as inline bold, larger text. A paragraph whose visible text is all
+heading-styled is emitted as an `<h2>` element
+([browser-player-paragraph-structure.md](browser-player-paragraph-structure.md#headings)).
 
 ## Limitations
 

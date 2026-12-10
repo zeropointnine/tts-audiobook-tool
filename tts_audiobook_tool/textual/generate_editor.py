@@ -205,7 +205,7 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         return [
             f"{COL_ACCENT}Generate - Select lines / review sound segments",
             f"{COL_DIM}- Navigation keys: [UP], [DOWN], [PAGE UP/DOWN], [HOME/END]  - [CTRL-F] Find text",
-            f"{COL_DIM}- Select multiple lines: [SHIFT] + navigation keys  - [CTRL-A] Select all  - [M] Multi-select",
+            f"{COL_DIM}- Select multiple lines: [SHIFT]+navigation keys  [CTRL-A] Select all  [M] Multi-select dialog",
             f"{COL_DIM}- Press [{COL_ACCENT}SPACE{COL_DIM}] to queue or unqueue lines  - [F] Filter lines",
             f"{COL_DIM}- Sound segments: [P] Play  [X] Delete sound  [Q] Quick gen  [I] Info",
             f"{COL_DIM}- Press [ESC] to close",

@@ -578,6 +578,7 @@ class BookText {
             type: "inline",
             node: this._makeSegmentSpan(index, split.content, contentMasks),
             empty: !split.content,
+            coverage: BookText._headingCoverage(split.content, contentMasks),
         });
         this._appendTrailing(tokens, split.after, addSectionDividers, anchor ? anchor.after : null);
     }
@@ -647,15 +648,20 @@ class BookText {
         groupSpan.dataset.groupEnd = group.endIndex;
         groupSpan.dataset.leafCount = group.leafCount;
 
+        // Separators never carry heading style of their own; visible separator
+        // text (eg an ornament between children) makes the group non-heading
+        let coverage = "none";
         for (let i = firstIndex; i <= lastIndex; i++) {
             const offset = i - firstIndex;
             const split = splits[offset];
             if (i > firstIndex) {
                 appendSeparator(groupSpan, split.before, bridgeMask(offset - 1));
+                coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.before, null));
             }
 
             groupSpan.appendChild(this._makeSegmentSpan(i, split.content, contentMasks[offset]));
             this.segmentGroupSpans[i] = groupSpan;
+            coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.content, contentMasks[offset]));
 
             if (i < lastIndex) {
                 // Block content (dividers, paragraph breaks) must not be put
@@ -663,10 +669,11 @@ class BookText {
                 // structural break between children of one generated phrase;
                 // if it does, the break stays inside the group's paragraph.
                 appendSeparator(groupSpan, split.after, bridgeMask(offset));
+                coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.after, null));
             }
         }
 
-        tokens.push({ type: "inline", node: groupSpan, empty: false });
+        tokens.push({ type: "inline", node: groupSpan, empty: false, coverage });
         this._appendTrailing(tokens, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
     }
 
@@ -725,46 +732,61 @@ class BookText {
 
     /**
      * Lays out a section's token stream into `section`: paragraphs (<p>),
-     * section dividers (<hr>) and image holders.
+     * headings (<h2>), section dividers (<hr>) and image holders.
      *
      * Tokens: {type: "text", text} for text between entries (whitespace, or
-     * ornament text), {type: "inline", node, empty} for a segment or group
-     * span, {type: "image", node} and {type: "divider"}.
+     * ornament text), {type: "inline", node, empty, coverage} for a segment or
+     * group span, {type: "image", node} and {type: "divider"}.
      *
      * Only text between entries is structural. In it, two or more line breaks
      * end a paragraph, one becomes <br>, and three or more also mark the next
      * paragraph as following a space break. Line breaks inside a span (eg a
      * leaf with a merged ornament) are left to `white-space: pre-wrap`, so such
      * a span stays in one paragraph. Empty paragraphs are never created.
+     *
+     * A paragraph whose visible text is all heading-styled (`fmt` <h>) becomes
+     * an <h2>. Its content is collected while it is open and placed when it
+     * closes, once that is known.
      */
     static _layoutSection(section, tokens) {
         const items = BookText._prepareLayoutTokens(tokens);
 
-        let paragraph = null;
+        let paragraph = null; // the open paragraph: {content, afterSpaceBreak, coverage}
         let pendingBreaks = 0; // line breaks since the last paragraph closed
         let pendingLineBreak = false; // a single line break inside the open paragraph
         let pendingIndent = ""; // whitespace before the next line's first content
 
-        // The open paragraph, ready for content (flushes pending state)
+        // The open paragraph's content, ready for content (flushes pending state)
         const contentTarget = () => {
             if (!paragraph) {
-                paragraph = document.createElement("p");
-                if (pendingBreaks >= 3 && BookText._isParagraph(section.lastChild)) {
-                    paragraph.className = "afterSpaceBreak";
-                }
-                section.appendChild(paragraph);
+                paragraph = {
+                    content: document.createDocumentFragment(),
+                    afterSpaceBreak: pendingBreaks >= 3 && BookText._isTextBlock(section.lastChild),
+                    coverage: "none",
+                };
             } else if (pendingLineBreak) {
-                paragraph.appendChild(document.createElement("br"));
+                paragraph.content.appendChild(document.createElement("br"));
             }
             if (pendingIndent) {
-                paragraph.appendChild(document.createTextNode(pendingIndent));
+                paragraph.content.appendChild(document.createTextNode(pendingIndent));
             }
             pendingBreaks = 0;
             pendingLineBreak = false;
             pendingIndent = "";
-            return paragraph;
+            return paragraph.content;
+        };
+        const addCoverage = (coverage) => {
+            paragraph.coverage = BookText._combineCoverage(paragraph.coverage, coverage);
         };
         const closeParagraph = (lineBreaks) => {
+            if (paragraph) {
+                const element = document.createElement(paragraph.coverage === "heading" ? "h2" : "p");
+                if (paragraph.afterSpaceBreak) {
+                    element.className = "afterSpaceBreak";
+                }
+                element.appendChild(paragraph.content);
+                section.appendChild(element);
+            }
             paragraph = null;
             pendingLineBreak = false;
             pendingIndent = "";
@@ -778,14 +800,16 @@ class BookText {
         for (const item of items) {
             if (item.type === "inline") {
                 // An empty span is invisible; keep it out of paragraphs of its own
-                if (item.empty && !paragraph && BookText._isParagraph(section.lastChild)) {
+                if (item.empty && !paragraph && BookText._isTextBlock(section.lastChild)) {
                     section.lastChild.appendChild(item.node);
                 } else {
                     contentTarget().appendChild(item.node);
+                    addCoverage(item.coverage);
                 }
             } else if (item.type === "image") {
                 if (item.inline && paragraph) {
-                    paragraph.appendChild(item.node);
+                    paragraph.content.appendChild(item.node);
+                    addCoverage("text");
                 } else {
                     appendBlock(item.node);
                 }
@@ -810,9 +834,10 @@ class BookText {
                         }
                     } else if (/\S/.test(part)) {
                         contentTarget().appendChild(document.createTextNode(part));
+                        addCoverage("text");
                     } else if (part) {
                         if (paragraph && !pendingLineBreak) {
-                            paragraph.appendChild(document.createTextNode(part));
+                            paragraph.content.appendChild(document.createTextNode(part));
                         } else {
                             pendingIndent += part;
                         }
@@ -820,6 +845,7 @@ class BookText {
                 }
             }
         }
+        closeParagraph(0);
     }
 
     /**
@@ -911,8 +937,38 @@ class BookText {
         return (text || "").split("\n").length - 1;
     }
 
-    static _isParagraph(node) {
-        return Boolean(node && node.tagName === "P");
+    /** Whether the node is a paragraph-level text block (<p> or <h2>). */
+    static _isTextBlock(node) {
+        return Boolean(node && (node.tagName === "P" || node.tagName === "H2"));
+    }
+
+    /**
+     * How heading formatting covers `text` (masks parallel to it, or null):
+     * "none" when it has no visible characters, "heading" when every visible
+     * character is heading-styled, "text" otherwise.
+     */
+    static _headingCoverage(text, masks) {
+        let visible = false;
+        for (let i = 0; i < (text || "").length; i++) {
+            if (/\s/.test(text[i])) {
+                continue;
+            }
+            if (!masks || !(masks[i] & TextFormat.HEADING)) {
+                return "text";
+            }
+            visible = true;
+        }
+        return visible ? "heading" : "none";
+    }
+
+    static _combineCoverage(a, b) {
+        if (a === "none") {
+            return b;
+        }
+        if (b === "none") {
+            return a;
+        }
+        return a === b ? a : "text";
     }
 
     /** Whether the DOM node (element or text node, or null) is an image holder. */
