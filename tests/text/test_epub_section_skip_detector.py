@@ -13,6 +13,31 @@ def make_toc_links(count=6) -> str:
     return f"<html><body><h1>Contents</h1><ol>{links}</ol></body></html>"
 
 
+def make_newsletter_signup_html() -> str:
+    # Modeled on the Yen Press signup page found at the end of a real imported epub.
+    return (
+        "<html><body>"
+        "<p>Thank you for buying this ebook, published by Yen On.</p>"
+        "<p>To get news about the latest manga and light novels, along with special offers "
+        "and exclusive content, sign up for the Yen Press newsletter.</p>"
+        "<p><a href=\"https://www.yenpress.com/booklink\">Sign Up</a></p>"
+        "<p>Or visit us at www.yenpress.com/booklink</p>"
+        "</body></html>"
+    )
+
+
+def make_praise_section_html() -> str:
+    # Modeled on the "Praise for ..." back-matter pages from the corpus audit: review quotes
+    # with dash attributions under a short heading line.
+    return (
+        "<html><body>"
+        "<p>Praise for The Example</p>"
+        "<p>\u201cA dazzlingly complex, twisting tale.\u201d \u2014Jane Doe, author of Other Books</p>"
+        "<p>\u201cBrilliant, light-years beyond anything else.\u201d \u2014Publishers Weekly</p>"
+        "</body></html>"
+    )
+
+
 class TestEpubSectionSkipDetector(unittest.TestCase):
     def test_detect_publication_metadata_skip_by_href_when_early(self):
         decision = EpubSectionSkipDetector.detect_publication_metadata_skip(
@@ -376,6 +401,161 @@ class TestEpubSectionSkipDetector(unittest.TestCase):
             href="Text/chapter01.xhtml",
             title="Chapter 1",
         ))
+
+    def test_detect_promotional_section_skip_near_end_of_spine(self):
+        # The Yen Press-style signup page from the back-matter audit: several distinct marketing
+        # phrases in a short section at the very end of the spine.
+        decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=make_newsletter_signup_html(),
+        )
+
+        self.assertTrue(decision.should_skip)
+        self.assertIn("promotional", decision.reason)
+
+    def test_detect_promotional_section_skips_within_wider_promotional_window(self):
+        # Publisher "discover your next read" pages can sit a few sections above the final
+        # copyright page, beyond BACK_MATTER_SKIP_SCAN_LIMIT.
+        decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+            readable_spine_index=76,
+            readable_spine_count=82,
+            html=make_newsletter_signup_html(),
+        )
+
+        self.assertTrue(decision.should_skip)
+
+    def test_detect_promotional_section_does_not_skip_outside_promotional_window(self):
+        # Position constrains the rule: identical content mid-spine is not promotional matter.
+        decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+            readable_spine_index=76 - EpubSectionSkipDetector.PROMOTIONAL_BACK_SCAN_LIMIT,
+            readable_spine_count=82,
+            html=make_newsletter_signup_html(),
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_promotional_section_requires_minimum_signals(self):
+        # "About the Author" bios often append a single sign-up sentence; two signals are below
+        # the threshold so real bios are kept.
+        html = "<html><body><p>About the Author</p><p>Jane Doe writes fantasy novels. " \
+               "You can sign up for email updates here.</p></body></html>"
+
+        decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=html,
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_promotional_section_ignores_long_sections(self):
+        # A long section is reading content even if it happens to mention marketing phrases.
+        filler = "<p>" + "The caravan rolled on through the pass while the storm gathered. " * 40 + "</p>"
+        html = f"<html><body>{filler}<p>sign up for our newsletter, mailing list, and special offers</p></body></html>"
+
+        decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=html,
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_praise_skip_with_heading_and_attributions(self):
+        # The common back-matter shape: a "Praise for ..." heading followed by quoted reviews.
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=make_praise_section_html(),
+        )
+
+        self.assertTrue(decision.should_skip)
+        self.assertIn("praise or ad-card heading", decision.reason)
+
+    def test_detect_praise_skip_in_front_matter(self):
+        # Endorsement pages appear at the start of some books too (The Narrator audit example).
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=0,
+            readable_spine_count=13,
+            html=make_praise_section_html(),
+        )
+
+        self.assertTrue(decision.should_skip)
+
+    def test_detect_praise_heading_guard_rejects_long_prose_lines(self):
+        # A chapter opening whose first line merely starts with "Praise for ..." runs past the
+        # heading length guard, so it is not treated as an endorsement heading.
+        prose = (
+            "<html><body><p>Praise for the king rang out across the hall that morning, "
+            "echoing off the stone walls of the keep as the banners stirred.</p>"
+            "<p>The ceremony continued for hours.</p></body></html>"
+        )
+
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=prose,
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_praise_heading_requires_corroboration(self):
+        # A short heading-like line with no attribution or quote structure (prose, not an
+        # endorsement page) does not trigger the skip.
+        html = "<html><body><p>Praise for the lost heir</p><p>was all anyone discussed.</p></body></html>"
+
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=html,
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_praise_skip_via_attribution_pattern_without_heading(self):
+        # Heading-less endorsement pages are caught by the secondary path: several dash
+        # attributions plus quotes (the 36 Streets front-blurb audit example).
+        html = (
+            "<html><body>"
+            "<p>\u201cGlowing and hallucinatory.\u201d \u2014Richard Morgan, author of Altered Carbon</p>"
+            "<p>\u201cBrutal, brooding, brilliant.\u201d \u2014Publishers Weekly</p>"
+            "<p>\u201cCyberpunk with soul.\u201d \u2014Library Journal (starred review)</p>"
+            "<p>\u201cA nasty new-future gleam.\u201d \u2014Kirkus Reviews</p>"
+            "</body></html>"
+        )
+
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=0,
+            readable_spine_count=101,
+            html=html,
+        )
+
+        self.assertTrue(decision.should_skip)
+        self.assertIn("attribution and quote pattern", decision.reason)
+
+    def test_detect_praise_does_not_skip_middle_of_spine(self):
+        # Position constrains the rule even when heading and attributions are present.
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=40,
+            readable_spine_count=100,
+            html=make_praise_section_html(),
+        )
+
+        self.assertFalse(decision.should_skip)
+
+    def test_detect_praise_ignores_long_sections(self):
+        # A long section is reading content even with an endorsement-style heading.
+        filler = "<p>" + "The caravan rolled on through the pass while the storm gathered. " * 100 + "</p>"
+        html = f"<html><body><p>Praise for The Example</p>{filler}</body></html>"
+
+        decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+            readable_spine_index=35,
+            readable_spine_count=36,
+            html=html,
+        )
+
+        self.assertFalse(decision.should_skip)
 
 
 if __name__ == "__main__":

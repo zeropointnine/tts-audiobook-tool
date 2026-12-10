@@ -1631,6 +1631,34 @@ class EpubExtractor:
                 )
                 continue
 
+            promotional_skip_decision = EpubSectionSkipDetector.detect_promotional_section_skip(
+                reading_spine_position,
+                reading_spine_count,
+                source_chapter.html,
+            )
+            if promotional_skip_decision.should_skip:
+                EpubExtractor.append_skipped_section_warning(
+                    warnings,
+                    significant_warnings,
+                    source_chapter,
+                    promotional_skip_decision.reason,
+                )
+                continue
+
+            praise_skip_decision = EpubSectionSkipDetector.detect_praise_or_ad_card_skip(
+                reading_spine_position,
+                reading_spine_count,
+                source_chapter.html,
+            )
+            if praise_skip_decision.should_skip:
+                EpubExtractor.append_skipped_section_warning(
+                    warnings,
+                    significant_warnings,
+                    source_chapter,
+                    praise_skip_decision.reason,
+                )
+                continue
+
             source_chapters.append(source_chapter)
             if is_text_bearing:
                 reading_spine_position += 1

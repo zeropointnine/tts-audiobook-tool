@@ -970,6 +970,77 @@ class TestEpubExtractor(unittest.TestCase):
         self.assertIn("publication metadata", skip_warning)
         self.assertIn(skip_warning, significant_warnings)
 
+    def test_load_source_chapters_skips_trailing_newsletter_signup_section(self):
+        # Publisher newsletter signup pages sit at the very end of the spine (Yen Press-style
+        # audit example); they are marketing matter, not reading content, so they are skipped
+        # while the final chapter is kept.
+        newsletter_html = (
+            "<html><body>"
+            "<p>Thank you for buying this ebook, published by Yen On.</p>"
+            "<p>To get news about the latest manga and light novels, along with special offers "
+            "and exclusive content, sign up for the Yen Press newsletter.</p>"
+            "<p>Or visit us at www.yenpress.com/booklink</p>"
+            "</body></html>"
+        )
+        book = StubEpubBookWithSpine(
+            items=[
+                StubEpubSpineItem("chapter001", "Text/chapter001.xhtml", "<html><body><h1>Chapter One</h1><p>Story text.</p></body></html>"),
+                StubEpubSpineItem("newsletter", "Text/newsletter.xhtml", newsletter_html),
+            ],
+            toc=[
+                StubTocItem("Chapter One", "Text/chapter001.xhtml"),
+                StubTocItem("Newsletter", "Text/newsletter.xhtml"),
+            ],
+        )
+
+        with patch("os.path.exists", return_value=True), \
+                patch("importlib.import_module") as import_module, \
+                patch.object(EpubExtractor, "extract_title", return_value="Fallback Title"):
+            import_module.return_value.read_epub.return_value = book
+            source_chapters, _, warnings, significant_warnings = EpubExtractor.load_source_chapters("book.epub")
+
+        kept_hrefs = [chapter.href for chapter in source_chapters]
+        self.assertIn("Text/chapter001.xhtml", kept_hrefs)
+        self.assertNotIn("Text/newsletter.xhtml", kept_hrefs)
+        skip_warning = next(warning for warning in warnings if "newsletter.xhtml" in warning)
+        self.assertIn("promotional", skip_warning)
+        self.assertIn(skip_warning, significant_warnings)
+
+    def test_load_source_chapters_skips_trailing_praise_section(self):
+        # "Praise for ..." review-quote pages sit in the back matter of many trade paperbacks
+        # (corpus audit); they are marketing matter, so they are skipped while the final
+        # chapter is kept.
+        praise_html = (
+            "<html><body>"
+            "<p>Praise for The Example</p>"
+            "<p>\u201cA dazzlingly complex, twisting tale.\u201d \u2014Jane Doe, author of Other Books</p>"
+            "<p>\u201cBrilliant, light-years beyond anything else.\u201d \u2014Publishers Weekly</p>"
+            "</body></html>"
+        )
+        book = StubEpubBookWithSpine(
+            items=[
+                StubEpubSpineItem("chapter001", "Text/chapter001.xhtml", "<html><body><h1>Chapter One</h1><p>Story text.</p></body></html>"),
+                StubEpubSpineItem("praise", "Text/praise.xhtml", praise_html),
+            ],
+            toc=[
+                StubTocItem("Chapter One", "Text/chapter001.xhtml"),
+                StubTocItem("Praise", "Text/praise.xhtml"),
+            ],
+        )
+
+        with patch("os.path.exists", return_value=True), \
+                patch("importlib.import_module") as import_module, \
+                patch.object(EpubExtractor, "extract_title", return_value="Fallback Title"):
+            import_module.return_value.read_epub.return_value = book
+            source_chapters, _, warnings, significant_warnings = EpubExtractor.load_source_chapters("book.epub")
+
+        kept_hrefs = [chapter.href for chapter in source_chapters]
+        self.assertIn("Text/chapter001.xhtml", kept_hrefs)
+        self.assertNotIn("Text/praise.xhtml", kept_hrefs)
+        skip_warning = next(warning for warning in warnings if "praise.xhtml" in warning)
+        self.assertIn("praise or ad-card", skip_warning)
+        self.assertIn(skip_warning, significant_warnings)
+
     def test_load_source_chapters_warns_for_navigation_target_outside_spine(self):
         book = StubEpubBookWithSpine(
             items=[

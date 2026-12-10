@@ -27,6 +27,10 @@ class EpubSectionSkipDetector:
     cover pages and image-only inserts, do not consume scan budget), and a strongly labeled
     publication metadata section is skipped anywhere in the spine when its content independently
     corroborates the label, since a fixed window cannot anticipate unusually long front matter.
+    A further back-matter rule skips short publisher newsletter and promotional signup pages,
+    identified by several distinct marketing phrases near the end of the spine. A related rule
+    skips praise and publisher ad-card sections (runs of review quotes with attributions),
+    identified by endorsement headings or attribution structure in the front or back matter.
 
     These heuristics currently make English-language assumptions. In particular, the publication metadata,
     front/back matter, and table-of-contents keyword lists are English-oriented and should be expanded
@@ -83,6 +87,84 @@ class EpubSectionSkipDetector:
         "titlepage",
         "toc",
     }
+
+    # Publisher newsletter / promotional signup pages. An audit of a local epub library found
+    # these consistently at or very near the end of the spine (at most 6 text-bearing sections
+    # from the end by the time the extractor indexes them), consistently short (22-224 words
+    # observed), and carrying 3+ distinct marketing phrases. The scan limit is wider than
+    # BACK_MATTER_SKIP_SCAN_LIMIT because publisher "discover your next read" pages sit a few
+    # sections above the final copyright page, and skipped sections do not advance the position
+    # counter, so the effective distance from the end can exceed the raw text-section distance.
+    # The signal threshold is high enough that "About the Author" bios with a single appended
+    # sign-up sentence are not caught.
+    PROMOTIONAL_BACK_SCAN_LIMIT = 8
+    PROMOTIONAL_MAX_WORDS = 300
+    PROMOTIONAL_MIN_SIGNALS = 3
+
+    PROMOTIONAL_TEXT_SIGNALS = {
+        "bonus content",
+        "book picks",
+        "book recommendations",
+        "competitions",
+        "discover your next",
+        "email updates",
+        "exclusive",
+        "follow us",
+        "for more information",
+        "great read",
+        "hear about",
+        "like us on",
+        "limited editions",
+        "mailing list",
+        "membership",
+        "new releases",
+        "newsletter",
+        "reading list",
+        "sign up",
+        "signup",
+        "sneak peeks",
+        "special offers",
+        "stay connected",
+        "subscribe",
+        "up-to-date news",
+        "visit us",
+    }
+
+    # Praise ("Praise for ...") and publisher ad-card ("Also available from ...") sections:
+    # runs of review quotes with attributions, plus short synopses of other books. A corpus
+    # audit measured them at most 7 extractor-indexed sections from the end (distance grows
+    # beyond the physical distance because skipped sections do not advance the position
+    # counter), at most 777 words, and endorsement headings on short standalone lines. Quote
+    # density alone is not a usable signal — dialogue-heavy chapters routinely carry more
+    # quote marks than any praise page — so detection relies on heading phrasing or on
+    # attribution lines combined with quotes.
+    PRAISE_BACK_SCAN_LIMIT = 8
+    PRAISE_MAX_WORDS = 900
+    PRAISE_HEADING_MAX_CHARS = 60
+    PRAISE_HEADING_LINES_TO_CHECK = 3
+    PRAISE_MIN_ATTRIBUTIONS = 4
+    PRAISE_MIN_QUOTES = 4
+
+    # Heading phrases must sit on a short standalone line; a prose line merely beginning
+    # "Praise for the king rang out..." is either too long or lacks attribution structure.
+    PRAISE_HEADING_RE = re.compile(
+        r"^\s*(?:praise for|also available|reviews? for|what people are saying|"
+        r"acclaim for|endorsements?)\b",
+        re.IGNORECASE,
+    )
+
+    PRAISE_ATTRIBUTION_RE = re.compile(
+        r"(?:^\s*[—–-]\s+\S"
+        r"|new york times bestselling"
+        r"|bestselling author"
+        r"|author of"
+        r"|publishers weekly"
+        r"|library journal"
+        r"|starred review"
+        r"|kirkus"
+        r"|booklist)",
+        re.IGNORECASE,
+    )
 
     NAV_DOCUMENT_BASENAMES = {
         "nav.html",
@@ -202,6 +284,106 @@ class EpubSectionSkipDetector:
         return EpubSectionSkipDecision()
 
     @staticmethod
+    def detect_promotional_section_skip(
+            readable_spine_index: int,
+            readable_spine_count: int,
+            html: str
+    ) -> EpubSectionSkipDecision:
+        """
+        Detects short publisher newsletter / promotional signup sections near the end of the book.
+
+        These are marketing pages ("sign up for our newsletter", "discover your next great
+        read", publisher website/social links) rather than reading content. The rule requires
+        the section to sit in the back scan window, be short, and carry several distinct
+        promotional phrases, so single incidental phrases in real content do not trigger it.
+        """
+        if not EpubSectionSkipDetector.is_within_promotional_scan_limit(
+                readable_spine_index, readable_spine_count):
+            return EpubSectionSkipDecision()
+
+        text = EpubSectionSkipDetector.html_to_text_preview(html)
+        if not EpubSectionSkipDetector.is_short_enough_for_promotional_skip(text):
+            return EpubSectionSkipDecision()
+
+        signal_count = EpubSectionSkipDetector.count_promotional_text_signals(text)
+        if signal_count < EpubSectionSkipDetector.PROMOTIONAL_MIN_SIGNALS:
+            return EpubSectionSkipDecision()
+
+        return EpubSectionSkipDecision(True, f"promotional text signals ({signal_count})")
+
+    @staticmethod
+    def detect_praise_or_ad_card_skip(
+            readable_spine_index: int,
+            readable_spine_count: int,
+            html: str
+    ) -> EpubSectionSkipDecision:
+        """
+        Detects praise ("Praise for ...") and publisher ad-card ("Also available from ...")
+        sections: runs of review quotes with attributions, or short synopses of other books.
+
+        The primary path requires an endorsement heading on a short standalone line plus
+        attribution/quote structure, so a prose line that merely begins with "Praise for"
+        does not match. A secondary heading-less path (many attribution lines plus quotes)
+        covers endorsement pages that omit the heading. Both paths are limited to the
+        front/back scan windows and to short sections.
+        """
+        in_scan_window = (
+            EpubSectionSkipDetector.is_within_front_matter_scan_limit(readable_spine_index)
+            or EpubSectionSkipDetector.is_within_praise_back_scan_limit(
+                readable_spine_index, readable_spine_count)
+        )
+        if not in_scan_window:
+            return EpubSectionSkipDecision()
+
+        text = EpubSectionSkipDetector.html_to_text_preview(html).strip()
+        if not text:
+            return EpubSectionSkipDecision()
+        if len(re.findall(r"\w+", text)) > EpubSectionSkipDetector.PRAISE_MAX_WORDS:
+            return EpubSectionSkipDecision()
+
+        attribution_count = EpubSectionSkipDetector.count_praise_attribution_lines(text)
+        quote_count = text.count("\u201c") + text.count("\u2018")
+
+        heading_line = EpubSectionSkipDetector.extract_praise_heading_line(text)
+        if heading_line and (attribution_count >= 1 or quote_count >= EpubSectionSkipDetector.PRAISE_MIN_QUOTES):
+            return EpubSectionSkipDecision(
+                True,
+                f"praise or ad-card heading signal ({attribution_count} attribution lines)",
+            )
+
+        if not heading_line \
+                and attribution_count >= EpubSectionSkipDetector.PRAISE_MIN_ATTRIBUTIONS \
+                and quote_count >= EpubSectionSkipDetector.PRAISE_MIN_QUOTES:
+            return EpubSectionSkipDecision(
+                True,
+                f"praise or ad-card attribution and quote pattern ({attribution_count} attribution lines)",
+            )
+
+        return EpubSectionSkipDecision()
+
+    @staticmethod
+    def extract_praise_heading_line(text: str) -> str:
+        """
+        The first endorsement-heading line, if any.
+
+        Only short lines within the first few non-empty lines qualify: real headings are
+        standalone titles like "Praise for The Traitor", while prose that starts with one
+        of the heading phrases runs on and is usually longer.
+        """
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for line in lines[:EpubSectionSkipDetector.PRAISE_HEADING_LINES_TO_CHECK]:
+            if len(line) > EpubSectionSkipDetector.PRAISE_HEADING_MAX_CHARS:
+                continue
+            if EpubSectionSkipDetector.PRAISE_HEADING_RE.match(line):
+                return line
+        return ""
+
+    @staticmethod
+    def count_praise_attribution_lines(text: str) -> int:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        return sum(1 for line in lines if EpubSectionSkipDetector.PRAISE_ATTRIBUTION_RE.search(line))
+
+    @staticmethod
     def is_likely_empty_non_reading_section(href: str, title: str) -> bool:
         text = EpubSectionSkipDetector.normalize_key_text(f"{href} {title}")
         return any(term in text for term in EpubSectionSkipDetector.NON_READING_HREF_TITLE_TERMS)
@@ -256,6 +438,26 @@ class EpubSectionSkipDetector:
     def count_publication_metadata_text_signals(text: str) -> int:
         normalized = EpubSectionSkipDetector.normalize_content_text(text)
         return sum(1 for signal in EpubSectionSkipDetector.PUBLICATION_METADATA_TEXT_SIGNALS if signal in normalized)
+
+    @staticmethod
+    def is_within_promotional_scan_limit(readable_spine_index: int, readable_spine_count: int) -> bool:
+        return readable_spine_index >= max(0, readable_spine_count - EpubSectionSkipDetector.PROMOTIONAL_BACK_SCAN_LIMIT)
+
+    @staticmethod
+    def is_within_praise_back_scan_limit(readable_spine_index: int, readable_spine_count: int) -> bool:
+        return readable_spine_index >= max(0, readable_spine_count - EpubSectionSkipDetector.PRAISE_BACK_SCAN_LIMIT)
+
+    @staticmethod
+    def count_promotional_text_signals(text: str) -> int:
+        normalized = EpubSectionSkipDetector.normalize_content_text(text)
+        return sum(1 for signal in EpubSectionSkipDetector.PROMOTIONAL_TEXT_SIGNALS if signal in normalized)
+
+    @staticmethod
+    def is_short_enough_for_promotional_skip(text: str) -> bool:
+        text = text.strip()
+        if not text:
+            return False
+        return len(re.findall(r"\w+", text)) <= EpubSectionSkipDetector.PROMOTIONAL_MAX_WORDS
 
     @staticmethod
     def is_short_enough_for_content_based_publication_metadata_skip(text: str) -> bool:
