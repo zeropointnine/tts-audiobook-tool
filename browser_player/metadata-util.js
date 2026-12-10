@@ -37,6 +37,16 @@ class MetadataUtil {
     // data. Raw error goes to the console.
     static READ_FAILURE_MESSAGE = "File or URL could not be read";
 
+    // Scheme-less entries (e.g. "example.com/book.m4a" without http://)
+    // resolve as a path under the player page, which usually names no
+    // real file. AppUtil.completeUrlScheme rewrites host:port entries before
+    // loading, so this covers the scheme-less entries that rewrite cannot
+    // identify unambiguously; when one fails, name the likely missing
+    // scheme instead of the generic read failure.
+    static SCHEMELESS_URL_FAILURE_MESSAGE = "File or URL could not be read."
+        + " If this is a network address, enter the full URL including"
+        + " http:// or https://.";
+
     // The source itself could not be opened (e.g. an unparseable URL, a
     // missing file: URL, or a failed fetch), or an unexpected exception
     // escaped the load. Raw error goes to the console.
@@ -113,6 +123,9 @@ class MetadataUtil {
                 : await MetadataUtil.readMp4Entries(file, "tts-audiobook-tool", "audiobook-data", parseTextTag);
         } catch (error) {
             console.error("Error reading audiobook data", error);
+            if (url && !AppUtil.hasAbsoluteScheme(url)) {
+                return MetadataUtil.SCHEMELESS_URL_FAILURE_MESSAGE;
+            }
             return MetadataUtil.READ_FAILURE_MESSAGE;
         }
         if (!entries.value) {

@@ -260,6 +260,10 @@ class App {
         }
 
         if (pUrl) {
+            // Complete a missing scheme before anything resolves the string
+            // against the page URL; both the input box and the ?url= param
+            // funnel through here.
+            pUrl = AppUtil.completeUrlScheme(pUrl);
             pUrl = AppUtil.transformAudioUrl(pUrl)
             ShowUtil.show(this.loadingOverlay, "flex");
         }
