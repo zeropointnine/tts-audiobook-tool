@@ -19,8 +19,10 @@ class TextFormat {
     static HEADING = 8;
 
     static STYLE_BY_TAG = { h: 8, b: 1, i: 2, u: 4 };
+    // Styles with an inline look. HEADING has none: it only decides which
+    // paragraphs are <h2> (BookText._layoutSection), and h2 carries the look.
+    static INLINE_STYLES = 1 | 2 | 4;
     static CLASS_BY_STYLE = [
-        [8, "fmtHeading"],
         [1, "fmtBold"],
         [2, "fmtItalic"],
         [4, "fmtUnderline"],
@@ -124,20 +126,21 @@ class TextFormat {
     }
 
     /**
-     * Appends `text` to `parent`, wrapping styled runs in spans.
+     * Appends `text` to `parent`, wrapping runs with an inline look in spans.
      * `masks` is parallel to `text`, or null for plain text.
      */
     static appendStyledText(parent, text, masks) {
         if (!text) {
             return;
         }
-        if (!masks || !masks.some(Boolean)) {
+        const inline = (mask) => mask & TextFormat.INLINE_STYLES;
+        if (!masks || !masks.some(inline)) {
             parent.appendChild(document.createTextNode(text));
             return;
         }
         let runStart = 0;
         for (let i = 1; i <= text.length; i++) {
-            if (i < text.length && masks[i] === masks[runStart]) {
+            if (i < text.length && inline(masks[i]) === inline(masks[runStart])) {
                 continue;
             }
             TextFormat.appendRun(parent, text.slice(runStart, i), masks[runStart]);
@@ -146,7 +149,7 @@ class TextFormat {
     }
 
     static appendRun(parent, text, mask) {
-        if (!mask) {
+        if (!(mask & TextFormat.INLINE_STYLES)) {
             parent.appendChild(document.createTextNode(text));
             return;
         }

@@ -89,6 +89,22 @@ test("renders styled runs inside the segment span", () => {
     assert.equal(renderTokens(tokens), "\n[seg:It was [fmtItalic:very ][fmtBold fmtItalic:cold].] ");
 });
 
+test("heading formatting has no inline look of its own", () => {
+    // <h> only decides which paragraphs become <h2> (styled by main.css), so
+    // it adds no span; other styles in a heading still render as usual.
+    const tokens = [];
+    const bookText = makeBook([
+        leaf("Prologue\n\n", "<h>Prologue</h>\n\n"),
+        leaf("Chapter One", "<h><b>Chapter</b> <i>One</i></h>"),
+    ]);
+
+    bookText._appendFlatSegment(tokens, 0, false);
+    bookText._appendFlatSegment(tokens, 1, false);
+
+    assert.equal(renderTokens(tokens), "[seg:Prologue]\n\n[seg:[fmtBold:Chapter] [fmtItalic:One]]");
+    assert.deepEqual(plain(tokens.filter((token) => token.type === "inline").map((token) => token.coverage)), ["heading", "heading"]);
+});
+
 test("falls back to plain text for invalid formatting", () => {
     const bookText = makeBook([leaf("It was warm.", "It was <i>cold</i>.")]);
     const tokens = [];

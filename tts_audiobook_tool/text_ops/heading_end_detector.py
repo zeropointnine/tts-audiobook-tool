@@ -19,14 +19,20 @@ def _normalize_title(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def title_equals(text: str, title: str) -> bool:
+    """Whether `text` is the complete title, ignoring case and whitespace."""
+    candidate = _normalize_title(text)
+    return bool(candidate) and candidate == _normalize_title(title)
+
+
 def heading_title_matches(text: str, title: str, language_code: str) -> bool:
     """Compare complete titles, with a narrow English-only chapter-prefix rule."""
+    if title_equals(text, title):
+        return True
     candidate = _normalize_title(text)
     title = _normalize_title(title)
     if not candidate or not title:
         return False
-    if candidate == title:
-        return True
     if not language_util.is_english(language_code):
         return False
     match = _ENGLISH_CHAPTER_PREFIX.fullmatch(title)

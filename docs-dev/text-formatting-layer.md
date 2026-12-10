@@ -26,7 +26,7 @@ flow**:
 
 | Tag | Meaning | EPUB sources |
 |---|---|---|
-| `<h>` | heading | `h1`–`h6` elements only (no CSS-based heading detection) |
+| `<h>` | heading | `h1`–`h6` elements; a section's opening paragraph that is the section title (see [Title Headings](#title-headings)) |
 | `<b>` | bold | `b`, `strong`; CSS `font-weight` ≥ 600, `bold`, `bolder` |
 | `<i>` | italic | `i`, `em`, `cite`; CSS `font-style: italic`/`oblique` |
 | `<u>` | underline | `u`; CSS `text-decoration(-line)` containing `underline` |
@@ -98,6 +98,28 @@ phrase text is aligned as one concatenated string. When the word sequences diffe
 `difflib` aligns them at word level; unmatched words stay unstyled. Import logs, but
 never surfaces or fails on, an inexact match. Raw text (`project_text_raw.txt`) never
 contains markup.
+
+### Title Headings
+
+Many publisher EPUBs mark chapter headings only with CSS, eg
+`<p class="P_Chapter_Header">Prologue</p>` with a bold, larger font. Rather than
+guessing from CSS (class names or font sizes), the section title is used as the
+evidence: `EpubExtractor.extract_import_chapters` calls `mark_title_heading`
+(`text_ops/format_attach.py`), which adds `<h>` to every word of a section's
+opening paragraph when the **whole** paragraph equals the section title, ignoring
+case and whitespace (`heading_end_detector.title_equals`). Line breaks within the
+paragraph are allowed, so `Chapter 1:<br/>Journey…` matches the title
+`Chapter 1: Journey…`. Both import and re-apply get these headings.
+
+Matching the whole paragraph is the safeguard: a poem whose first line repeats its
+title, or prose that begins with the title, is not a heading. Title matches are
+exact and language-independent; the English-only chapter-prefix rule used for
+`HEADING_END` pauses does not apply. Headings that are only part of the title (eg
+`1` for the title `1. Floating World`) are not detected.
+
+Checked against a 39-book sample library (1,403 sections): 120 section openings
+gained headings and inspection found no false positives. Among them were all of one
+publisher series' headings, which had no `h1`–`h6` at all.
 
 ### Stylesheets
 
@@ -205,23 +227,29 @@ string `fmt` through unchanged; `BookText` renders it:
   valid for the leaf text (otherwise plain rendering);
 - the masks of the leaf's displayed content are sliced out after the existing
   leading/trailing-whitespace split, and styled runs become child `<span>`s
-  (`fmtBold`, `fmtItalic`, `fmtUnderline`, `fmtHeading`) inside the segment span;
+  (`fmtBold`, `fmtItalic`, `fmtUnderline`) inside the segment span;
 - whitespace between child leaves of a group (outside both leaf spans) takes the
   styles shared by the adjacent visible characters, so eg underlines continue across
   phrase boundaries;
 - no `innerHTML` is used.
 
 Formatting never crosses a segment span, which HTML nesting would not allow anyway.
-Headings render as inline bold, larger text. A paragraph whose visible text is all
-heading-styled is emitted as an `<h2>` element
+Headingness is a block-level fact carried by character-level markup. `<h>` has no
+inline look: a paragraph whose visible text is all heading-styled is emitted as an
+`<h2>` element, which carries the heading look (bold, larger text)
 ([browser-player-paragraph-structure.md](browser-player-paragraph-structure.md#headings)).
+Producers emit `<h>` for whole paragraphs, so a paragraph only partly covered by `<h>`
+should not occur from import (none in the sample library). It can arise when one
+leaf of a multi-leaf heading is edited, which drops that leaf's `fmt`. The remainder
+then renders as plain text in a `<p>` until formatting is re-applied.
 
 ## Limitations
 
 - Stylesheet support is deliberately minimal (see [Stylesheets](#stylesheets)):
   complex selectors are not matched.
-- Headings come only from `h1`–`h6`; headings styled by CSS (large or bold paragraphs)
-  are not detected, by design.
+- Headings come from `h1`–`h6` and from section-title matches only; other headings
+  styled by CSS (large or bold paragraphs, eg mid-section subheadings) are not
+  detected, by design.
 - Plain-text and manually entered projects have no formatting source.
 - Headings are display-only; they do not influence `HEADING_END` pauses.
 
@@ -239,7 +267,7 @@ formatting in its own field preserves the guarantee that `fmt` never affects aud
 | File | Responsibility |
 |---|---|
 | `tts_audiobook_tool/text_ops/text_format.py` | Markup grammar, parse/render/join, `StyledText`, word alignment |
-| `tts_audiobook_tool/text_ops/format_attach.py` | Attaching styles to segmented phrases |
+| `tts_audiobook_tool/text_ops/format_attach.py` | Attaching styles to segmented phrases; title headings |
 | `tts_audiobook_tool/text_ops/epub_extractor.py` | Style capture during HTML flattening; stylesheet loading; attach at import |
 | `tts_audiobook_tool/text_ops/epub_css.py` | Minimal stylesheet parsing, matching and style resolution |
 | `tts_audiobook_tool/text_ops/epub_format_reapply.py` | Re-apply action: section pairing and attach |

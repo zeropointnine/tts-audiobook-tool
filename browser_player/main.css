@@ -809,8 +809,7 @@ html, body {
    separated from what precedes it by one line, like the blank line of the
    source text; after a space break (three or more line breaks, without a
    section divider), by two. Headings (<h2>, paragraphs whose text is all
-   heading-styled) are spaced like paragraphs; their look comes from the
-   .fmtHeading spans inside them. Next to images and dividers, margins
+   heading-styled) are spaced like paragraphs. Next to images and dividers, margins
    collapse, so the larger margin alone spaces them. `white-space: pre-wrap`
    (inherited from .textHolder) still keeps indentation, repeated spaces, and
    any line breaks left inside segment spans. The em values are fallbacks for
@@ -825,6 +824,23 @@ html, body {
 .textHolder > :is(p, h2).afterSpaceBreak {
     margin-top: 3.2em;
     margin-top: 2lh;
+}
+/* Headings: the block carries the whole look (the <h> fmt tag has no inline
+   style of its own). Their em and lh units are scaled by the larger font, so
+   the margins are divided by it to keep the gap above a heading the same as
+   above a paragraph. */
+.textHolder > h2 {
+    --heading-scale: 1.2;
+    font-size: calc(var(--heading-scale) * 1em);
+    font-weight: bold;
+}
+.textHolder > * + h2 {
+    margin-top: calc(1.6em / var(--heading-scale));
+    margin-top: calc(1lh / var(--heading-scale));
+}
+.textHolder > h2.afterSpaceBreak {
+    margin-top: calc(3.2em / var(--heading-scale));
+    margin-top: calc(2lh / var(--heading-scale));
 }
 /* Section divider: a small centered diamond flanked by hairlines that fade
    out toward the ends. The shape is an SVG mask filled with the theme's dim
@@ -953,9 +969,10 @@ html, body {
 .fmtUnderline {
     text-decoration: underline;
 }
-.fmtHeading {
-    font-weight: bold;
-    font-size: 1.2em;
+/* Bold inside a heading is absorbed by the heading's own weight, whatever
+   that weight is (no "extra-bold" state) */
+.textHolder > h2 .fmtBold {
+    font-weight: inherit;
 }
 
 .segmentGroup {

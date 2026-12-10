@@ -10,9 +10,10 @@ from tts_audiobook_tool.text_ops.epub_extractor import (
     EpubTextChapter,
 )
 from tts_audiobook_tool.text_ops.epub_format_reapply import pair_sections, reapply_epub_formatting
-from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups
+from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups, mark_title_heading
 from tts_audiobook_tool.text_ops.phrase_grouper import PhraseGrouper
 from tts_audiobook_tool.text_ops import text_format
+from tts_audiobook_tool.text_ops.text_format import StyledText
 
 
 def extract(html: str):
@@ -108,6 +109,57 @@ def test_import_epub_attaches_formatting_without_changing_text() -> None:
     ]
     for text, fmt in all_fmts(result.phrase_groups):
         assert fmt is None or text_format.is_valid_for(fmt, text)
+
+
+def test_mark_title_heading_requires_the_whole_opening_paragraph() -> None:
+    # A section's opening paragraph becomes a heading only when all of it is
+    # the section title (ignoring case and whitespace, including line breaks).
+    # Existing styles are kept; prose that merely starts with the
+    # title, or a later paragraph equal to it, is untouched.
+    def render(styled: StyledText | None) -> str | None:
+        return None if styled is None else text_format.render(styled.text, styled.masks)
+
+    bold = StyledText("Chapter 1:\nThe Road\n\nIt began.", [1] * 19 + [0] * 11)
+    assert render(mark_title_heading(bold.text, bold, "Chapter 1: The Road")) == (
+        "<h><b>Chapter 1:\nThe Road</b></h>\n\nIt began."
+    )
+
+    assert render(mark_title_heading("\nPROLOGUE\n\nText.", None, "Prologue")) == (
+        "\n<h>PROLOGUE</h>\n\nText."
+    )
+
+    for text, title in [
+        ("A boat beneath a sunny sky,\nLingering onward\n\nMore.", "A Boat Beneath a Sunny Sky"),
+        ("1\n\nText.", "1. Floating World"),
+        ("For Jennifer\n\nPrologue", "Prologue"),
+        ("Prologue\n\nText.", ""),
+    ]:
+        assert mark_title_heading(text, None, title) is None
+        assert mark_title_heading(text, bold, title) is bold
+
+
+def test_import_epub_marks_css_styled_title_paragraphs_as_headings() -> None:
+    # Headings styled as plain paragraphs (no h1-h6), as in many publisher
+    # EPUBs, get heading formatting when they match the section title.
+    chapters = [
+        ("Prologue", '<p class="P_Chapter_Header"><span>Prologue</span></p><p>It was cold.</p>'),
+        ("Chapter 1: The Road", "<p><b>Chapter 1:<br/>The Road</b></p><p>Prologue was over.</p>"),
+    ]
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = os.path.join(temp_dir, "book.epub")
+        write_epub(path, chapters)
+        result = EpubExtractor.import_epub(
+            epub_path=path, max_words=40,
+            segmentation_strategy=SegmentationStrategy.SENTENCE, language_code="en",
+        )
+
+    assert [fmt for _, fmt in all_fmts(result.phrase_groups)] == [
+        "<h>Prologue</h>\n\n",
+        None,
+        "<h><b>Chapter 1:</b></h>\n",
+        "<h><b>The Road</b></h>\n\n",
+        None,
+    ]
 
 
 def test_reapply_restores_formatting_without_touching_text_and_skips_edits() -> None:

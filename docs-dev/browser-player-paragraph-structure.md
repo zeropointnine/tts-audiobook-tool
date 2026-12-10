@@ -126,9 +126,11 @@ tokens:
 
 The data signals headings through display formatting: a leaf's optional `fmt` markup
 wraps heading text in `<h>` ([text-formatting-layer.md](text-formatting-layer.md)). The
-EPUB importer emits it for text in `h1`–`h6` only, with levels deliberately merged, so
-there is one heading type. In the player, `TextFormat.masksFor` gives each character a
-style mask; heading runs become `<span class="fmtHeading">` inside the segment span.
+EPUB importer emits it for text in `h1`–`h6` and for a section's opening paragraph
+when it equals the section title (eg a CSS-styled `<p>` chapter heading), with levels
+deliberately merged, so there is one heading type. In the player, `TextFormat.masksFor`
+gives each character a style mask. The heading flag has no inline look (no span), and
+only decides which paragraphs become headings.
 
 Heading formatting is character-level, not a block-level fact, so the layout decides
 per paragraph:
@@ -139,7 +141,9 @@ per paragraph:
   carry no heading style of their own, so visible separator text makes it `text`.
 - A paragraph's coverage combines its spans', visible text between entries (`text`)
   and images inside it (`text`). A paragraph with coverage `heading` is an `<h2>`;
-  anything partial stays a `<p>` with its inline heading spans, as before.
+  anything partial stays a `<p>`, where its heading text looks like ordinary text.
+  Import does not produce partial headings; editing one leaf of a multi-leaf heading
+  can (see [text-formatting-layer.md](text-formatting-layer.md#browser-player)).
 - A heading may span several leaves or groups (eg `Part ` + `Two`), as long as the
   paragraph holds nothing else visible.
 - The segment spans stay inside the heading unchanged, so highlighting, hover, clicks
@@ -152,12 +156,17 @@ their `<section>`. Using `<h1>` everywhere is valid HTML, but the nested-outline
 algorithm that would make it work was never implemented by browsers, so assistive
 technology would present every chapter heading at the book title's rank.
 
-**Look:** heading elements carry structure only. A shared reset in `main.css` sets
-`margin: 0`, `font-size: inherit` and `font-weight: inherit` on `h1, h2`, removing the
-browser defaults, so the `<h1>` header title keeps its `.bigTitleText` look, and book
-headings look exactly as before: their style comes from the `.fmtHeading` spans, and
-they are spaced like paragraphs. Restyling headings (centered, more space above) is
-now a matter of styling `.textHolder > h2`.
+**Look:** a shared reset in `main.css` sets `margin: 0`, `font-size: inherit` and
+`font-weight: inherit` on `h1, h2`, removing the browser defaults, so the `<h1>`
+header title keeps its `.bigTitleText` look. Book headings are then styled as blocks:
+`.textHolder > h2` is bold and `--heading-scale` (1.2) times the book text size.
+Because the whole block is scaled, line breaks and spaces between a heading's leaves
+match its text. Headings are spaced like paragraphs: their `em`/`lh` margins are
+divided by `--heading-scale`, so the gap above a heading equals the gap above a
+paragraph. Bold inside a heading is absorbed: `.fmtBold` spans keep their class (the
+DOM reflects `fmt`) but inherit the heading's weight, so there is no extra-bold state
+whatever weight headings use. Italic and underline still show. Further restyling (eg
+centering) belongs on `.textHolder > h2` too.
 
 ## Images
 

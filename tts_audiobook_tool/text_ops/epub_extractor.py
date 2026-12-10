@@ -22,7 +22,7 @@ from tts_audiobook_tool.text_ops.phrase_grouper import PhraseGrouper
 from tts_audiobook_tool.text_ops.heading_end_detector import recompute_heading_ends
 from tts_audiobook_tool.text_ops import epub_css
 from tts_audiobook_tool.text_ops.epub_css import EpubCssResolver, EpubStylesheets
-from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups
+from tts_audiobook_tool.text_ops.format_attach import attach_formatting_to_groups, mark_title_heading
 from tts_audiobook_tool.text_ops.text_format import StyledText
 
 if TYPE_CHECKING:
@@ -1098,6 +1098,11 @@ class EpubExtractor:
                 continue
             keep_flags.append(True)
         kept_chapters = EpubExtractor.keep_chapters_carrying_images(text_chapters, keep_flags)
+
+        # Headings styled as plain paragraphs are recognized by the section title
+        # (see docs-dev/text-formatting-layer.md)
+        for chapter in kept_chapters:
+            chapter.styled = mark_title_heading(chapter.text, chapter.styled, chapter.title)
 
         return EpubChapterExtraction(
             chapters=kept_chapters,
