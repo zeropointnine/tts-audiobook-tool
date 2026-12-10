@@ -60,6 +60,8 @@ function makeBook(textSegments) {
     return bookText;
 }
 const leaf = (text, fmt = null) => ({ text, fmt, time_start: 0, time_end: 1, playable: true });
+/** Serializes the token stream an entry emits (text between entries, and spans). */
+const renderTokens = (tokens) => tokens.map((token) => (token.type === "text" ? token.text : render(token.node))).join("");
 
 test("parses markup into text and per-character masks", () => {
     assert.deepEqual(
@@ -80,20 +82,20 @@ test("rejects malformed markup and markup that does not match the leaf text", ()
 
 test("renders styled runs inside the segment span", () => {
     const bookText = makeBook([leaf("\nIt was very cold. ", "\nIt was <i>very <b>cold</b></i>. ")]);
-    const block = new FakeNode("pre");
+    const tokens = [];
 
-    bookText._appendFlatSegment(block, 0, false);
+    bookText._appendFlatSegment(tokens, 0, false);
 
-    assert.equal(render(block), "\n[seg:It was [fmtItalic:very ][fmtBold fmtItalic:cold].] ");
+    assert.equal(renderTokens(tokens), "\n[seg:It was [fmtItalic:very ][fmtBold fmtItalic:cold].] ");
 });
 
 test("falls back to plain text for invalid formatting", () => {
     const bookText = makeBook([leaf("It was warm.", "It was <i>cold</i>.")]);
-    const block = new FakeNode("pre");
+    const tokens = [];
 
-    bookText._appendFlatSegment(block, 0, false);
+    bookText._appendFlatSegment(tokens, 0, false);
 
-    assert.equal(render(block), "[seg:It was warm.]");
+    assert.equal(renderTokens(tokens), "[seg:It was warm.]");
 });
 
 test("whitespace between grouped leaves continues shared styles", () => {
@@ -103,12 +105,12 @@ test("whitespace between grouped leaves continues shared styles", () => {
         leaf("She was very, ", "She was <u>very,</u> "),
         leaf("very cold.", "<u>very</u> cold."),
     ]);
-    const block = new FakeNode("pre");
+    const tokens = [];
 
-    bookText._appendSegmentGroup(block, { groupIndex: 0, startIndex: 0, endIndex: 2, leafCount: 2 }, false);
+    bookText._appendSegmentGroup(tokens, { groupIndex: 0, startIndex: 0, endIndex: 2, leafCount: 2 }, false);
 
     assert.equal(
-        render(block),
+        renderTokens(tokens),
         "[segmentGroup hasAudio:[seg:She was [fmtUnderline:very,]][fmtUnderline: ][seg:[fmtUnderline:very] cold.]]",
     );
 });

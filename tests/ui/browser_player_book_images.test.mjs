@@ -68,7 +68,10 @@ const fakeDocument = {
     createDocumentFragment: () => Object.assign(new FakeNode("#fragment"), { isFragment: true }),
 };
 
-/** Serializes the fake tree compactly: <leaf>, {group}, [img:id], and br/hr markers. */
+/**
+ * Serializes the fake tree compactly: <leaf>, {group}, [img:id], br/hr
+ * markers, and ¶ starting a paragraph (¶+ for one after a space break).
+ */
 function render(node) {
     if (node.text !== undefined) {
         return node.text;
@@ -80,6 +83,9 @@ function render(node) {
         return `<${node.tagName.toLowerCase()}>`;
     }
     const inner = node.children.length > 0 ? node.children.map(render).join("") : node.textContent;
+    if (node.tagName === "P") {
+        return `${node.className === "afterSpaceBreak" ? "¶+" : "¶"}${inner}`;
+    }
     if (node.className.startsWith("textSegment")) {
         return `<${inner}>`;
     }
@@ -87,6 +93,16 @@ function render(node) {
         return `{${inner}}`;
     }
     return inner;
+}
+
+/** Renders each section block as the list of its children (paragraphs, images, dividers). */
+const renderSections = (bookText) => bookText.textHolder.children.map((section) => section.children.map(render));
+
+/** Lays out `leaves` (one section, no groups) and renders it. */
+function layout(leaves, { dividers = false, images = [] } = {}) {
+    const bookText = makeBook();
+    bookText.init(leaves, dividers, [], [], images);
+    return renderSections(bookText)[0];
 }
 
 const objectUrls = { created: [], revoked: [] };
@@ -174,9 +190,9 @@ test("image anchors resolve to top-level entries", () => {
 
 // End-to-end placement: "before" images precede their entry, "after" images
 // follow the trailing text but precede the section divider, and each image
-// renders in the text block of its own section. Line breaks next to an image
-// are dropped (its CSS margin spaces it). Span indexing is unaffected by the
-// inserted images.
+// renders in the text block of its own section. Images at paragraph
+// boundaries sit between paragraphs; E, with no line break around it, stays
+// inside its paragraph. Span indexing is unaffected by the inserted images.
 test("populateText places images between entries and before section dividers", () => {
     const bookText = makeBook();
     bookText.init(
@@ -200,11 +216,11 @@ test("populateText places images between entries and before section dividers", (
         ],
     );
 
-    const blocks = bookText.textHolder.children.map(render);
-    assert.deepEqual(blocks, [
-        "[img:A]<Intro.>[img:B]{<Para one,> <para two.>}[img:C]<hr>",
-        "[img:D]<Next.>[img:E]  <Indented.> [img:F]",
+    assert.deepEqual(plain(renderSections(bookText)), [
+        ["[img:A]", "¶<Intro.>", "[img:B]", "¶{<Para one,> <para two.>}", "[img:C]", "<hr>"],
+        ["[img:D]", "¶<Next.>[img:E]  <Indented.> ", "[img:F]"],
     ]);
+    assert.deepEqual(plain(bookText.textHolder.children.map((section) => section.tagName)), ["SECTION", "SECTION"]);
     assert.deepEqual(plain(bookText.spans.map((span) => Number(span.dataset.segmentIndex))), [0, 1, 2, 3, 4]);
     assert.equal(bookText.imageHolders.length, 6);
     // Small images can fill the text width; max-width still caps their height.
@@ -220,51 +236,90 @@ test("populateText places images between entries and before section dividers", (
 // between the line breaks and the indentation, so the paragraph after the
 // image keeps its indent (eg Japanese text's U+3000 ideographic space).
 test("before images keep the entry's indentation on its text", () => {
-    const bookText = makeBook();
-    bookText.init(
-        [leaf("One.\n\n"), leaf("\n\n\u3000Two.")],
-        false,
-        [],
-        [],
-        [image("A", 1, "before")],
+    assert.deepEqual(
+        plain(layout([leaf("One.\n\n"), leaf("\n\n\u3000Two.")], { images: [image("A", 1, "before")] })),
+        ["¶<One.>", "[img:A]", "¶\u3000<Two.>"],
     );
-
-    assert.deepEqual(bookText.textHolder.children.map(render), ["<One.>[img:A]\u3000<Two.>"]);
 });
 
-// Spacing around an image is symmetric: the blank lines a paragraph ends with
-// (eg three line breaks from an EPUB <figure>) are dropped on both sides of
-// "after" images, so only the image's margin separates it from the text.
-// Text without adjacent images keeps its line breaks.
-test("line breaks next to images are dropped on both sides", () => {
-    const bookText = makeBook();
-    bookText.init(
-        [leaf("Tangles.\n\n\n"), leaf("\n\nOh, cried Alice."), leaf("Then.\n\n"), leaf("End.")],
-        false,
-        [],
-        [],
-        [image("A", 0, "after"), image("B", 1, "after"), image("C", 1, "after")],
+// The line breaks around an image decide its place before they are dropped:
+// at a paragraph boundary (two or more) it sits between paragraphs, and only
+// its CSS margin spaces it, however many blank lines the text had there.
+// Without one, the images stay inside the paragraph, which continues after them.
+test("images go between paragraphs only at paragraph boundaries", () => {
+    assert.deepEqual(
+        plain(layout(
+            [leaf("Tangles.\n\n\n"), leaf("\n\nOh, cried Alice."), leaf("Then.\n\n"), leaf("End.")],
+            { images: [image("A", 0, "after"), image("B", 1, "after"), image("C", 1, "after")] },
+        )),
+        ["¶<Tangles.>", "[img:A]", "¶<Oh, cried Alice.>[img:B][img:C]<Then.>", "¶<End.>"],
     );
-
-    assert.deepEqual(bookText.textHolder.children.map(render), [
-        "<Tangles.>[img:A]<Oh, cried Alice.>[img:B][img:C]<Then.>\n\n<End.>",
-    ]);
+    // A single line break is not a paragraph boundary; it is dropped next to the image
+    assert.deepEqual(
+        plain(layout([leaf("Line one,\n"), leaf("line two.")], { images: [image("A", 0, "after")] })),
+        ["¶<Line one,>[img:A]<line two.>"],
+    );
 });
 
-// A section divider spaces itself with a blank line on each side of the rule
-// (<br>&nbsp; above, <br> below), assuming text there. Next to an image, the
-// image's margin is that spacing, so the divider leaves out its own on that
-// side instead of adding empty lines to the margin.
-test("section dividers next to images leave the spacing to the image", () => {
-    const render1 = (leaves, images) => {
-        const bookText = makeBook();
-        bookText.init(leaves, true, [], [], images);
-        return bookText.textHolder.children.map(render);
-    };
+// A section divider is a block between paragraphs; images next to it are its
+// siblings, on the side of the entry they belong to.
+test("section dividers sit between paragraphs and images", () => {
+    const leaves = [leaf("One.\n\n\n"), leaf("Two.")];
 
-    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], []), ["<One.><br>\u00a0<hr><br><Two.>"]);
-    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("A", 0, "after")]), ["<One.>[img:A]<hr><br><Two.>"]);
-    assert.deepEqual(render1([leaf("One.\n\n\n"), leaf("Two.")], [image("B", 1, "before")]), ["<One.><br>\u00a0<hr>[img:B]<Two.>"]);
+    assert.deepEqual(plain(layout(leaves, { dividers: true })), ["¶<One.>", "<hr>", "¶<Two.>"]);
+    assert.deepEqual(
+        plain(layout(leaves, { dividers: true, images: [image("A", 0, "after")] })),
+        ["¶<One.>", "[img:A]", "<hr>", "¶<Two.>"],
+    );
+    assert.deepEqual(
+        plain(layout(leaves, { dividers: true, images: [image("B", 1, "before")] })),
+        ["¶<One.>", "<hr>", "[img:B]", "¶<Two.>"],
+    );
+});
+
+// Paragraph structure comes from the text between entries: two line breaks
+// end a paragraph, one is a <br> inside it, and three or more (with no
+// divider) mark the next paragraph as following a space break.
+test("line breaks between entries become paragraphs and line breaks", () => {
+    assert.deepEqual(
+        plain(layout([leaf("Line one,\n"), leaf("line two.\n\n"), leaf("Next.\n\n\n"), leaf("After break.")])),
+        ["¶<Line one,><br><line two.>", "¶<Next.>", "¶+<After break.>"],
+    );
+    // Line breaks split across two entries' whitespace add up
+    assert.deepEqual(plain(layout([leaf("One.\n"), leaf("\nTwo.")])), ["¶<One.>", "¶<Two.>"]);
+    // Trailing line breaks at the end of a section add nothing
+    assert.deepEqual(plain(layout([leaf("One.\n")])), ["¶<One.>"]);
+    // Leading line breaks at the start of a section add nothing
+    assert.deepEqual(plain(layout([leaf("\n\nOne.")])), ["¶<One.>"]);
+});
+
+// Ornament text between entries (a trailing ornamental line, without section
+// dividers) becomes a paragraph of its own; with dividers it is the <hr>.
+test("ornament text between entries is its own paragraph", () => {
+    const leaves = [leaf("He stared.\n\n* * *\n\n"), leaf("Later.")];
+
+    assert.deepEqual(plain(layout(leaves)), ["¶<He stared.>", "¶* * *", "¶<Later.>"]);
+    assert.deepEqual(plain(layout(leaves, { dividers: true })), ["¶<He stared.>", "<hr>", "¶<Later.>"]);
+});
+
+// Line breaks inside a segment span are not structural: the span stays in one
+// paragraph and white-space: pre-wrap renders them. A leading ornament merged
+// into a leaf is the known producer case.
+test("a span containing a paragraph break stays in one paragraph", () => {
+    assert.deepEqual(
+        plain(layout([leaf("One.\n\n"), leaf("* * *\n\nIt began here. "), leaf("Then.")])),
+        ["¶<One.>", "¶<* * *\n\nIt began here. ><Then.>"],
+    );
+});
+
+// An empty segment span is invisible: it joins the preceding paragraph rather
+// than creating an empty one, but it stays in the DOM for indexing.
+test("empty segments do not create paragraphs", () => {
+    const bookText = makeBook();
+    bookText.init([leaf("One.\n\n"), leaf(""), leaf("Two.")], false, [], [], []);
+
+    assert.deepEqual(plain(renderSections(bookText)), [["¶<One.><>", "¶<Two.>"]]);
+    assert.equal(bookText.spans.length, 3);
 });
 
 // A section whose first or last node is an image is flagged so main.css can

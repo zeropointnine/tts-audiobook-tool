@@ -7,6 +7,15 @@ observations as they come up.
 
 ---
 
+## 2026-12-09: Book text as paragraphs instead of `<pre>`
+
+Each section is now a `<section class="textHolder">` of `<p>`, `<hr>` and image
+siblings, inferred from the line breaks between entries; the rendering is
+unchanged. Design, rules and limitations:
+[browser-player-paragraph-structure.md](browser-player-paragraph-structure.md).
+
+---
+
 ## 2026-12-09: Local-file media errors — per-code messages, single alert
 
 `App.onAudioError` used to report every local-file media error as "File

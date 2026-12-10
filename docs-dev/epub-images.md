@@ -539,30 +539,28 @@ is sufficient; no dedicated user-facing message or full-download fallback is pla
 
 ### Rendering
 
+Book text is laid out as paragraphs, dividers and images; see
+[browser-player-paragraph-structure.md](browser-player-paragraph-structure.md#images)
+for placement and spacing details.
+
 - `BookText._populateText` (`book-text.js`) emits "before" images ahead of the top-level
   entry starting at `leaf_index` and "after" images after the entry ending there. Like
-  the section divider (`_appendTrailingText`), images go between top-level entries,
-  never inside a `segmentGroup` span.
+  the section divider (`_appendTrailing`), images go between top-level entries, never
+  inside a `segmentGroup` span.
 - "after" images come after the leaf's trailing text and before the section-break
   divider, since they belong to the section the divider closes.
-- **Spacing:** the line breaks on both sides of an image are dropped, and the image's
-  CSS margin alone spaces it: one line above and below (`1lh`, falling back to the
-  `1.6em` line height), the same as the blank line between paragraphs. Without this, the
-  paragraph breaks before an image rendered as blank lines above it while the next
-  paragraph sat flush against it. `_appendTrailingText` trims trailing breaks before
-  the entry's "after" images and before the next entry's "before" images (looked up by
-  the next entry's index); `_appendLeadingText` trims leading breaks after images. Only
-  line breaks go: the indentation after the last one stays with the text. Margins of
-  adjacent images collapse. Text without an adjacent image keeps its line breaks.
+- **Placement:** an image at a paragraph boundary is a sibling between paragraphs; an
+  image with no paragraph break around it stays inside its paragraph.
+- **Spacing:** the line breaks on both sides of an image are dropped (after they have
+  decided its placement), and the image's CSS margin alone spaces it: one line above
+  and below (`1lh`, falling back to the `1.6em` line height), the same as the blank
+  line between paragraphs. Only line breaks go: the indentation after the last one
+  stays with the text. Paragraph and image margins collapse, so the larger alone
+  applies; margins of adjacent images collapse too.
 - **Section dividers next to images:** a divider (three or more line breaks, in files
   with break audio) still renders after "after" images, since a space break there may
-  be real. Its markup, `<br>&nbsp;<hr><br>`, spaces it for text on both sides: the
-  first `<br>` ends the text's line, the `&nbsp;` line is the blank line above the
-  rule, and the last `<br>` is the blank line below it. Next to an image there is no
-  text line to end, so those parts would add empty lines to the image's margin (about
-  three lines between image and rule). The divider leaves out `<br>&nbsp;` after
-  "after" images and the last `<br>` before the next entry's "before" images, so the
-  image's margin is the one line of spacing on that side.
+  be real. The `<hr>` is a sibling of the images, and collapsing margins keep the
+  spacing between image and rule to the image's one line.
 - Images fill the available text width, upscaling if needed, unless doing so would
   exceed `100vh`. In that case they render narrower and stay centered, preserving
   their aspect ratio without letterboxing. Space is reserved before lazy loading
@@ -710,7 +708,7 @@ sections' blocks in the player.
   `"between_sections": true`. Older players ignore the flag and show the image at the
   start of that section's block, as now, so the overlay stays backward compatible
   under the v5 forward-compatibility rule.
-- **Player:** `book-text.js` renders flagged images between the `<pre>` blocks, and
+- **Player:** `book-text.js` renders flagged images between the section blocks, and
   section navigation can still reveal them when jumping to the following section.
 - **Other touch points:** re-apply, the text editor (deleting a section's groups, or
   the section, needs a rule for its between-section images), project transfer and the

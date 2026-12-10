@@ -358,7 +358,7 @@ class BookText {
      * First image placeholder in the span's section text block, if it precedes the span.
      */
     _getLeadingSectionImage(span) {
-        const textBlock = span.closest("pre.textHolder");
+        const textBlock = span.closest(".textHolder");
         const imageHolder = textBlock ? textBlock.querySelector(".bookImage") : null;
         if (!imageHolder) {
             return null;
@@ -501,6 +501,13 @@ class BookText {
 
     /**
      * Build DOM from normalized flat leaves and nested-entry group ranges.
+     *
+     * Each display section becomes a <section class="textHolder"> holding
+     * paragraphs (<p>), section dividers (<hr>) and image holders. Entries are
+     * first emitted as a flat token stream (_appendFlatSegment,
+     * _appendSegmentGroup), which _layoutSection then lays out into paragraphs.
+     * See docs-dev/browser-player-paragraph-structure.md
+     *
      * @param {boolean} addSectionDividers - Whether to add section break markers
      * @param {Array} sections - Section ranges over the flat leaf sequence
      * @private
@@ -520,23 +527,23 @@ class BookText {
 
         const fragment = document.createDocumentFragment();
         for (const [sectionIndex, section] of sectionRanges.entries()) {
-            const textBlock = document.createElement("pre");
-            textBlock.className = "textHolder";
-            textBlock.dataset.sectionIndex = sectionIndex;
-            // Set right after "after" images (see _appendTrailingText)
-            this._followsImages = false;
-
+            const tokens = [];
             let i = section.startIndex;
             while (i < section.endIndex) {
                 const group = groupsByStartIndex.get(i);
                 if (group && group.endIndex <= section.endIndex) {
-                    this._appendSegmentGroup(textBlock, group, addSectionDividers);
+                    this._appendSegmentGroup(tokens, group, addSectionDividers);
                     i = group.endIndex;
                 } else {
-                    this._appendFlatSegment(textBlock, i, addSectionDividers);
+                    this._appendFlatSegment(tokens, i, addSectionDividers);
                     i += 1;
                 }
             }
+
+            const textBlock = document.createElement("section");
+            textBlock.className = "textHolder";
+            textBlock.dataset.sectionIndex = sectionIndex;
+            BookText._layoutSection(textBlock, tokens);
 
             // An image at a section's edge gets reduced padding there (main.css)
             if (BookText._isImageHolder(textBlock.firstChild)) {
@@ -558,13 +565,21 @@ class BookText {
         this._observeImages();
     }
 
-    _appendFlatSegment(textBlock, index, addSectionDividers) {
+    /**
+     * Emits a flat leaf as tokens: its "before" images, leading text, segment
+     * span, trailing text (or section divider) and "after" images.
+     */
+    _appendFlatSegment(tokens, index, addSectionDividers) {
         const anchor = this._getImageAnchor(index);
         const split = BookText._splitTextSegment(this.textSegments[index].text);
-        this._appendLeadingText(textBlock, split.before, anchor ? anchor.before : null);
+        this._appendLeading(tokens, split.before, anchor ? anchor.before : null);
         const contentMasks = this._getContentMasks(index, split);
-        textBlock.appendChild(this._makeSegmentSpan(index, split.content, contentMasks));
-        this._appendTrailingText(textBlock, split.after, addSectionDividers, anchor ? anchor.after : null, index + 1);
+        tokens.push({
+            type: "inline",
+            node: this._makeSegmentSpan(index, split.content, contentMasks),
+            empty: !split.content,
+        });
+        this._appendTrailing(tokens, split.after, addSectionDividers, anchor ? anchor.after : null);
     }
 
     /**
@@ -581,7 +596,11 @@ class BookText {
         return masks.slice(offset, offset + split.content.length);
     }
 
-    _appendSegmentGroup(textBlock, group, addSectionDividers) {
+    /**
+     * Emits a nested group as tokens, like _appendFlatSegment, with all child
+     * leaves and the separators between them inside one inline group span.
+     */
+    _appendSegmentGroup(tokens, group, addSectionDividers) {
         const firstIndex = group.startIndex;
         const lastIndex = group.endIndex - 1;
         const splits = [];
@@ -616,7 +635,7 @@ class BookText {
         // inline group. All separators between child leaves remain inside and
         // receive group tint.
         const anchor = this._getImageAnchor(firstIndex);
-        this._appendLeadingText(textBlock, splits[0].before, anchor ? anchor.before : null);
+        this._appendLeading(tokens, splits[0].before, anchor ? anchor.before : null);
 
         const groupSpan = document.createElement("span");
         const groupHasAudio = this.textSegments
@@ -639,15 +658,16 @@ class BookText {
             this.segmentGroupSpans[i] = groupSpan;
 
             if (i < lastIndex) {
-                // Section-divider markup is block content and must not be put
+                // Block content (dividers, paragraph breaks) must not be put
                 // inside an inline group. Valid producer data does not place a
-                // structural divider between children of one generated phrase.
+                // structural break between children of one generated phrase;
+                // if it does, the break stays inside the group's paragraph.
                 appendSeparator(groupSpan, split.after, bridgeMask(offset));
             }
         }
 
-        textBlock.appendChild(groupSpan);
-        this._appendTrailingText(textBlock, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null, group.endIndex);
+        tokens.push({ type: "inline", node: groupSpan, empty: false });
+        this._appendTrailing(tokens, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
     }
 
     /**
@@ -674,75 +694,225 @@ class BookText {
         }
     }
 
-    /**
-     * Leading whitespace of a top-level entry, plus its "before" images.
-     *
-     * Images replace the line breaks around them: the image's own margin
-     * (.bookImage in main.css) sets the spacing, so it is the same above and
-     * below regardless of how many blank lines the text has there. Inline
-     * whitespace after the last line break (eg indentation) stays with the
-     * entry's text.
-     */
-    _appendLeadingText(parent, text, images = null) {
-        const leading = this._followsImages ? BookText._trimLeadingBreaks(text) : (text || "");
-        this._followsImages = false;
-        if (!images || images.length === 0) {
-            this._appendText(parent, leading);
-            return;
+    /** A top-level entry's "before" images, then its leading text. */
+    _appendLeading(tokens, text, images = null) {
+        this._appendImages(tokens, images);
+        if (text) {
+            tokens.push({ type: "text", text });
         }
-        this._appendImages(parent, images);
-        this._appendText(parent, BookText._trimLeadingBreaks(leading));
     }
 
     /**
-     * Trailing whitespace of a top-level entry, plus its "after" images. Images
-     * go before a section-break divider, since they belong to the section the
-     * divider closes.
-     *
-     * Line breaks next to images are dropped (see _appendLeadingText): before
-     * this entry's "after" images, before the next entry's "before" images
-     * (the entry starting at `nextIndex`), and after "after" images, at the
-     * start of the next entry's leading whitespace.
+     * A top-level entry's trailing text, then its "after" images. Trailing
+     * text with three or more line breaks becomes a section divider instead
+     * when dividers are enabled. Images go before the divider, since they
+     * belong to the section the divider closes.
      */
-    _appendTrailingText(parent, text, addSectionDividers, images = null, nextIndex = -1) {
-        const hasImages = Array.isArray(images) && images.length > 0;
-        const nextAnchor = this._getImageAnchor(nextIndex);
-        const nextHasImages = Boolean(nextAnchor && nextAnchor.before.length > 0);
-        const numLfs = (text || "").split('\n').length - 1;
-        if (!addSectionDividers || numLfs < 3) {
-            this._appendText(parent, hasImages || nextHasImages ? BookText._trimTrailingBreaks(text) : text);
-            if (hasImages) {
-                this._appendImages(parent, images);
-                this._followsImages = true;
+    _appendTrailing(tokens, text, addSectionDividers, images = null) {
+        const isDivider = addSectionDividers && BookText._countLineBreaks(text) >= 3;
+        if (text && !isDivider) {
+            tokens.push({ type: "text", text });
+        }
+        this._appendImages(tokens, images);
+        if (isDivider) {
+            tokens.push({ type: "divider" });
+        }
+    }
+
+    // ========================================
+    // Paragraph layout
+    // ========================================
+
+    /**
+     * Lays out a section's token stream into `section`: paragraphs (<p>),
+     * section dividers (<hr>) and image holders.
+     *
+     * Tokens: {type: "text", text} for text between entries (whitespace, or
+     * ornament text), {type: "inline", node, empty} for a segment or group
+     * span, {type: "image", node} and {type: "divider"}.
+     *
+     * Only text between entries is structural. In it, two or more line breaks
+     * end a paragraph, one becomes <br>, and three or more also mark the next
+     * paragraph as following a space break. Line breaks inside a span (eg a
+     * leaf with a merged ornament) are left to `white-space: pre-wrap`, so such
+     * a span stays in one paragraph. Empty paragraphs are never created.
+     */
+    static _layoutSection(section, tokens) {
+        const items = BookText._prepareLayoutTokens(tokens);
+
+        let paragraph = null;
+        let pendingBreaks = 0; // line breaks since the last paragraph closed
+        let pendingLineBreak = false; // a single line break inside the open paragraph
+        let pendingIndent = ""; // whitespace before the next line's first content
+
+        // The open paragraph, ready for content (flushes pending state)
+        const contentTarget = () => {
+            if (!paragraph) {
+                paragraph = document.createElement("p");
+                if (pendingBreaks >= 3 && BookText._isParagraph(section.lastChild)) {
+                    paragraph.className = "afterSpaceBreak";
+                }
+                section.appendChild(paragraph);
+            } else if (pendingLineBreak) {
+                paragraph.appendChild(document.createElement("br"));
             }
-            return;
-        }
+            if (pendingIndent) {
+                paragraph.appendChild(document.createTextNode(pendingIndent));
+            }
+            pendingBreaks = 0;
+            pendingLineBreak = false;
+            pendingIndent = "";
+            return paragraph;
+        };
+        const closeParagraph = (lineBreaks) => {
+            paragraph = null;
+            pendingLineBreak = false;
+            pendingIndent = "";
+            pendingBreaks = lineBreaks;
+        };
+        const appendBlock = (node) => {
+            closeParagraph(0);
+            section.appendChild(node);
+        };
 
-        // Section divider. Its spacing assumes text on both sides: the <br>
-        // ends the text's line, the &nbsp; line is the blank line above the
-        // rule, and the trailing <br> makes the blank line below it. Next to an
-        // image, the image's margin is that spacing, so those parts are left
-        // out; otherwise they would add empty lines to the margin.
-        if (hasImages) {
-            this._appendImages(parent, images);
-        } else {
-            parent.appendChild(document.createElement("br"));
-            parent.appendChild(document.createTextNode("\u00a0"));
-        }
-        parent.appendChild(document.createElement("hr"));
-        if (!nextHasImages) {
-            parent.appendChild(document.createElement("br"));
+        for (const item of items) {
+            if (item.type === "inline") {
+                // An empty span is invisible; keep it out of paragraphs of its own
+                if (item.empty && !paragraph && BookText._isParagraph(section.lastChild)) {
+                    section.lastChild.appendChild(item.node);
+                } else {
+                    contentTarget().appendChild(item.node);
+                }
+            } else if (item.type === "image") {
+                if (item.inline && paragraph) {
+                    paragraph.appendChild(item.node);
+                } else {
+                    appendBlock(item.node);
+                }
+            } else if (item.type === "divider") {
+                appendBlock(document.createElement("hr"));
+            } else {
+                // Text: alternating content and line-break runs (horizontal
+                // whitespace between line breaks is dropped; after the last one
+                // it is the next line's indentation)
+                const parts = item.text.split(/(\n(?:[^\S\n]*\n)*)/);
+                for (const [k, part] of parts.entries()) {
+                    if (k % 2 === 1) {
+                        const lineBreaks = BookText._countLineBreaks(part);
+                        if (!paragraph) {
+                            pendingBreaks += lineBreaks;
+                            pendingIndent = "";
+                        } else if (lineBreaks + (pendingLineBreak ? 1 : 0) >= 2) {
+                            closeParagraph(lineBreaks + (pendingLineBreak ? 1 : 0));
+                        } else {
+                            pendingLineBreak = true;
+                            pendingIndent = "";
+                        }
+                    } else if (/\S/.test(part)) {
+                        contentTarget().appendChild(document.createTextNode(part));
+                    } else if (part) {
+                        if (paragraph && !pendingLineBreak) {
+                            paragraph.appendChild(document.createTextNode(part));
+                        } else {
+                            pendingIndent += part;
+                        }
+                    }
+                }
+            }
         }
     }
 
-    /** Text without the whitespace from its first trailing line break on. */
-    static _trimTrailingBreaks(text) {
-        return (text || "").replace(/\n\s*$/, "");
+    /**
+     * Copies the tokens for layout: merges adjacent text, normalizes line
+     * endings, and resolves the text around each run of images.
+     *
+     * The line breaks next to images are dropped, so the image's CSS margin
+     * alone spaces it. Whitespace after the last line break (indentation) stays
+     * with the text. Before dropping them, the line breaks decide where the
+     * images go: two or more (a paragraph boundary) put them between
+     * paragraphs; fewer put them inside the paragraph, provided paragraph
+     * content follows (the layout also requires content before them).
+     */
+    static _prepareLayoutTokens(tokens) {
+        const items = [];
+        for (const token of tokens) {
+            if (token.type === "text") {
+                const text = token.text.replace(/\r\n?/g, "\n");
+                const last = items.at(-1);
+                if (last && last.type === "text") {
+                    last.text += text;
+                } else {
+                    items.push({ type: "text", text });
+                }
+            } else {
+                items.push({ ...token });
+            }
+        }
+
+        let start = 0;
+        while (start < items.length) {
+            if (items[start].type !== "image") {
+                start += 1;
+                continue;
+            }
+            let end = start;
+            while (end < items.length && items[end].type === "image") {
+                end += 1;
+            }
+
+            let lineBreaks = 0;
+            const before = items[start - 1];
+            if (before && before.type === "text") {
+                const match = before.text.match(/\n\s*$/);
+                if (match) {
+                    lineBreaks += BookText._countLineBreaks(match[0]);
+                    before.text = before.text.slice(0, match.index);
+                }
+            }
+            const after = items[end];
+            if (after && after.type === "text") {
+                const match = after.text.match(/^\s*\n/);
+                if (match) {
+                    lineBreaks += BookText._countLineBreaks(match[0]);
+                    after.text = after.text.slice(match[0].length);
+                }
+            }
+
+            const inline = lineBreaks < 2 && BookText._hasParagraphContentAt(items, end);
+            for (let i = start; i < end; i++) {
+                items[i].inline = inline;
+            }
+            start = end;
+        }
+        return items;
     }
 
-    /** Text without its leading whitespace up to and including the last line break in it. */
-    static _trimLeadingBreaks(text) {
-        return (text || "").replace(/^\s*\n/, "");
+    /** Whether paragraph content (a span or visible text) starts at items[index], past any blank text. */
+    static _hasParagraphContentAt(items, index) {
+        for (let i = index; i < items.length; i++) {
+            const item = items[i];
+            if (item.type === "inline") {
+                return true;
+            }
+            if (item.type !== "text") {
+                return false;
+            }
+            if (/\S/.test(item.text)) {
+                return true;
+            }
+            if (item.text.includes("\n")) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    static _countLineBreaks(text) {
+        return (text || "").split("\n").length - 1;
+    }
+
+    static _isParagraph(node) {
+        return Boolean(node && node.tagName === "P");
     }
 
     /** Whether the DOM node (element or text node, or null) is an image holder. */
@@ -754,9 +924,9 @@ class BookText {
         return this.imageAnchors ? this.imageAnchors.get(entryStartIndex) : undefined;
     }
 
-    _appendImages(parent, images) {
-        for (const image of images) {
-            parent.appendChild(this._makeImageHolder(image));
+    _appendImages(tokens, images) {
+        for (const image of images || []) {
+            tokens.push({ type: "image", node: this._makeImageHolder(image) });
         }
     }
 
@@ -837,7 +1007,7 @@ class BookText {
             return [{ startIndex: 0, endIndex: this.textSegments.length }];
         }
 
-        // One inline group cannot span sibling <pre> text blocks. Producer data
+        // One inline group cannot span sibling section blocks. Producer data
         // aligns these boundaries, but malformed/third-party metadata should
         // still preserve group rendering by falling back to one text block.
         const sectionBoundaries = ranges.slice(0, -1).map((range) => range.endIndex);

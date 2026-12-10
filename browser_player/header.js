@@ -179,9 +179,9 @@ class Header {
         s += "The host must support HTTP byte-range requests. New M4B and M4A exports load EPUB illustrations separately from text and audio. Older exports and FLAC files with many images may take longer to open.\n\n";
         s += "CORS info:\n\n";
         s += `When hosting audio files to be used by the player, remember to set "Access-Control-Allow-Origin" appropriately.\n\n`;
-        s += `For example:\n`;
-        s += `Access-Control-Allow-Origin: https://zeropointnine.github.io, http://192.168.1.2:8000\n`;
-        s += `or: \n`;
+        s += `Examples:\n`;
+        s += `Access-Control-Allow-Origin: https://zeropointnine.github.io\n`;
+        s += `Access-Control-Allow-Origin: http://192.168.1.2:8000\n`;
         s += `Access-Control-Allow-Origin: *`;
         alert(s);
     }

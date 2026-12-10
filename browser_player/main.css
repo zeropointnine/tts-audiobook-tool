@@ -215,15 +215,12 @@ html, body {
     }
 }
 
-/* Loaded state: the prompt is hidden (visibility, so the header layout
-   keeps its space) with an explicit, compact vertical footprint - 18px
-   total (line box only, no margins), at both breakpoints. Driven entirely
-   by the data-book-loaded root attribute. */
 [data-book-loaded] #loadPrompt {
-    visibility: hidden;
-    margin-top: 0;
-    margin-bottom: 0;
-    line-height: 18px;
+    display: none;
+}
+
+[data-book-loaded] #headerTitle {
+    margin-bottom: 18px;
 }
 
 .loadButtonsLine {
@@ -799,6 +796,57 @@ html, body {
     --holder-pad-bottom: var(--holder-pad-x);
 }
 
+/* Paragraphs (book-text.js _layoutSection). A paragraph is separated from
+   what precedes it by one line, like the blank line of the source text; after
+   a space break (three or more line breaks, without a section divider), by
+   two. Next to images and dividers, margins collapse, so the larger margin
+   alone spaces them. `white-space: pre-wrap` (inherited from .textHolder)
+   still keeps indentation, repeated spaces, and any line breaks left inside
+   segment spans. The em values are fallbacks for browsers without lh. */
+.textHolder > p {
+    margin: 0;
+}
+.textHolder > * + p {
+    margin-top: 1.6em;
+    margin-top: 1lh;
+}
+.textHolder > p.afterSpaceBreak {
+    margin-top: 3.2em;
+    margin-top: 2lh;
+}
+/* Section divider: a small centered diamond flanked by hairlines that fade
+   out toward the ends. The shape is an SVG mask filled with the theme's dim
+   text color (the drawing is 18:1, the diamond its full height). Its spacing
+   is that of the former thin rule: a blank line plus a half-em on each side of
+   the rule's line. The drawing is centered on that line: each margin gives
+   back half its height, so the net gap between the texts is unchanged. */
+.textHolder > hr {
+    --divider-size: 0.5em; /* height of the drawing (the diamond) */
+    width: min(calc(var(--divider-size) * 18), 100%);
+    height: var(--divider-size);
+    border: 0;
+    background-color: var(--color-text-dim);
+    -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 10'><defs><linearGradient id='l'><stop offset='0' stop-opacity='0'/><stop offset='1'/></linearGradient><linearGradient id='r'><stop offset='0'/><stop offset='1' stop-opacity='0'/></linearGradient></defs><rect x='0' y='4.5' width='76' height='1' fill='url(%23l)'/><path d='M90 0L95 5L90 10L85 5Z'/><rect x='104' y='4.5' width='76' height='1' fill='url(%23r)'/></svg>");
+    mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 10'><defs><linearGradient id='l'><stop offset='0' stop-opacity='0'/><stop offset='1'/></linearGradient><linearGradient id='r'><stop offset='0'/><stop offset='1' stop-opacity='0'/></linearGradient></defs><rect x='0' y='4.5' width='76' height='1' fill='url(%23l)'/><path d='M90 0L95 5L90 10L85 5Z'/><rect x='104' y='4.5' width='76' height='1' fill='url(%23r)'/></svg>");
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    margin: 1.85em auto;
+    margin: calc(1lh + 0.5em - var(--divider-size) / 2) auto;
+}
+/* Next to an image, the image's margin (one line) alone spaces the rule's
+   line. The negative margin collapses with the image's, again centering the
+   drawing on that line. */
+.textHolder > .bookImage + hr {
+    margin-top: calc(var(--divider-size) / -2);
+}
+.textHolder > hr:has(+ .bookImage) {
+    margin-bottom: calc(var(--divider-size) / -2);
+}
+
 .textHolder {
     /*
     Prevent i-bar cursor over non-hot text
@@ -806,7 +854,9 @@ html, body {
     */
     cursor: default;
 
-    /* Anchor for bookmark indicators in the gutter */
+    /* Anchor for bookmark indicators in the gutter. Paragraphs must stay
+       unpositioned and uncontained (no position, transform, contain or
+       content-visibility), or they would become the indicators' anchor. */
     position:relative;
 }
 
@@ -826,8 +876,9 @@ html, body {
     margin: 1lh auto;
 }
 /* At the edges of a section the container's padding already provides the
-   spacing; don't stack the image margin on top of it. (Element-only
-   pseudo-classes: book-text.js leaves no line breaks next to images.) */
+   spacing; don't stack the image margin on top of it. (A section's children
+   are all elements: paragraphs, dividers and images. Images inside a
+   paragraph are never at the section's edge.) */
 .textHolder > .bookImage:first-child {
     margin-top: 0;
 }
