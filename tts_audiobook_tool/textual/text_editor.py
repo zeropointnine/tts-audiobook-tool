@@ -23,12 +23,17 @@ from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.project_support.project_text_edit_util import (
     ProjectTextEditUtil,
 )
+from tts_audiobook_tool.project_support.project_text_io_util import (
+    ProjectTextIOUtil,
+)
 from tts_audiobook_tool.speaker_assign.attribution_invalidation import AttributionInvalidation
 from tts_audiobook_tool.text_ops.text_edit_session import (
     PhraseGroupSplitPoint,
     TextEditMutationResult,
     TextEditSession,
 )
+from tts_audiobook_tool.textual.alert_dialog import AlertDialog
+from tts_audiobook_tool.textual.book_title_dialog import BookTitleDialog
 from tts_audiobook_tool.textual.content_textual_app import (
     ContentTextualApp,
     EditorSaveFailed,
@@ -56,7 +61,7 @@ _HEADER_LINES_DEFAULT = [
     f"{COL_ACCENT}View/edit text",
     f"{COL_DIM}- Navigation keys: [UP], [DOWN], [PAGE UP/DOWN], [HOME/END]  - [CTRL-F] Find text",
     f"{COL_DIM}- Select multiple lines: [SHIFT]+navigation keys  [CTRL-A] Select all  [M] Enter manually",
-    f"{COL_DIM}- Press [{COL_ACCENT}X{COL_DIM}] Delete  [E] Edit  [S] Split  [I] Import info",
+    f"{COL_DIM}- Press [{COL_ACCENT}X{COL_DIM}] Delete  [E] Edit  [S] Split  [I] Import info  [B] Book title",
     f"{COL_DIM}- Press [ESC] to finish",
 ]
 @dataclass
@@ -157,6 +162,7 @@ class TextEditor(ContentTextualApp[EditorSaved | EditorSaveFailed]):
         Binding("s", "split_phrase_group", show=False),
         Binding("e", "edit_current_line", show=False),
         Binding("i", "show_segmentation_info", show=False),
+        Binding("b", "edit_book_title", show=False),
         Binding("escape", "cancel_edit", show=False, priority=True),
         Binding("enter", "confirm_edit", show=False, priority=True),
     ]
@@ -750,6 +756,31 @@ class TextEditor(ContentTextualApp[EditorSaved | EditorSaveFailed]):
         if self.find_active:
             return
         self.push_screen(SegmentationInfoDialog(self.project))
+
+    def action_edit_book_title(self) -> None:
+        """Open the book-title dialog; unlike line edits, it saves immediately."""
+        if self.is_editing or self.find_active or self.edit_session_or_none is None:
+            return
+        self.push_screen(
+            BookTitleDialog(self.project.book.title), self.handle_book_title
+        )
+
+    def handle_book_title(self, title: str | None) -> None:
+        """Save a changed title to the Project and adopt it into the session."""
+        edit_session = self.edit_session_or_none
+        if title is None or edit_session is None:
+            return
+        current = self.project.book.title
+        if title == current:
+            return
+        self.project.book.title = title
+        error = ProjectTextIOUtil.save_book(self.project)
+        if error:
+            self.project.book.title = current
+            self.push_screen(AlertDialog("Couldn't save title", error))
+            return
+        edit_session.adopt_committed_title(title)
+        self.show_status_toast(left="Title set" if title else "Title cleared")
 
     def make_confirmation_dialog(self) -> SaveChangesDialog:
         """Preview all derived data removed when the staged text is saved."""

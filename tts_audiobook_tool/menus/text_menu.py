@@ -102,12 +102,6 @@ class TextMenu:
                 )
 
                 items.append(MenuSubheader("Other"))
-                items.append(
-                    MenuItem(
-                        TextMenu.make_book_title_label,
-                        lambda _, __: TextMenu.edit_book_title(state),
-                    )
-                )
                 if TextMenu.is_epub_project(state.project):
                     items.append(
                         MenuItem(
@@ -149,34 +143,6 @@ class TextMenu:
 
         spec = PickSpec.choose_file(filters=IMPORT_FILTERS[file_type])
         return run_picker(PickerScreen(spec, initialdir, title=dialog_title))
-
-    @staticmethod
-    def make_book_title_label(state: State) -> str:
-        title = state.project.book.title
-        value = make_currently_string(
-            title or "none", color_code=COL_ACCENT if title else COL_DIM
-        )
-        return f"Book title {value}"
-
-    @staticmethod
-    def edit_book_title(state: State) -> None:
-        current = state.project.book.title
-        prompt = "Enter book title"
-        if current:
-            prompt += f" {COL_DIM}(or /clear)"
-        value = ask.ask_input(f"{prompt}: ", lower=False, prefill=current).strip()
-        if not value:
-            return
-        title = "" if value == "/clear" else value
-        if title == current:
-            return
-        state.project.book.title = title
-        error = ProjectTextIOUtil.save_book(state.project)
-        if error:
-            state.project.book.title = current
-            ask.ask_error(error)
-            return
-        print_feedback("Title set")
 
     @staticmethod
     def is_epub_project(project: Project) -> bool:

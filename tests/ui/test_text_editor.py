@@ -24,6 +24,8 @@ from tts_audiobook_tool.textual.content_textual_app import (
     EditorSaveFailed,
     EditorSaved,
 )
+from tts_audiobook_tool.textual.alert_dialog import AlertDialog
+from tts_audiobook_tool.textual.book_title_dialog import BookTitleDialog
 from tts_audiobook_tool.textual.manual_selection_dialog import ManualSelectionDialog
 from tts_audiobook_tool.textual.text_editor import (
     TextEditor,
@@ -770,7 +772,7 @@ def test_header_documents_the_info_key() -> None:
     app = make_loaded_editor(project)
 
     assert Text.from_ansi(app.header_lines[3]).plain == (
-        "- Press [X] Delete  [E] Edit  [S] Split  [I] Import info"
+        "- Press [X] Delete  [E] Edit  [S] Split  [I] Import info  [B] Book title"
     )
 
 
@@ -1099,6 +1101,129 @@ def test_info_dialog_dismisses_on_any_key() -> None:
             await pilot.pause()
             assert not isinstance(app.screen, SegmentationInfoDialog)
             assert app.is_running is True
+
+    run(exercise())
+
+
+def test_title_dialog_saves_immediately_without_staging_a_change(monkeypatch) -> None:
+    # The title bypasses the staged edit session: Enter saves the Project at
+    # once, and the session adopts it so exiting doesn't prompt or go stale.
+    project = make_project([BookSection(phrase_groups=[make_phrase_group("One.")])])
+    project.book.title = "Old"
+    app = make_loaded_editor(project)
+    saved_titles: list[str] = []
+    monkeypatch.setattr(
+        "tts_audiobook_tool.textual.text_editor.ProjectTextIOUtil.save_book",
+        lambda project: saved_titles.append(project.book.title) or "",
+    )
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.press("b")
+            assert isinstance(app.screen, BookTitleDialog)
+            heading = app.screen.query_one("#book-title-heading", Static).content
+            assert heading.plain == (
+                "Book title\n"
+                "This value is used in the optional browser player\n"
+                '(Enter "/clear" to clear title)'
+            )
+            title_input = app.screen.query_one("#book-title-input", Input)
+            assert title_input.value == "Old"
+
+            title_input.value = "  New title  "
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not isinstance(app.screen, BookTitleDialog)
+            assert saved_titles == ["New title"]
+            assert project.book.title == "New title"
+            assert app.edit_session.to_book().title == "New title"
+            assert app.has_changes is False
+
+    run(exercise())
+
+
+def test_title_dialog_cancels_with_escape_or_backdrop_click(monkeypatch) -> None:
+    project = make_project([BookSection(phrase_groups=[make_phrase_group("One.")])])
+    project.book.title = "Old"
+    app = make_loaded_editor(project)
+    saved_titles: list[str] = []
+    monkeypatch.setattr(
+        "tts_audiobook_tool.textual.text_editor.ProjectTextIOUtil.save_book",
+        lambda project: saved_titles.append(project.book.title) or "",
+    )
+
+    async def exercise() -> None:
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.press("b")
+            app.screen.query_one("#book-title-input", Input).value = "Changed"
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, BookTitleDialog)
+            assert app.is_running is True
+
+            await pilot.press("b")
+            app.screen.query_one("#book-title-input", Input).value = "Changed"
+            await pilot.click(offset=(0, 0))
+            await pilot.pause()
+            assert not isinstance(app.screen, BookTitleDialog)
+
+            assert saved_titles == []
+            assert project.book.title == "Old"
+
+    run(exercise())
+
+
+def test_title_dialog_treats_empty_input_as_cancel_and_clear_command_as_clear(
+    monkeypatch,
+) -> None:
+    project = make_project([BookSection(phrase_groups=[make_phrase_group("One.")])])
+    project.book.title = "Old"
+    app = make_loaded_editor(project)
+    saved_titles: list[str] = []
+    monkeypatch.setattr(
+        "tts_audiobook_tool.textual.text_editor.ProjectTextIOUtil.save_book",
+        lambda project: saved_titles.append(project.book.title) or "",
+    )
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.press("b")
+            app.screen.query_one("#book-title-input", Input).value = "   "
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not isinstance(app.screen, BookTitleDialog)
+            assert saved_titles == []
+            assert project.book.title == "Old"
+
+            await pilot.press("b")
+            app.screen.query_one("#book-title-input", Input).value = "/clear"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert saved_titles == [""]
+            assert project.book.title == ""
+            assert app.has_changes is False
+
+    run(exercise())
+
+
+def test_title_save_error_restores_title(monkeypatch) -> None:
+    project = make_project([BookSection(phrase_groups=[make_phrase_group("One.")])])
+    project.book.title = "Old"
+    app = make_loaded_editor(project)
+    monkeypatch.setattr(
+        "tts_audiobook_tool.textual.text_editor.ProjectTextIOUtil.save_book",
+        lambda _project: "disk full",
+    )
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.press("b")
+            app.screen.query_one("#book-title-input", Input).value = "New"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, AlertDialog)
+            assert project.book.title == "Old"
+            assert app.edit_session.to_book().title == "Old"
 
     run(exercise())
 

@@ -128,6 +128,18 @@ class TextEditSession:
     def has_changes(self) -> bool:
         return self.make_snapshot(self.to_book()) != self.original_snapshot
 
+    def adopt_committed_title(self, title: str) -> None:
+        """Adopt a book title which was already saved to the Project.
+
+        The title is committed immediately rather than staged, so the baseline
+        snapshot is updated too. This keeps the title change out of
+        ``has_changes`` and lets the later commit's stale check still pass.
+        """
+        snapshot = json.loads(self.original_snapshot)
+        snapshot["title"] = title
+        self.original_snapshot = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+        self.book_title = title
+
     def to_book(self) -> Book:
         """Materialize a detached canonical Book from the staged hierarchy."""
         return Book(
