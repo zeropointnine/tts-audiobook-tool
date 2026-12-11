@@ -59,13 +59,15 @@ described in §2.1; that is a record of what was sent, not a rewrite of any
 project or validation text.
 
 The table survives a complete replacement of the project's source text
-(**Text > Import from text file / Import text manually / Import from EPUB file**).
+(**Text > Replace text**, from any source).
 Unlike section markers and generated sound segments, which are line-indexed and
 are cleared, substitutions are keyed by word and stay meaningful against new
 text; re-importing the same book with different segmentation settings is a
-common case. When the replacement confirmation is shown (because segments or
-markers would be invalidated), it adds a dim note that the substitutions will be
-kept. Substitutions alone do not trigger the confirmation.
+common case. When the import menu lists invalidated data (segments,
+markers or dialog assignments), it adds a dim note that the substitutions will be
+kept. Substitutions alone do not produce that warning. **Text > Clear text**
+(`ProjectTextIOUtil.clear_text`) discards the same text-dependent data as an
+import, and likewise keeps the substitutions.
 
 ---
 

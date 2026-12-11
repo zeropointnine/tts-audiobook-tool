@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -5,17 +6,15 @@ import pytest
 
 import tts_audiobook_tool.menus.text_menu as text_menu_module
 from tts_audiobook_tool.app_types import SegmentationStrategy
-from tts_audiobook_tool.constants import COL_DIM
-from tts_audiobook_tool.constants_hints import (
-    HINT_DIALOG_SEGMENTATION,
-    HINT_DIALOG_VOICE,
-)
+from tts_audiobook_tool.constants import COL_DIM, PROJECT_TEXT_EPUB_FILE_NAME, PROJECT_TEXT_RAW_FILE_NAME
+from tts_audiobook_tool.constants_hints import HINT_DIALOG_VOICE
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
 from tts_audiobook_tool.menus.text_menu import TextMenu, on_select_import
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
+from tts_audiobook_tool.project import Project
 from tts_audiobook_tool.state import State
 from tts_audiobook_tool.text_ops.epub_extractor import EpubImportResult
-from tts_audiobook_tool.text_util import strip_ansi_codes
+from tts_audiobook_tool.text_util import make_terminal_hyperlink, strip_ansi_codes
 from tts_audiobook_tool.textual.content_textual_app import (
     ContentAppCompleted,
     ContentAppUnavailable,
@@ -33,7 +32,9 @@ def stub_editor_construction(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("has_text", [False, True])
-def test_text_menu_word_substitutions_last_under_other(monkeypatch, has_text) -> None:
+def test_text_menu_items_order(monkeypatch, has_text) -> None:
+    # Import/replace stands alone above "Options", which lists view/edit first
+    # and the rare, destructive "Clear text" last. Without text, only import shows.
     state = cast(State, SimpleNamespace(project=SimpleNamespace(
         phrase_groups=[object()] if has_text else [],
         book=SimpleNamespace(text_source_kind="plain_text"),
@@ -48,18 +49,23 @@ def test_text_menu_word_substitutions_last_under_other(monkeypatch, has_text) ->
 
     TextMenu.menu(state)
 
+    labels = [item.label for item in captured_items]
+    assert strip_ansi_codes(str(labels[0])).startswith("Replace text" if has_text else "Import text")
     if has_text:
-        assert captured_items[-3].label == "View/edit text lines"
-        assert isinstance(captured_items[-2], MenuSubheader)
-        assert captured_items[-2].label == "Other"
-        assert captured_items[-1].label is text_menu_module.make_subst_label
+        assert isinstance(captured_items[1], MenuSubheader)
+        assert labels[1:] == [
+            "Options",
+            "View/edit text lines",
+            text_menu_module.make_subst_label,
+            "Clear text",
+        ]
     else:
-        assert all(item.label is not text_menu_module.make_subst_label for item in captured_items)
+        assert len(captured_items) == 1
 
 
 def test_text_menu_offers_reapply_formatting_only_for_epub_text(monkeypatch) -> None:
-    # The re-apply action needs an EPUB source; it sits under "Other", before
-    # word substitutions (which stay last).
+    # The re-apply action needs an EPUB source; being rarely used, it sits
+    # after word substitutions, just before "Clear text".
     def labels_for(text_source_kind: str) -> list:
         state = cast(State, SimpleNamespace(project=SimpleNamespace(
             phrase_groups=[object()],
@@ -76,8 +82,8 @@ def test_text_menu_offers_reapply_formatting_only_for_epub_text(monkeypatch) -> 
         return [item.label for item in captured_items]
 
     epub_labels = labels_for("epub")
+    assert epub_labels[-3] is text_menu_module.make_subst_label
     assert epub_labels[-2] == "Re-apply formatting and images from EPUB"
-    assert epub_labels[-1] is text_menu_module.make_subst_label
     assert "Re-apply formatting and images from EPUB" not in labels_for("plain_text")
 
 
@@ -126,73 +132,138 @@ def test_text_menu_reports_technical_launch_failure(monkeypatch) -> None:
     assert feedback_calls == ["Unsupported terminal"]
 
 
-@pytest.mark.parametrize("source_kind", ["manual", "text", "epub"])
-def test_text_import_shows_dialog_segmentation_hint(
-    monkeypatch, source_kind: str
+def stub_model_reco(monkeypatch, reco: tuple[int, int, str] = (20, 60, "")) -> None:
+    """Stub the active model's recommended max-words range."""
+    support = SimpleNamespace(get_max_words_range_reco=lambda project: reco)
+    monkeypatch.setattr(text_menu_module.Tts, "get_model_support", lambda project: support)
+
+
+def capture_menu(monkeypatch) -> dict:
+    """Make MenuUtil.menu record its arguments (with items resolved) instead of running."""
+    captured: dict = {}
+
+    def fake_menu(state, heading, items, **kwargs):
+        captured.update(kwargs, heading=heading, items=items(state) if callable(items) else items)
+
+    monkeypatch.setattr(text_menu_module.MenuUtil, "menu", fake_menu)
+    return captured
+
+
+@pytest.mark.parametrize(
+    ("has_text", "show_settings", "expected_label"),
+    [(False, False, "Import text"), (True, True, "Replace text")],
+)
+def test_text_menu_has_single_import_item(
+    monkeypatch, has_text: bool, show_settings: bool, expected_label: str
 ) -> None:
-    hint_calls: list[tuple[object, object, bool]] = []
-    phrase_groups = [object()]
-    segmentation_settings = SimpleNamespace(
-        language_code="en",
-        max_words_per_segment=40,
-        strategy=SegmentationStrategy.SENTENCE,
-        dialog_segmentation=False,
-    )
-    project = SimpleNamespace(
-        sound_segments=SimpleNamespace(num_generated=lambda: 0, delete_all=lambda: None),
-        max_words=40,
-        segmentation_strategy=SegmentationStrategy.SENTENCE,
-        language_code="en",
-        dialog_segmentation=False,
-        dir_path="/tmp/project",
-        markers=set(),
-        word_substitutions={},
-        has_multiple_book_sections=lambda: False,
-        book=SimpleNamespace(segmentation_settings=segmentation_settings),
-    )
-    prefs = object()
-    state = cast(
-        State,
-        SimpleNamespace(
-            project=project,
-            prefs=prefs,
-        ),
+    # One submenu serves all sources; its label tells users whether text exists.
+    monkeypatch.setattr(text_menu_module, "SHOW_SEGMENTATION_SETTINGS_IN_TEXT_MENU", show_settings)
+    project = make_import_project()
+    project.book.text_source_kind = "plain_text" if has_text else ""
+    project.phrase_groups = [object()] if has_text else []
+    state = cast(State, SimpleNamespace(project=project))
+    captured = capture_menu(monkeypatch)
+
+    TextMenu.menu(state)
+
+    labels = [
+        strip_ansi_codes(item.label(state) if callable(item.label) else item.label)
+        for item in captured["items"]
+    ]
+    assert labels[0] == f"{expected_label} (EPUB, text file, or manual entry)"
+    assert any(label.startswith("Segmentation settings") for label in labels) is show_settings
+
+
+@pytest.mark.parametrize(
+    ("has_text", "expected_heading"),
+    [(False, "Import text"), (True, "Replace text")],
+)
+def test_import_menu_offers_sources_and_settings(
+    monkeypatch, has_text: bool, expected_heading: str
+) -> None:
+    # Sources are 1-3 and select into on_select_import; S opens segmentation settings.
+    # The subheading carries the settings and invalidation info.
+    project = make_import_project()
+    project.phrase_groups = [object()] if has_text else []
+    state = cast(State, SimpleNamespace(project=project))
+    captured = capture_menu(monkeypatch)
+    opened: list[str] = []
+    monkeypatch.setattr(
+        TextMenu, "segmentation_settings_menu", staticmethod(lambda _state: opened.append("settings"))
     )
 
-    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None
-    )
+    TextMenu.import_menu(state)
+
+    items = captured["items"]
+    assert captured["heading"] == expected_heading
+    assert captured["breadcrumb"] == expected_heading
+    assert captured["subheading"] is text_menu_module.make_import_subheading
+    assert [(item.hotkey, item.label) for item in items] == [
+        ("1", "EPUB file"),
+        ("2", "Text file"),
+        ("3", "Manual text entry"),
+        ("s", "Change segmentation settings"),
+    ]
+    assert [item.data for item in items[:3]] == ["epub", "text", "manual"]
+    assert all(item.handler is on_select_import for item in items[:3])
+    items[3].handler(state, items[3])
+    assert opened == ["settings"]
+
+
+@pytest.mark.parametrize(
+    ("source_kind", "cleanup_fails"),
+    [("manual", False), ("text", False), ("epub", False), ("manual", True)],
+)
+def test_import_source_gathers_text_and_closes_menu(monkeypatch, tmp_path, source_kind: str, cleanup_fails: bool) -> None:
+    # Non-EPUB replacements remove the old copy without a confirmation prompt.
+    # A cleanup error warns but does not prevent the import menu from closing.
+    hint_calls: list[object] = []
+    sources: list[str] = []
+    printed: list[str] = []
+    phrase_groups = [SimpleNamespace(is_dialog=False)]
+    project = make_import_project()
+    project.dir_path = str(tmp_path)
+    stored_epub = tmp_path / PROJECT_TEXT_EPUB_FILE_NAME
+    if cleanup_fails:
+        stored_epub.mkdir()  # A directory cannot be removed with os.remove.
+    else:
+        stored_epub.touch()
+    state = cast(State, SimpleNamespace(project=project, prefs=object()))
+
+    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: printed.extend(args))
+    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", lambda *args, **kwargs: pytest.fail("Unexpected confirmation"))
+    monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
     monkeypatch.setattr(text_menu_module.ask, "ask_enter_to_continue", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         text_menu_module.hints,
         "show_hint_if_necessary",
-        lambda actual_prefs, hint, and_prompt=False: hint_calls.append(
-            (actual_prefs, hint, and_prompt)
-        ),
+        lambda prefs, hint, **kwargs: hint_calls.append(hint),
     )
     monkeypatch.setattr(
-        text_menu_module.ProjectTextIOUtil,
-        "set_phrase_groups_and_save",
-        lambda *args, **kwargs: None,
+        text_menu_module.ProjectTextIOUtil, "set_phrase_groups_and_save", lambda *args, **kwargs: None
     )
     monkeypatch.setattr(
         text_menu_module.ProjectTextIOUtil,
         "set_phrase_groups_chapters_and_save",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(text_menu_module, "replace_project_images", lambda *args: "")
+
+    def source(result):
+        def get(*args, **kwargs):
+            sources.append(source_kind)
+            return result
+        return get
 
     if source_kind == "manual":
         monkeypatch.setattr(
-            text_menu_module.ask_phrase_groups,
-            "get_from_std_in",
-            lambda *args, **kwargs: (phrase_groups, "Raw text"),
+            text_menu_module.ask_phrase_groups, "get_from_std_in", source((phrase_groups, "Raw text"))
         )
     elif source_kind == "text":
         monkeypatch.setattr(
             text_menu_module.ask_phrase_groups,
             "get_from_text_file",
-            lambda *args, **kwargs: (phrase_groups, "Raw text", "Title"),
+            source((phrase_groups, "Raw text", "Title")),
         )
     else:
         epub_result = EpubImportResult(
@@ -202,26 +273,155 @@ def test_text_import_shows_dialog_segmentation_hint(
             chapters=[],
             book_title="Title",
         )
-        monkeypatch.setattr(text_menu_module.EpubMenuUtil, "ask_epub_path", lambda _: "/tmp/book.epub")
-        monkeypatch.setattr(
-            text_menu_module.EpubMenuUtil,
-            "import_epub",
-            lambda **kwargs: epub_result,
-        )
+        monkeypatch.setattr(text_menu_module.EpubMenuUtil, "ask_epub_path", source("/tmp/book.epub"))
+        monkeypatch.setattr(text_menu_module.EpubMenuUtil, "import_epub", lambda **kwargs: epub_result)
         monkeypatch.setattr(text_menu_module.EpubMenuUtil, "print_import_info", lambda _: None)
         monkeypatch.setattr(
-            text_menu_module.EpubExtractor,
-            "copy_epub_to_project",
-            lambda *args, **kwargs: "",
+            text_menu_module.EpubExtractor, "copy_epub_to_project", lambda *args, **kwargs: ""
         )
-        monkeypatch.setattr(text_menu_module.text_util, "make_terminal_hyperlink", lambda *args, **kwargs: "raw.txt")
+        monkeypatch.setattr(
+            text_menu_module.text_util, "make_terminal_hyperlink", lambda *args, **kwargs: "raw.txt"
+        )
 
-    on_select_import(state, MenuItem("Import", lambda *_: None, data=source_kind))
+    result = on_select_import(state, MenuItem("Import", lambda *_: None, data=source_kind))
 
-    # The dialog-segmentation nudge is the only hint in this fixture (segmentation is off).
-    assert hint_calls == [
-        (prefs, HINT_DIALOG_SEGMENTATION, True),
+    assert result is True
+    assert sources == [source_kind]
+    assert hint_calls == []
+    assert stored_epub.exists() == (source_kind == "epub" or cleanup_fails)
+    assert any("Couldn't delete the previous EPUB copy" in line for line in printed) == cleanup_fails
+
+
+def test_epub_import_reports_raw_text_copy_after_summary(monkeypatch) -> None:
+    # The note about the plain-text conversion is secondary: it follows the
+    # import summary, and is dim.
+    printed: list[str] = []
+    phrase_groups = [SimpleNamespace(is_dialog=False)]
+    state = cast(State, SimpleNamespace(project=make_import_project(), prefs=object()))
+    epub_result = EpubImportResult(
+        phrase_groups=cast(list, phrase_groups),
+        raw_text="Raw text",
+        section_start_indices=[0],
+        chapters=[],
+        book_title="Title",
+    )
+    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: printed.extend(str(a) for a in args))
+    monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
+    monkeypatch.setattr(text_menu_module.ask, "ask_enter_to_continue", lambda *args, **kwargs: None)
+    monkeypatch.setattr(text_menu_module.EpubMenuUtil, "ask_epub_path", lambda *args: "/tmp/book.epub")
+    monkeypatch.setattr(text_menu_module.EpubMenuUtil, "import_epub", lambda **kwargs: epub_result)
+    monkeypatch.setattr(text_menu_module.EpubMenuUtil, "print_import_info", lambda _: None)
+    monkeypatch.setattr(text_menu_module.EpubExtractor, "copy_epub_to_project", lambda *args, **kwargs: "")
+    monkeypatch.setattr(
+        text_menu_module.ProjectTextIOUtil, "set_phrase_groups_chapters_and_save", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(text_menu_module, "replace_project_images", lambda *args: "")
+    monkeypatch.setattr(text_menu_module.text_util, "make_terminal_hyperlink", lambda *args, **kwargs: "raw.txt")
+
+    on_select_import(state, MenuItem("Import", lambda *_: None, data="epub"))
+
+    plain = [strip_ansi_codes(line) for line in printed]
+    summary_index = plain.index("Imported 1 text lines")
+    note_index = plain.index("A plain-text conversion of the EPUB file was also saved here:")
+    assert note_index > summary_index
+    assert printed[note_index] == f"{COL_DIM}A plain-text conversion of the EPUB file was also saved here:"
+    assert printed[note_index + 1] == f"{COL_DIM}raw.txt"
+
+
+@pytest.mark.parametrize("dialog_segmentation", [False, True])
+def test_import_settings_text(monkeypatch, dialog_segmentation: bool) -> None:
+    # Settings are listed without explanations (those live in the settings
+    # submenu), except a nudge while dialog segmentation is off.
+    project = make_import_project()
+    project.segmentation_strategy = SegmentationStrategy.SENTENCE_PLUS
+    project.dialog_segmentation = dialog_segmentation
+    state = cast(State, SimpleNamespace(project=project))
+    stub_model_reco(monkeypatch, (20, 60, ""))
+
+    text = strip_ansi_codes(text_menu_module.make_import_settings_text(state))
+
+    nudge = "" if dialog_segmentation else "    (Turn on if you plan to assign different voices to dialog)\n"
+    assert text == (
+        "Text will be segmented using the following settings:\n"
+        "  - Segmentation strategy: Sentence+\n"
+        "  - Max words per segment: 40\n"
+        f"  - Dialog segmentation: {dialog_segmentation}\n"
+        f"{nudge}"
+    ).rstrip("\n")
+
+
+def test_import_settings_text_accents_values(monkeypatch) -> None:
+    # The intro is dim (informational) but the values themselves stand out.
+    # The block prints as one string and color carries across newlines, so each
+    # setting line must reset to the default color; only its value is accented.
+    from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT
+
+    state = cast(State, SimpleNamespace(project=make_import_project()))
+    stub_model_reco(monkeypatch)
+
+    text = text_menu_module.make_import_settings_text(state)
+
+    assert text.startswith(f"{COL_DIM}Text will be segmented")
+    lines = text.splitlines()
+    assert f"  {COL_DEFAULT}- Segmentation strategy: {COL_ACCENT}Sentence" in lines
+    assert f"  {COL_DEFAULT}- Max words per segment: {COL_ACCENT}40" in lines
+    assert f"  {COL_DEFAULT}- Dialog segmentation: {COL_ACCENT}False" in lines
+
+
+def test_segmentation_settings_menu_matches_import_settings_order(monkeypatch) -> None:
+    # The submenu lists settings in the same order as the import menu's summary:
+    # strategy first, since the meaning of max words depends on it.
+    state = cast(State, SimpleNamespace(project=make_import_project()))
+    captured = capture_menu(monkeypatch)
+    stub_model_reco(monkeypatch)
+
+    TextMenu.segmentation_settings_menu(state)
+    names = [
+        strip_ansi_codes(item.label(state) if callable(item.label) else item.label).split(" (")[0]
+        for item in captured["items"]
     ]
+    summary_names = [
+        line[4:].split(":")[0]
+        for line in strip_ansi_codes(text_menu_module.make_import_settings_text(state)).splitlines()
+        if line.startswith("  - ")
+    ]
+
+    assert names == summary_names
+
+
+def test_import_settings_text_flags_max_words_over_recommended(monkeypatch) -> None:
+    # Max words above the model's recommended maximum is shown in the error color,
+    # with a dim note beneath it.
+    from tts_audiobook_tool.constants import COL_DIM_ITALICS, COL_ERROR
+
+    project = make_import_project()
+    project.max_words = 80
+    state = cast(State, SimpleNamespace(project=project))
+    stub_model_reco(monkeypatch, (20, 60, "Some Model"))
+
+    text = text_menu_module.make_import_settings_text(state)
+
+    assert f"Max words per segment: {COL_ERROR}80" in text
+    assert f"    {COL_DIM_ITALICS}(Exceeds recommended range for this model)" in text.splitlines()
+    lines = strip_ansi_codes(text).splitlines()
+    index = lines.index("  - Max words per segment: 80")
+    assert lines[index + 1] == "    (Exceeds recommended range for this model)"
+
+
+@pytest.mark.parametrize("num_files", [0, 2])
+def test_import_subheading_appends_replacement_warning(monkeypatch, num_files: int) -> None:
+    # The invalidation warning follows the settings, only when something would be lost.
+    state = cast(State, SimpleNamespace(project=make_import_project(num_files=num_files)))
+    stub_model_reco(monkeypatch)
+
+    subheading = strip_ansi_codes(text_menu_module.make_import_subheading(state))
+
+    settings = strip_ansi_codes(text_menu_module.make_import_settings_text(state))
+    if num_files:
+        assert subheading.startswith(settings + "\n\nReplacing project text will invalidate")
+        assert not subheading.endswith("\n")
+    else:
+        assert subheading == settings
 
 
 def make_dialog_import_state(
@@ -239,7 +439,7 @@ def make_dialog_import_state(
         segmentation_strategy=SegmentationStrategy.MULTI_SENTENCE,
         language_code="fr",
         dialog_segmentation=dialog_segmentation,
-        dir_path="/tmp/project",
+        dir_path="",
         markers=set(),
         word_substitutions={},
         has_multiple_book_sections=lambda: False,
@@ -257,19 +457,11 @@ def make_dialog_import_state(
     return state, project
 
 
-def run_dialog_import(
-    monkeypatch, state: State, answers: list[bool],
-) -> dict[str, list]:
-    """Run the manual import, answering yes/no prompts in order; records output."""
-    record: dict[str, list] = {"printed": [], "prompts": [], "hints": [], "book_saves": []}
+def run_dialog_import(monkeypatch, state: State) -> dict[str, list]:
+    """Run the manual import; records output."""
+    record: dict[str, list] = {"printed": [], "hints": [], "book_saves": []}
     project = cast(SimpleNamespace, state.project)
-    remaining = list(answers)
 
-    def fake_confirm(message: str, *, echo_yes: bool) -> bool:
-        record["prompts"].append(strip_ansi_codes(message))
-        return remaining.pop(0)
-
-    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", fake_confirm)
     monkeypatch.setattr(text_menu_module, "printt", lambda *args: record["printed"].extend(str(a) for a in args))
     monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
     monkeypatch.setattr(text_menu_module.ask, "ask_enter_to_continue", lambda *args, **kwargs: None)
@@ -282,7 +474,6 @@ def run_dialog_import(
         text_menu_module.ask_phrase_groups, "get_from_std_in", lambda *args, **kwargs: (project.phrase_groups, "Raw text"))
 
     on_select_import(state, MenuItem("Import", lambda *_: None, data="manual"))
-    assert not remaining
     return record
 
 
@@ -291,61 +482,22 @@ def run_dialog_import(
     [(False, 0), (True, 0), (True, 2)],
 )
 def test_import_summary_reports_dialog_lines(monkeypatch, dialog_segmentation: bool, dialog_line_count: int) -> None:
-    # The import summary reports the detected dialog lines; voice assignment
-    # is left to the Voices menu.
+    # The one-line import summary reports the dialog line count only when
+    # dialog segmentation is on; voice assignment is left to the Voices menu.
     from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT
 
     state, project = make_dialog_import_state(dialog_segmentation, dialog_line_count)
-    record = run_dialog_import(monkeypatch, state, [])
+    record = run_dialog_import(monkeypatch, state)
 
-    assert f"{COL_DEFAULT}- Dialog segmentation:{COL_ACCENT} {dialog_segmentation}" in record["printed"]
-    detected = [line for line in record["printed"] if strip_ansi_codes(line).startswith("  Dialog lines detected:")]
-    assert detected == (
-        [f"{COL_DEFAULT}  Dialog lines detected:{COL_ACCENT} {dialog_line_count}"] if dialog_segmentation else []
-    )
+    num_lines = 1 + dialog_line_count
+    expected = f"Imported {COL_ACCENT}{num_lines}{COL_DEFAULT} text lines"
+    if dialog_segmentation:
+        expected += f" ({COL_ACCENT}{dialog_line_count}{COL_DEFAULT} dialog lines)"
+    summaries = [line for line in record["printed"] if strip_ansi_codes(line).startswith("Imported ")]
+    assert summaries == [expected]
     assert [group.voice_index for group in project.phrase_groups] == [0] * (1 + dialog_line_count)
     assert record["book_saves"] == [] and project.save_calls == []
-    assert (HINT_DIALOG_VOICE in record["hints"]) is bool(dialog_line_count)
-
-
-@pytest.mark.parametrize("dialog_segmentation", [False, True])
-def test_import_shows_dialog_segmentation_hint_only_when_disabled(
-    monkeypatch, dialog_segmentation: bool,
-) -> None:
-    # The one-time nudge toward dialog segmentation must not appear when the
-    # feature is already enabled.
-    state, _ = make_dialog_import_state(dialog_segmentation, 0)
-    record = run_dialog_import(monkeypatch, state, [])
-
-    assert (HINT_DIALOG_SEGMENTATION in record["hints"]) is not dialog_segmentation
-
-
-def test_enabling_dialog_segmentation_marks_import_hint_seen(monkeypatch) -> None:
-    # Enabling the feature directly retires the one-time import nudge;
-    # disabling it again must not touch the hint state.
-    captured: dict = {}
-
-    def fake_options_menu(**kwargs):
-        captured["on_select"] = kwargs["on_select"]
-
-    monkeypatch.setattr(text_menu_module.MenuUtil, "options_menu", fake_options_menu)
-    monkeypatch.setattr(text_menu_module, "print_feedback", lambda *args, **kwargs: None)
-
-    hint_keys: list[str] = []
-    pref_saves: list[bool] = []
-    project = SimpleNamespace(dialog_segmentation=False, save=lambda: None)
-    prefs = SimpleNamespace(set_hint_true=hint_keys.append, save=lambda: pref_saves.append(True))
-    state = cast(State, SimpleNamespace(project=project, prefs=prefs))
-
-    TextMenu.dialog_segmentation_menu(state)
-    captured["on_select"](True)
-
-    assert project.dialog_segmentation is True
-    assert hint_keys == [HINT_DIALOG_SEGMENTATION.key]
-    assert pref_saves == [True]
-
-    captured["on_select"](False)
-    assert hint_keys == [HINT_DIALOG_SEGMENTATION.key]
+    assert record["hints"] == ([HINT_DIALOG_VOICE] if dialog_line_count else [])
 
 
 def make_import_project(
@@ -355,7 +507,7 @@ def make_import_project(
     substitutions: dict[str, str] | None = None,
     multi_section: bool = False,
 ) -> SimpleNamespace:
-    """Build a fake project for exercising the text-import confirmation."""
+    """Build a fake project for exercising the text-import menu."""
     return SimpleNamespace(
         sound_segments=SimpleNamespace(
             num_generated=lambda: num_files, delete_all=lambda: None
@@ -364,7 +516,7 @@ def make_import_project(
         segmentation_strategy=SegmentationStrategy.SENTENCE,
         language_code="en",
         dialog_segmentation=False,
-        dir_path="/tmp/project",
+        dir_path="",
         markers=markers if markers is not None else set(),
         word_substitutions=substitutions if substitutions is not None else {},
         has_multiple_book_sections=lambda: multi_section,
@@ -379,134 +531,163 @@ def make_import_project(
     )
 
 
-def run_manual_import(
-    monkeypatch, project: SimpleNamespace, *, confirm_answer: bool
-) -> dict:
-    """Run the manual-import route, recording confirmation and commit calls."""
-    confirm_calls: list[str] = []
-    delete_calls: list[bool] = []
-    commit_calls: list[dict] = []
-
-    def fake_confirm(message: str, *, echo_yes: bool) -> bool:
-        confirm_calls.append(message)
-        return confirm_answer
-
-    project.sound_segments.delete_all = lambda: delete_calls.append(True)
-    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", fake_confirm)
-    monkeypatch.setattr(
-        text_menu_module.ask_phrase_groups,
-        "get_from_std_in",
-        lambda *args, **kwargs: ([SimpleNamespace(voice_index=0)], "Raw text"),
-    )
-    monkeypatch.setattr(
-        text_menu_module.ProjectTextIOUtil,
-        "set_phrase_groups_and_save",
-        lambda project, **kwargs: commit_calls.append(kwargs),
-    )
-    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None
-    )
-    monkeypatch.setattr(
-        text_menu_module.ask, "ask_enter_to_continue", lambda *args, **kwargs: None
-    )
-    monkeypatch.setattr(
-        text_menu_module.hints, "show_hint_if_necessary", lambda *args, **kwargs: None
-    )
-
-    state = cast(
-        State,
-        SimpleNamespace(
-            project=project,
-            prefs=object(),
-        ),
-    )
-    on_select_import(state, MenuItem("Import", lambda *_: None, data="manual"))
-
-    return {
-        "confirm_calls": confirm_calls,
-        "delete_calls": delete_calls,
-        "commit_calls": commit_calls,
-    }
-
-
-def test_text_import_confirmation_notes_kept_substitutions(monkeypatch) -> None:
-    # Substitutions are not invalidated, but get a dim note when the prompt shows anyway
+def test_text_replacement_warning_notes_kept_substitutions() -> None:
+    # Substitutions are not invalidated, but get a dim note when the warning shows anyway
     project = make_import_project(
         num_files=0,
         markers={1, 2},
         substitutions={"Ariekei": "AriaKay"},
     )
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=True)
+    raw_message = text_menu_module.make_text_replacement_warning(cast(Project, project))
 
-    assert len(captured["confirm_calls"]) == 1
-    raw_message = captured["confirm_calls"][0]
     assert f"{COL_DIM}Note: Word substitutions (1 item) will be preserved" in raw_message
     assert strip_ansi_codes(raw_message) == (
         "Replacing project text will invalidate the following:\n"
         "- Section markers (2 items)\n"
         "Note: Word substitutions (1 item) will be preserved\n"
-        "\n"
-        "Are you sure? "
     )
-    assert captured["delete_calls"] == [True]
-    assert len(captured["commit_calls"]) == 1
 
 
-def test_text_import_confirmation_lists_all_invalidated_categories(monkeypatch) -> None:
+def test_text_replacement_warning_lists_all_invalidated_categories() -> None:
     project = make_import_project(num_files=3, markers={1})
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=True)
+    message = strip_ansi_codes(text_menu_module.make_text_replacement_warning(cast(Project, project)))
 
-    message = strip_ansi_codes(captured["confirm_calls"][0])
     assert message == (
         "Replacing project text will invalidate the following:\n"
         "- Generated sound segments (3 files, deleted from disk)\n"
         "- Section markers (1 item)\n"
-        "\n"
-        "Are you sure? "
     )
-    assert captured["delete_calls"] == [True]
 
 
-def test_text_import_does_not_confirm_when_only_substitutions_exist(monkeypatch) -> None:
-    # Substitutions alone don't warrant a prompt since nothing would be invalidated
+def test_text_replacement_warning_empty_when_only_substitutions_exist() -> None:
+    # Substitutions alone don't warrant a warning since nothing would be invalidated
     project = make_import_project(substitutions={"a": "b", "c": "d"})
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=True)
-
-    assert captured["confirm_calls"] == []
-    assert len(captured["commit_calls"]) == 1
+    assert text_menu_module.make_text_replacement_warning(cast(Project, project)) == ""
 
 
-def test_text_import_confirmation_uses_split_points_label_for_multi_section(
-    monkeypatch,
-) -> None:
+def test_text_replacement_warning_uses_split_points_label_for_multi_section() -> None:
     project = make_import_project(num_files=0, markers={1, 2}, multi_section=True)
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=True)
+    message = strip_ansi_codes(text_menu_module.make_text_replacement_warning(cast(Project, project)))
 
-    assert "- Split points (2 items)" in strip_ansi_codes(captured["confirm_calls"][0])
+    assert "- Split points (2 items)" in message
 
 
-def test_text_import_declined_confirmation_skips_import(monkeypatch) -> None:
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_unsuccessful_import_keeps_menu_open_and_existing_files(monkeypatch, tmp_path, cancelled: bool) -> None:
+    # Cancellation or a failed save must leave the old source and its audio alone.
     project = make_import_project(num_files=2)
+    project.dir_path = str(tmp_path)
+    stored_epub = tmp_path / PROJECT_TEXT_EPUB_FILE_NAME
+    stored_epub.write_bytes(b"old EPUB")
+    delete_calls: list[bool] = []
+    errors: list[str] = []
+    project.sound_segments.delete_all = lambda: delete_calls.append(True)
+    monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        text_menu_module.ask_phrase_groups,
+        "get_from_std_in",
+        lambda *args, **kwargs: ([], "") if cancelled else ([SimpleNamespace(voice_index=0)], "Raw text"),
+    )
+    monkeypatch.setattr(
+        text_menu_module.ProjectTextIOUtil, "set_phrase_groups_and_save", lambda *args, **kwargs: "Disk full"
+    )
+    monkeypatch.setattr(text_menu_module.ask, "ask_error", errors.append)
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=False)
+    state = cast(State, SimpleNamespace(project=project, prefs=object()))
+    result = on_select_import(state, MenuItem("Import", lambda *_: None, data="manual"))
 
-    assert len(captured["confirm_calls"]) == 1
-    assert captured["delete_calls"] == []
-    assert captured["commit_calls"] == []
+    assert result is False
+    assert errors == ([] if cancelled else ["Disk full"])
+    assert delete_calls == []
+    assert stored_epub.read_bytes() == b"old EPUB"
 
 
-def test_text_import_does_not_confirm_when_nothing_to_invalidate(monkeypatch) -> None:
-    project = make_import_project()
+def run_clear_text(
+    monkeypatch, *, confirm: bool, clear_error: str = "", clears: bool = True,
+    project_dir: Path | None = None,
+) -> dict[str, list]:
+    """
+    Run the Clear text handler against a fake project with 2 lines and 3 generated
+    files. `clears` says whether the (stubbed) clear gets as far as removing the text.
+    """
+    record: dict[str, list] = {"prompts": [], "clears": [], "deletes": [], "errors": [], "feedback": []}
+    project = make_import_project(num_files=3)
+    project.phrase_groups = [object(), object()]
+    project.dir_path = str(project_dir) if project_dir is not None else ""
+    audio_paths = [Path(f"{i}.flac") for i in range(3)]
+    project.sound_segments.snapshot_paths_from_index = lambda _: audio_paths
+    project.sound_segments.delete_path_snapshot = record["deletes"].append
+    state = cast(State, SimpleNamespace(project=project))
 
-    captured = run_manual_import(monkeypatch, project, confirm_answer=True)
+    def fake_confirm(message: str, *, echo_yes: bool) -> bool:
+        record["prompts"].append(message)
+        return confirm
 
-    assert captured["confirm_calls"] == []
-    assert len(captured["commit_calls"]) == 1
+    def fake_clear(project) -> str:
+        record["clears"].append(True)
+        if clears:
+            project.phrase_groups = []
+        return clear_error
+
+    monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
+    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", fake_confirm)
+    monkeypatch.setattr(text_menu_module.ask, "ask_error", record["errors"].append)
+    monkeypatch.setattr(text_menu_module, "print_feedback", lambda *args, **kwargs: record["feedback"].append(args[0]))
+    monkeypatch.setattr(text_menu_module.ProjectTextIOUtil, "clear_text", fake_clear)
+
+    TextMenu.clear_text(state)
+    return record
+
+
+@pytest.mark.parametrize("has_epub", [False, True])
+def test_clear_text_confirmation_lists_text_and_invalidated_data(monkeypatch, tmp_path, has_epub) -> None:
+    # The confirmation names the stored sources that will actually be deleted.
+    (tmp_path / PROJECT_TEXT_RAW_FILE_NAME).touch()
+    if has_epub:
+        (tmp_path / PROJECT_TEXT_EPUB_FILE_NAME).touch()
+    record = run_clear_text(monkeypatch, confirm=False, project_dir=tmp_path)
+
+    [raw_prompt] = record["prompts"]
+    plain_text_link = make_terminal_hyperlink(
+        str(tmp_path / PROJECT_TEXT_RAW_FILE_NAME), PROJECT_TEXT_RAW_FILE_NAME, is_file=True
+    )
+    plain_text_entry = f"Stored plain text copy ({plain_text_link})"
+    assert plain_text_entry in raw_prompt
+    if has_epub:
+        epub_link = make_terminal_hyperlink(
+            str(tmp_path / PROJECT_TEXT_EPUB_FILE_NAME), PROJECT_TEXT_EPUB_FILE_NAME, is_file=True
+        )
+        epub_entry = f"Stored EPUB copy ({epub_link})"
+        assert raw_prompt.index(epub_entry) < raw_prompt.index(plain_text_entry)
+    else:
+        assert PROJECT_TEXT_EPUB_FILE_NAME not in raw_prompt
+
+    prompt = strip_ansi_codes(raw_prompt)
+    assert "Project text (2 lines)" in prompt
+    assert "Generated sound segments (3 files, deleted from disk)" in prompt
+    assert "Press [Y] to confirm" in prompt
+    assert record["clears"] == [] and record["deletes"] == []
+
+
+def test_clear_text_failure_before_removal_keeps_audio(monkeypatch) -> None:
+    # If the text couldn't be removed, nothing changed, so the audio stays.
+    record = run_clear_text(monkeypatch, confirm=True, clear_error="Disk error", clears=False)
+
+    assert record["deletes"] == []
+    assert record["errors"] == ["Disk error"]
+
+
+def test_clear_text_cleanup_failure_still_deletes_audio(monkeypatch) -> None:
+    # Once the text is gone its audio is outdated, even if later cleanup failed.
+    record = run_clear_text(monkeypatch, confirm=True, clear_error="Couldn't delete images")
+
+    assert record["deletes"] == [[Path(f"{i}.flac") for i in range(3)]]
+    assert record["errors"] == ["Couldn't delete images"]
+    assert record["feedback"] == []
 
 
 def test_text_menu_word_substitutions_item_launches_editor_directly(monkeypatch) -> None:
@@ -533,7 +714,7 @@ def test_text_menu_word_substitutions_item_launches_editor_directly(monkeypatch)
     )
 
     TextMenu.menu(state)
-    item = captured_items[-1]
+    item = captured_items[-2]
     assert item.label is text_menu_module.make_subst_label
 
     assert not item.handler(state, item)

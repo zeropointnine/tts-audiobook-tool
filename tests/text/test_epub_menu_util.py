@@ -117,7 +117,6 @@ class TestEpubMenuUtil(unittest.TestCase):
             EpubMenuUtil.print_import_info(result)
 
         self.assertEqual(printt.call_args_list, [
-            call(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}"),
             call(f"{COL_DIM}- Skipped:{COL_DEFAULT} Text/copyright.xhtml (copyright page): \"Copyright…\""),
             call("- EPUB navigation target does not map to a spine document: Text/missing.xhtml"),
             call(f"{COL_DIM}- Imported:{COL_DEFAULT} {COL_ACCENT}8{COL_DEFAULT} sections"),

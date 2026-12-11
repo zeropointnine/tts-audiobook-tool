@@ -49,7 +49,7 @@ class SpeakerAssignMenu:
             if not book.segmentation_settings.dialog_segmentation:
                 s = (
                     f"{COL_ERROR}The text was imported without dialog segmentation.\n"
-                    "Re-import it with dialog segmentation enabled (Text > Segmentation settings).\n"
+                    "Re-import it with dialog segmentation enabled (Text > Replace text).\n"
                 )
                 ask.ask_enter_to_continue(s)
                 return

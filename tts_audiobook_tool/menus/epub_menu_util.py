@@ -90,7 +90,6 @@ class EpubMenuUtil:
 
     @staticmethod
     def print_import_info(epub_import_result: EpubImportResult) -> None:
-        printt(f"{COL_ACCENT}EPUB import info:{COL_DEFAULT}")
         for warning in epub_import_result.significant_warnings:
             if warning.startswith("Skipped:"):
                 # Replace the extractor's styling only in the import report.

@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING
 
 from tts_audiobook_tool.app_support.JsonSaveUtil import JsonArtifactType, JsonSaveUtil
 from tts_audiobook_tool.app_types import Book, BookSection, BookSegmentationSettings, SegmentationStrategy
-from tts_audiobook_tool.constants import PROJECT_TEXT_FILE_NAME, PROJECT_TEXT_RAW_FILE_NAME
+from tts_audiobook_tool.constants import (
+    PROJECT_TEXT_EPUB_FILE_NAME, PROJECT_TEXT_FILE_NAME, PROJECT_TEXT_RAW_FILE_NAME,
+)
 from tts_audiobook_tool.l import L
 from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
 from tts_audiobook_tool.util import COL_ERROR, printt
@@ -135,6 +137,57 @@ class ProjectTextIOUtil:
             error = SpeakerAssignFileUtil.delete_attributions_file(project.dir_path)
             if error:
                 return f"Project text was saved, but saved dialog assignments could not be cleared: {error}"
+        return ""
+
+    @staticmethod
+    def clear_text(project: Project) -> str:
+        """
+        Removes the project text, returning the project to its new-project state
+        (no project text file). Like an import, discards markers, the generate range,
+        the realtime line range and saved dialog assignments, and keeps word
+        substitutions, the character roster and voice mappings. Also removes the
+        raw source text, the copied EPUB and the display images.
+
+        Generated sound segments are left to the caller, as with an import.
+        Returns an error string on failure.
+        """
+        from tts_audiobook_tool.text_ops.epub_images import replace_project_images
+
+        if not project.dir_path:
+            return "Project directory is not set"
+
+        # The text file is the commit point: until it's gone, nothing has changed.
+        try:
+            if os.path.exists(project.project_text_path):
+                os.remove(project.project_text_path)
+        except OSError as e:
+            return f"Couldn't delete project text: {e}"
+
+        project.book = Book(sections=[])
+        project.markers = set()
+        project.generate_range_string = ""
+        project.realtime_line_range = None
+        # The text is already gone, so try every remaining cleanup step.
+        errors: list[str] = []
+        error = project.save()
+        if error:
+            errors.append(f"Project metadata could not be saved: {error}")
+
+        for file_name in (PROJECT_TEXT_RAW_FILE_NAME, PROJECT_TEXT_EPUB_FILE_NAME):
+            path = os.path.join(project.dir_path, file_name)
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError as e:
+                errors.append(f"Couldn't delete {file_name}: {e}")
+        error = replace_project_images(project.dir_path, {})
+        if error:
+            errors.append(error)
+        error = SpeakerAssignFileUtil.delete_attributions_file(project.dir_path)
+        if error:
+            errors.append(f"Saved dialog assignments could not be cleared: {error}")
+        if errors:
+            return "Project text was deleted, but:\n" + "\n".join(errors)
         return ""
 
     @staticmethod

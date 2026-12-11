@@ -112,7 +112,7 @@ def test_step_one_checks_dialog_segmentation_on_selection(monkeypatch, dialog_se
         assert not opened
         assert warnings == [
             f"{COL_ERROR}The text was imported without dialog segmentation.\n"
-            "Re-import it with dialog segmentation enabled (Text > Segmentation settings).\n"
+            "Re-import it with dialog segmentation enabled (Text > Replace text).\n"
         ]
         if not has_dialog:
             assert menu["subheading"] == speaker_assign_menu.SPEAKER_ASSIGN_DESC

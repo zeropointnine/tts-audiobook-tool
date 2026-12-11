@@ -27,6 +27,7 @@ from tts_audiobook_tool.textual.picker_app import run_picker
 from tts_audiobook_tool.textual.text_editor import TextEditor
 from tts_audiobook_tool.textual.word_substitutions_app import WordSubstitutionsApp
 from tts_audiobook_tool.tts import Tts
+from tts_audiobook_tool.tts_models.model_support import max_words_exceeds_recommended
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 from tts_audiobook_tool.util import *
 from tts_audiobook_tool.constants import *
@@ -54,6 +55,14 @@ IMPORT_FILTERS: dict[ImportFileType, Filters] = {
     file_type: _filters(label, suffix) for file_type, (label, suffix) in _FILE_FORMATS.items()
 }
 
+# Segmentation settings are shown alongside the import sources. Set True to
+# also list them in the Text menu itself.
+SHOW_SEGMENTATION_SETTINGS_IN_TEXT_MENU = False
+
+
+def _import_menu_label(project: Project) -> str:
+    return "Replace text" if project.phrase_groups else "Import text"
+
 
 class TextMenu:
 
@@ -67,7 +76,7 @@ class TextMenu:
             value = make_parameter_value_string(
                 state.project.max_words, MAX_WORDS_PER_SEGMENT_DEFAULT
             )
-            value = f"max words {value}; {state.project.segmentation_strategy.label.lower()}"
+            value = f"{state.project.segmentation_strategy.label.lower()}; max words {value}"
             if state.project.dialog_segmentation:
                 value += "; dialog"
             return make_menu_label("Segmentation settings", value)
@@ -76,32 +85,33 @@ class TextMenu:
 
             items = []
             items.append(
-                MenuItem("Import from EPUB file", on_select_import, data="epub"),
-            )
-            items.append(
-                MenuItem("Import from text file", on_select_import, data="text"),
-            )
-            items.append(
-                MenuItem("Import text manually", on_select_import, data="manual"),
-            )
-            items.append(
                 MenuItem(
-                    make_segmentation_settings_label,
-                    lambda _, __: TextMenu.segmentation_settings_menu(state),
-                    blank_line_before=True,
-                )
+                    f"{_import_menu_label(state.project)} {COL_DIM}(EPUB, text file, or manual entry)",
+                    lambda _, __: TextMenu.import_menu(state),
+                ),
             )
+            if SHOW_SEGMENTATION_SETTINGS_IN_TEXT_MENU:
+                items.append(
+                    MenuItem(
+                        make_segmentation_settings_label,
+                        lambda _, __: TextMenu.segmentation_settings_menu(state),
+                        blank_line_before=True,
+                    )
+                )
 
             if state.project.phrase_groups:
 
+                # Import/replace stands alone above the subheader, as the primary action.
+                # The options below are ordered by frequency of use.
+                items.append(MenuSubheader("Options"))
+                items.append(
+                    MenuItem("View/edit text lines", lambda _, __: TextMenu.edit_text(state)),
+                )
                 items.append(
                     MenuItem(
-                        "View/edit text lines", lambda _, __: TextMenu.edit_text(state),
-                        blank_line_before=True,
-                    ),
+                        make_subst_label, lambda _, __: TextMenu.edit_word_substitutions(state),
+                    )
                 )
-
-                items.append(MenuSubheader("Other"))
                 if TextMenu.is_epub_project(state.project):
                     items.append(
                         MenuItem(
@@ -109,17 +119,41 @@ class TextMenu:
                             lambda _, __: TextMenu.reapply_epub_formatting(state),
                         )
                     )
+                # Last, since it's rare and destructive
                 items.append(
-                    MenuItem(
-                        make_subst_label, lambda _, __: TextMenu.edit_word_substitutions(state),
-                    )
+                    MenuItem("Clear text", lambda _, __: TextMenu.clear_text(state))
                 )
 
             return items
 
+        MenuUtil.menu(state, make_heading, make_items, breadcrumb="Text")
+
+    @staticmethod
+    def import_menu(state: State) -> None:
+        """
+        Picks the import source. Its subheading shows the segmentation settings
+        the import will use and the project data it would invalidate, so selecting
+        a source doubles as the confirmation. Closes after a successful import.
+        """
+        items = [
+            MenuItem("EPUB file", on_select_import, data="epub", hotkey="1"),
+            MenuItem("Text file", on_select_import, data="text", hotkey="2"),
+            MenuItem("Manual text entry", on_select_import, data="manual", hotkey="3"),
+            MenuItem(
+                "Change segmentation settings",
+                lambda _, __: TextMenu.segmentation_settings_menu(state),
+                hotkey="s",
+                blank_line_before=True,
+            ),
+        ]
+        label = _import_menu_label(state.project)
         MenuUtil.menu(
-            state, make_heading, make_items,
-            hint=HINT_LINE_BREAKS, breadcrumb="Text"
+            state,
+            heading=label,
+            items=items,
+            subheading=make_import_subheading,
+            hint=HINT_LINE_BREAKS,
+            breadcrumb=label,
         )
 
     @staticmethod
@@ -274,10 +308,9 @@ class TextMenu:
             )
 
         def items_maker(_) -> list[MenuItem]:
+            # Same order as the settings summary on the Import text menu.
+            # Strategy comes first since the meaning of max words depends on it.
             items = []
-            items.append(
-                MenuItem(make_max_words_label, on_ask_max_size)
-            )
             items.append(
                 MenuItem(
                     lambda _state: make_menu_label(
@@ -286,6 +319,9 @@ class TextMenu:
                     ),
                     lambda _, __: TextMenu.strategy_menu(state)
                 )
+            )
+            items.append(
+                MenuItem(make_max_words_label, on_ask_max_size)
             )
             items.append(
                 MenuItem(
@@ -329,10 +365,6 @@ class TextMenu:
         def on_select(value: bool) -> None:
             state.project.dialog_segmentation = value
             state.project.save()
-            if value:
-                # Enabling the feature makes the import nudge hint moot
-                state.prefs.set_hint_true(HINT_DIALOG_SEGMENTATION.key)
-                state.prefs.save()
             print_feedback("Dialog segmentation set to:", str(value))
 
         MenuUtil.options_menu(
@@ -346,6 +378,52 @@ class TextMenu:
             on_select=on_select,
             breadcrumb="Dialog segmentation",
         )
+
+    @staticmethod
+    def clear_text(state: State) -> None:
+        """
+        Removes the project text after confirmation, returning the project to
+        its no-text state. Discards the same text-dependent data as an import.
+        """
+        MenuUtil.print_screen_heading(state, "Clear text")
+        project = state.project
+
+        num_lines = len(project.phrase_groups)
+        lines_noun = make_noun("line", "lines", num_lines)
+        leading_lines = [f"Project text ({COL_ERROR}{num_lines}{COL_DEFAULT} {lines_noun})"]
+        if project.dir_path:
+            for file_name, label in (
+                (PROJECT_TEXT_EPUB_FILE_NAME, "Stored EPUB copy"),
+                (PROJECT_TEXT_RAW_FILE_NAME, "Stored plain text copy"),
+            ):
+                path = os.path.join(project.dir_path, file_name)
+                if os.path.exists(path):
+                    link = text_util.make_terminal_hyperlink(path, file_name, is_file=True)
+                    leading_lines.append(f"{label} ({link})")
+
+        # Snapshot before clearing the book: the live catalog filters by current text.
+        audio_paths = project.sound_segments.snapshot_paths_from_index(0)
+        message = make_text_replacement_warning(
+            project,
+            heading="Clearing the project text will remove the following:",
+            leading_lines=leading_lines,
+            num_audio_files=len(audio_paths),
+        )
+        message += f"\nPress {make_hotkey_string('Y')} to confirm: "
+        if not ask.ask_confirm(message, echo_yes=True):
+            return
+
+        error = ProjectTextIOUtil.clear_text(project)
+        if project.phrase_groups:
+            # Nothing was changed
+            ask.ask_error(error)
+            return
+        # The text is gone, so its audio is outdated, even if some cleanup failed
+        project.sound_segments.delete_path_snapshot(audio_paths)
+        if error:
+            ask.ask_error(error)
+            return
+        print_feedback("Text cleared")
 
     @staticmethod
     def edit_word_substitutions(state: State) -> None:
@@ -365,18 +443,28 @@ class TextMenu:
 
 # ---
 
-def make_text_replacement_confirm_message(project: Project) -> str:
+def make_text_replacement_warning(
+    project: Project,
+    heading: str = "Replacing project text will invalidate the following:",
+    leading_lines: list[str] | None = None,
+    *,
+    num_audio_files: int | None = None,
+) -> str:
     """
-    Builds the confirmation prompt shown before replacing the project text,
-    listing the text-dependent project data that would be invalidated.
-    Returns an empty string when nothing would be invalidated (no prompt needed).
+    Builds the warning shown on the import menu, listing the text-dependent
+    project data that replacing the project text would invalidate.
+    Returns an empty string when nothing would be invalidated.
 
     Everything listed is known before the incoming text is chosen: text import
     discards all generated audio, markers and saved dialog assignments.
-    """
-    lines: list[str] = []
 
-    num_files = project.sound_segments.num_generated()
+    Clearing the text discards the same data; it passes its own `heading`,
+    plus `leading_lines` listed before that data and the count of files in
+    its audio snapshot.
+    """
+    lines: list[str] = list(leading_lines or [])
+
+    num_files = project.sound_segments.num_generated() if num_audio_files is None else num_audio_files
     if num_files > 0:
         files_noun = make_noun("file", "files", num_files)
         lines.append(
@@ -406,7 +494,7 @@ def make_text_replacement_confirm_message(project: Project) -> str:
     if not lines:
         return ""
 
-    s = "Replacing project text will invalidate the following:\n"
+    s = f"{heading}\n"
     s += "".join(f"- {line}\n" for line in lines)
 
     # Word substitutions are kept; mention them so a user importing different text can review them
@@ -417,32 +505,66 @@ def make_text_replacement_confirm_message(project: Project) -> str:
     if has_assignments:
         s += f"{COL_DIM}Note: Current character roster and voice mappings will be preserved{COL_DEFAULT}\n"
 
-    s += "\nAre you sure? "
+    return s
+
+def make_import_settings_text(state: State) -> str:
+    """
+    The segmentation settings block of the import menu's subheading.
+    Values are accented so they stand out. Explanations are left to the
+    segmentation settings submenu, except for a max-words warning and a
+    nudge toward dialog segmentation when it's off.
+    """
+    # The block is printed as one string, and color carries across newlines,
+    # so each setting line starts with COL_DEFAULT explicitly
+    project = state.project
+    lines = [f"{COL_DIM}Text will be segmented using the following settings:"]
+    indent = "  "
+
+    lines.append(
+        f"{indent}{COL_DEFAULT}- Segmentation strategy: {COL_ACCENT}{project.segmentation_strategy.label}"
+    )
+
+    max_words = project.max_words if project.max_words > 0 else MAX_WORDS_PER_SEGMENT_DEFAULT
+    reco = Tts.get_model_support(project).get_max_words_range_reco(project)
+    if max_words_exceeds_recommended(max_words, reco[1]):
+        lines.append(f"{indent}{COL_DEFAULT}- Max words per segment: {COL_ERROR}{max_words}")
+        lines.append(f"{indent}  {COL_DIM_ITALICS}(Exceeds recommended range for this model)")
+    else:
+        lines.append(f"{indent}{COL_DEFAULT}- Max words per segment: {COL_ACCENT}{max_words}")
+
+    lines.append(f"{indent}{COL_DEFAULT}- Dialog segmentation: {COL_ACCENT}{project.dialog_segmentation}")
+    if not project.dialog_segmentation:
+        lines.append(f"{indent}  {COL_DIM}(Turn on if you plan to assign different voices to dialog)")
+
+    return "\n".join(lines)
+
+def make_import_subheading(state: State) -> str:
+    """
+    The import menu's subheading: the segmentation settings to be used, plus
+    the text-dependent project data the import would invalidate, if any.
+    """
+    s = make_import_settings_text(state)
+    warning = make_text_replacement_warning(state.project)
+    if warning:
+        s += "\n\n" + warning.rstrip("\n")
     return s
 
 def on_select_import(state: State, item: MenuItem) -> bool:
-
-    # Print pseudo-menu heading
+    """
+    Gathers text from the selected source and replaces the project text with it.
+    Returns True on success, closing the import menu.
+    """
     match item.data:
         case "text":
-            heading = "Import from text file"
+            heading = "Text file"
         case "epub":
-            heading = "Import from EPUB file"
+            heading = "EPUB file"
         case "manual":
-            heading = "Import text manually"
+            heading = "Manual text entry"
         case _:
             raise Exception("Bad value")
-    # One-time nudge toward dialog segmentation if it isn't enabled yet,
-    # shown before the screen clears for the import heading
-    if not state.project.dialog_segmentation:
-        hints.show_hint_if_necessary(state.prefs, HINT_DIALOG_SEGMENTATION, and_prompt=True)
 
     MenuUtil.print_screen_heading(state, heading)
-
-    # Confirm before invalidating text-dependent project data. Manual entry opens a full-screen editor.
-    confirm_message = make_text_replacement_confirm_message(state.project)
-    if confirm_message and not ask.ask_confirm(confirm_message, echo_yes=item.data in ("text", "epub")):
-        return False
 
     epub_path = ""
     epub_import_result: EpubImportResult | None = None
@@ -535,6 +657,17 @@ def on_select_import(state: State, item: MenuItem) -> bool:
         ask.ask_error(err)
         return False
 
+    # The saved EPUB belongs to the previous text after a non-EPUB import.
+    if epub_import_result is None and state.project.dir_path:
+        stored_epub_path = os.path.join(state.project.dir_path, PROJECT_TEXT_EPUB_FILE_NAME)
+        try:
+            os.remove(stored_epub_path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            printt(f"{COL_ERROR}Warning: Couldn't delete the previous EPUB copy: {e}")
+            printt()
+
     # Display images referenced by the new phrase groups (none for plain text),
     # replacing those of the previous text
     images_err = replace_project_images(
@@ -547,26 +680,21 @@ def on_select_import(state: State, item: MenuItem) -> bool:
     # Delete outdated audio only after the import has succeeded.
     state.project.sound_segments.delete_all()
 
-    num_text_lines = len(phrase_groups)
+    # The segmentation settings were shown on the import menu, so only the outcome is reported
+    summary = f"Imported {COL_ACCENT}{len(phrase_groups):,}{COL_DEFAULT} text lines"
+    dialog_line_count = 0
+    if state.project.book.segmentation_settings.dialog_segmentation:
+        dialog_line_count = sum(group.is_dialog for group in phrase_groups)
+        summary += f" ({COL_ACCENT}{dialog_line_count:,}{COL_DEFAULT} dialog lines)"
+    printt(summary)
+    printt()
+
     if epub_import_result:
         raw_text_path = os.path.join(state.project.dir_path, PROJECT_TEXT_RAW_FILE_NAME)
         raw_text_link = text_util.make_terminal_hyperlink(raw_text_path, raw_text_path, is_file=True)
-        printt(f"{COL_ACCENT}A plain-text conversion{COL_DEFAULT} of the EPUB file was also saved here:")
-        printt(f"{raw_text_link}")
+        printt(f"{COL_DIM}A plain-text conversion of the EPUB file was also saved here:")
+        printt(f"{COL_DIM}{raw_text_link}")
         printt()
-
-    printt(f"{COL_ACCENT}Segmented {num_text_lines} text lines{COL_DEFAULT} using the following settings:")
-    segmentation_settings = state.project.book.segmentation_settings
-    printt(make_label_value_string("- Text segmenter language code", segmentation_settings.language_code or "none", is_accent=True))
-    if segmentation_settings.max_words_per_segment:
-        printt(make_label_value_string("- Text segmenter max_words_per_segment", segmentation_settings.max_words_per_segment, is_accent=True))
-    printt(make_label_value_string("- Text segmenter strategy", segmentation_settings.strategy.label, is_accent=True))
-    printt(make_label_value_string("- Dialog segmentation", segmentation_settings.dialog_segmentation, is_accent=True))
-    dialog_line_count = 0
-    if segmentation_settings.dialog_segmentation:
-        dialog_line_count = sum(group.is_dialog for group in phrase_groups)
-        printt(make_label_value_string("  Dialog lines detected", dialog_line_count, is_accent=True))
-    printt()
 
     if dialog_line_count:
         hints.show_hint_if_necessary(
@@ -576,7 +704,7 @@ def on_select_import(state: State, item: MenuItem) -> bool:
 
     ask.ask_enter_to_continue()
 
-    return False
+    return True
 
 def on_ask_max_size(state: State, _) -> None:
 
@@ -585,7 +713,7 @@ def on_ask_max_size(state: State, _) -> None:
     printt("On text import, this is the maximum number of words to be used for a single text segment.")
 
     reco = Tts.get_model_support(state.project).get_max_words_range_reco(state.project)
-    printt(f"Recommended range: {COL_ACCENT}{TtsModelType.recommended_range_string(reco)}")
+    printt(f"Recommended range for this model: {COL_ACCENT}{TtsModelType.recommended_range_string(reco)}")
     printt()
 
     ask.ask_number_and_save(
@@ -609,8 +737,8 @@ def make_subst_label(state: State) -> str:
 
 
 SEG_SUBHEADING = \
-"""On import, text will be segmented into sentences and phrases using the settings
-shown below. Project language code can also affect how the text is segmented."""
+"""Text will be segmented into sentences and phrases using the settings shown
+below. Project language code can also affect how the text is segmented."""
 
 DIALOG_SEGMENTATION_DESC = \
 f"""Detects and splits dialog from surrounding narration,

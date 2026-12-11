@@ -105,9 +105,9 @@ device to CPU ({COL_ACCENT}Options > Whisper config > CPU{COL_DEFAULT}).""")
 
 HINT_CHATTERBOX_MULTILINGUAL_V3 = Hint(
     "chatterbox_multilingual_v3",
-    "Chatterbox Multilingual V3 is now available",
+    "Chatterbox Multilingual V3 is available",
 """This project's model is currently set to Chatterbox Multilingual V2.
-The newer version, V3, offers improved accuracy.
+The newer version has improved accuracy.
 Consider selecting "Chatterbox-Multilingual V3" under Voice settings."""
 )
 
@@ -210,13 +210,6 @@ HINT_SGL_OMNI_URL = Hint(
 """No remote TTS URL is set in your preferences. Set the URL of your
 SGL-Omni or audio.cpp server under "Options > Remote TTS server URL",
 then refresh the server listing."""
-)
-
-HINT_DIALOG_SEGMENTATION = Hint(
-    "dialog_segmentation",
-    "Tip",
-    f"""Consider enabling {COL_ACCENT}Dialog segmentation{COL_DEFAULT} (Text > Segmentation settings)
-if you plan to assign different voices to dialog in the text."""
 )
 
 HINT_DIALOG_VOICE = Hint(

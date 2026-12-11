@@ -85,8 +85,8 @@ def test_import_surfaces_failure_without_early_cleanup(saved_project, monkeypatc
         assert project.book is old_book
 
 
-def run_import(monkeypatch, project, source, accept, save_error=""):
-    """Drive on_select_import, recording the order of prompts, input requests and commits."""
+def run_import(monkeypatch, project, source, save_error=""):
+    """Drive on_select_import, recording the order of input requests, commits and deletes."""
     events: list[tuple[str, object]] = []
     incoming = make_book([('“New.”', Reason.PHRASE, DIALOG)])
 
@@ -101,12 +101,8 @@ def run_import(monkeypatch, project, source, accept, save_error=""):
         return save_error
 
     monkeypatch.setattr(text_menu.MenuUtil, "print_screen_heading", lambda *_: None)
-    monkeypatch.setattr(text_menu, "printt", lambda *_: None)
+    monkeypatch.setattr(text_menu, "printt", lambda *_, **__: None)
     monkeypatch.setattr(text_menu.ask, "ask_error", lambda msg: events.append(("error", msg)))
-    monkeypatch.setattr(
-        text_menu.ask, "ask_confirm",
-        lambda msg, *, echo_yes: events.append(("confirm", (msg, echo_yes))) or accept,
-    )
     monkeypatch.setattr(text_menu.ask, "ask_enter_to_continue", lambda *_: None)
     monkeypatch.setattr(text_menu.hints, "show_hint_if_necessary", lambda *_, **__: None)
     monkeypatch.setattr(type(project.sound_segments), "num_generated", lambda _: 0)
@@ -127,28 +123,28 @@ def run_import(monkeypatch, project, source, accept, save_error=""):
     return events
 
 
-@pytest.mark.parametrize("source", ["text", "manual", "epub"])
-@pytest.mark.parametrize("accept,save_error", [(False, ""), (True, ""), (True, "save failed")])
-def test_import_confirms_assignment_loss_before_asking_for_text(
-        saved_project, monkeypatch, source, accept, save_error):
-    # The prompt precedes the file/text request, counts every saved chunk, and
-    # declining never asks for input; errors never report import success.
-    project, results = saved_project
-    events = run_import(monkeypatch, project, source, accept, save_error)
-    kinds = [kind for kind, _ in events]
-    assert kinds[0] == "confirm"
-    prompt, echo_yes = cast(tuple[str, bool], events[0][1])
-    # Only file imports continue with console output; manual entry opens the editor.
-    assert echo_yes is (source != "manual")
-    message = strip_ansi_codes(prompt)
+def test_import_menu_lists_assignment_loss(saved_project, monkeypatch):
+    # The import menu's subheading, shown before any source is picked,
+    # counts every saved chunk that the import would discard.
+    project, _ = saved_project
+    monkeypatch.setattr(text_menu, "make_import_settings_text", lambda _: "")
+    state = cast(State, SimpleNamespace(project=project))
+    message = strip_ansi_codes(text_menu.make_import_subheading(state))
     assert "- Saved dialog assignments (2 chunks)\n" in message
     assert "roster and voice mappings will be preserved" in message
-    if not accept:
-        assert kinds == ["confirm"]
-    elif save_error:
-        assert kinds == ["confirm", "input", "commit", "error"]
+
+
+@pytest.mark.parametrize("source", ["text", "manual", "epub"])
+@pytest.mark.parametrize("save_error", ["", "save failed"])
+def test_import_keeps_assignments_for_commit_helper(saved_project, monkeypatch, source, save_error):
+    # Selecting a source asks for text, then commits; errors never report import success.
+    project, results = saved_project
+    events = run_import(monkeypatch, project, source, save_error)
+    kinds = [kind for kind, _ in events]
+    if save_error:
+        assert kinds == ["input", "commit", "error"]
     else:
-        assert kinds == ["confirm", "input", "commit", "delete"]
+        assert kinds == ["input", "commit", "delete"]
     # The menu never touches saved assignments itself; the commit helper owns that.
     assert SpeakerAssignFileUtil.load_attributions_file(project.dir_path) == results
 
@@ -159,10 +155,10 @@ def test_import_confirmation_lists_unreadable_assignments_without_count(tmp_path
     path = Path(SpeakerAssignFileUtil.attributions_path(str(tmp_path)))
     path.parent.mkdir()
     path.write_text("{invalid", encoding="utf-8")
-    message = strip_ansi_codes(text_menu.make_text_replacement_confirm_message(project))
+    message = strip_ansi_codes(text_menu.make_text_replacement_warning(project))
     assert "- Saved dialog assignments\n" in message
 
 
 def test_import_without_saved_assignments_does_not_mention_them(tmp_path):
     project = Project(dir_path=str(tmp_path), book=make_book([]))
-    assert text_menu.make_text_replacement_confirm_message(project) == ""
+    assert text_menu.make_text_replacement_warning(project) == ""

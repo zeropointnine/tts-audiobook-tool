@@ -39,7 +39,7 @@ This boundary keeps ebook handling from leaking into the rest of the application
 ### Implemented Pipeline
 
 ```text
-Replacement consequences (audio, markers, dialog assignments) are confirmed
+Segmentation settings and replacement consequences (audio, markers, dialog assignments) are confirmed
   ↓
 EPUB file selected in Text menu
   ↓
@@ -253,15 +253,15 @@ The first emitted logical section starts at phrase group `0`, so it does not nee
 
 ## Text Menu Integration
 
-The user-facing import entry point is the existing text menu:
+The user-facing entry point is **Text > Import text** for an empty project or **Text > Replace text** when the project already has text. Both open the same submenu (`TextMenu.import_menu`):
 
 ```python
-MenuItem("Import from EPUB file", on_set_text, data="epub")
+MenuItem("EPUB file", on_select_import, data="epub", hotkey="1")
 ```
 
-The EPUB branch in `on_set_text(...)` mirrors the existing text-file and manual import flow:
+The EPUB branch in `on_select_import(...)` mirrors the existing text-file and manual import flow:
 
-1. One replacement confirmation lists generated audio, markers, and saved dialog assignment chunks, when any exist. All of these are invalidated regardless of the incoming text, so the prompt comes before the user picks a file. The user can cancel without clearing anything.
+1. The import menu's subheading (`make_import_subheading`) shows the segmentation settings to be used (strategy, max words per segment, dialog segmentation) and lists generated audio, markers, and saved dialog assignment chunks, when any exist. All of these are invalidated regardless of the incoming text, so they're shown before the user picks a file; selecting a source is the confirmation. **[S] Change segmentation settings** opens the segmentation settings submenu. The user can back out without clearing anything.
 2. The app asks for an `.epub` path.
 3. `EpubExtractor.import_epub(...)` imports, extracts, segments, and returns an `EpubImportResult`.
 4. Significant warnings are shown as import-time FYIs, and the generated phrase groups are previewed.
@@ -290,6 +290,8 @@ On confirmed import:
 `PROJECT_TEXT_EPUB_FILE_NAME = "project_text.epub"` is defined in `tts_audiobook_tool/constants.py`.
 
 Re-importing the saved `project_text.epub` itself is supported: `EpubExtractor.copy_epub_to_project` detects that the source and destination reference the same file and skips the copy instead of failing.
+
+After a successful text-file or manual import, the menu removes the previous project-local EPUB copy without a separate confirmation. Cancellation or an import error leaves the copy alone. If cleanup fails, the menu warns without treating the import as failed.
 
 ### Import commit method
 

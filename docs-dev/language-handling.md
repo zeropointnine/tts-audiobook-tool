@@ -146,8 +146,8 @@ on the book (`BookSegmentationSettings.language_code`). Legacy serialized
 `applied_language_code` values are folded into this book setting while older projects
 are deserialized, but no project-level runtime mirror is retained. This is deliberate:
 if the user later changes `language_code`, the phrase groups still remember which
-language they were segmented under. UI surfaces (`segmentation_info_dialog.py`, the
-text menu's post-import summary) and the Textual text editor read
+language they were segmented under. UI surfaces (`segmentation_info_dialog.py`, the main
+menu's text status) and the Textual text editor read
 `book.segmentation_settings.language_code`; edited text is therefore re-segmented using
 the canonical book snapshot.
 
