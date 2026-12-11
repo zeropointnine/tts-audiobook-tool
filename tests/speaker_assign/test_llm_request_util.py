@@ -26,11 +26,13 @@ class FakeLlm:
         self.chunks_sent = 0
         self.chunks_sent_at_cancel: int | None = None
 
-    def send(self, _message, on_chunk, on_reasoning):
+    def send(self, _message, on_chunk, on_reasoning, on_response=None):
         if not self.streaming_starts.wait(3):
             return ""
         if self.error is not None:
             raise self.error
+        if on_response is not None:
+            on_response()
         reply = ""
         for callback, chunk in [(on_reasoning, c) for c in self.reasoning] + [(on_chunk, c) for c in self.answer]:
             self.chunks_sent += 1
@@ -84,7 +86,7 @@ def test_result_preserves_input_usage_when_cancelled_worker_has_not_finished(mon
     finished = threading.Event()
 
     class BlockedLlm(FakeLlm):
-        def send(self, _message, on_chunk, on_reasoning):
+        def send(self, _message, on_chunk, on_reasoning, on_response=None):
             self.last_input_tokens = 42
             self.last_output_tokens = 1
             on_reasoning("thinking")
@@ -289,3 +291,46 @@ def test_result_carries_the_sessions_finish_reason() -> None:
     llm.last_finish_reason = "length"
     result, _ = send(llm, {"n": 0})
     assert result.finish_reason == "length" and result.hit_output_limit
+
+
+def test_progress_distinguishes_acknowledgement_from_first_token():
+    # Headers alone change the phase without counting as streamed output or
+    # triggering a pending cancellation. Each request gets fresh progress.
+    class AcknowledgingLlm:
+        def __init__(self):
+            self.acknowledge = threading.Event()
+            self.release = threading.Event()
+
+        def send(self, _message, on_chunk, on_reasoning, on_response):
+            assert self.acknowledge.wait(3)
+            on_response()
+            assert self.release.wait(3)
+            on_chunk("ok")
+            return "ok"
+
+        def cancel_active_request(self):
+            self.release.set()
+
+    llm = AcknowledgingLlm()
+    for _ in range(2):
+        llm.acknowledge.clear()
+        llm.release.clear()
+        polls = []
+
+        def on_poll(progress):
+            polls.append(progress)
+            if progress.response_received:
+                llm.release.set()
+            else:
+                llm.acknowledge.set()
+
+        try:
+            result, events = send(llm, {"n": 1}, on_poll=on_poll)
+            assert not polls[0].response_received
+            assert any(p.response_received and not p.answer_chars for p in polls)
+            assert all(not p.reasoning_chars for p in polls)
+            assert result.cancelled and not result.abandoned
+            assert events == [CancelEvent.PENDING, CancelEvent.CANCELLING]
+        finally:
+            llm.acknowledge.set()
+            llm.release.set()

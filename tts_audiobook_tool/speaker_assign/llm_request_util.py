@@ -53,11 +53,14 @@ class CancelEvent(Enum):
 @dataclass(frozen=True)
 class LlmRequestProgress:
     """Characters received so far, seconds since the request started, and
-    whether a cancel request is waiting for the response to start."""
+    whether a cancel request is waiting for the response to start.
+    response_received means successful HTTP headers arrived, not that the
+    provider has confirmed prefill is running."""
     answer_chars: int
     reasoning_chars: int
     elapsed: float
     cancel_pending: bool = False
+    response_received: bool = False
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,7 @@ class LlmRequestUtil:
         reasoning_parts: list[str] = []
         reasoning_chars = 0
         outcome: dict[str, Any] = {}
+        response_received = threading.Event()
 
         def on_chunk(chunk: str) -> None:
             nonlocal answer_chars
@@ -171,7 +175,10 @@ class LlmRequestUtil:
 
         def run() -> None:
             try:
-                outcome["reply"] = llm.send(message, on_chunk=on_chunk, on_reasoning=on_reasoning)
+                outcome["reply"] = llm.send(
+                    message, on_chunk=on_chunk, on_reasoning=on_reasoning,
+                    on_response=response_received.set,
+                )
                 outcome["finish_reason"] = getattr(llm, "last_finish_reason", None)
                 outcome["output_tokens"] = getattr(llm, "last_output_tokens", None)
                 outcome["reasoning_tokens"] = getattr(llm, "last_reasoning_tokens", None)
@@ -218,7 +225,8 @@ class LlmRequestUtil:
 
             if on_poll is not None:
                 on_poll(LlmRequestProgress(
-                    answer_chars, reasoning_chars, time.monotonic() - started, cancel_pending=pending
+                    answer_chars, reasoning_chars, time.monotonic() - started,
+                    cancel_pending=pending, response_received=response_received.is_set(),
                 ))
 
         # A cancel request that coincided with completion still counts

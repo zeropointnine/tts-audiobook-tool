@@ -765,3 +765,36 @@ def test_anthropic_input_usage_survives_partial_stream_cancellation(monkeypatch)
     assert llm.send("hello", on_chunk=lambda _: llm.cancel_active_request()) == "Hi"
     assert llm.last_input_tokens == 42
     assert llm.last_output_tokens is None
+
+
+@pytest.mark.parametrize("api", ["openai", "anthropic"])
+def test_response_acknowledged_before_reading_stream(monkeypatch, api):
+    # Successful headers are observable even when no model tokens have arrived.
+    llm = make_openai_llm() if api == "openai" else make_anthropic_llm()
+    events = []
+    response = make_response()
+
+    def iter_lines(**_kwargs):
+        assert events == ["ack"]
+        events.append("body")
+        return iter(())
+
+    response.iter_lines.side_effect = iter_lines
+    monkeypatch.setattr("requests.post", lambda *a, **kw: response)
+    llm.send("Hi", on_chunk=lambda _: None, on_response=lambda: events.append("ack"))
+    assert events == ["ack", "body"]
+    response.close.assert_called_once()
+
+
+@pytest.mark.parametrize("api", ["openai", "anthropic"])
+def test_http_error_is_not_successful_acknowledgement(monkeypatch, api):
+    # An error response must not make the UI imply that inference was accepted.
+    import requests
+
+    llm = make_openai_llm() if api == "openai" else make_anthropic_llm()
+    response = make_response(status_error=requests.HTTPError("rejected"))
+    monkeypatch.setattr("requests.post", lambda *a, **kw: response)
+    acknowledged = []
+    with pytest.raises(requests.HTTPError):
+        llm.send("Hi", on_chunk=lambda _: None, on_response=lambda: acknowledged.append(True))
+    assert acknowledged == []

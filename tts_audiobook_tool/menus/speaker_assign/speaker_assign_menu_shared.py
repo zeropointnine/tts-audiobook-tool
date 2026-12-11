@@ -39,7 +39,9 @@ class StatusLine:
         elif progress.reasoning_chars:
             text = f"{COL_DEFAULT}Thinking: {COL_DIM}~{format_token_count(estimate_tokens(progress.reasoning_chars), realtime=True)} tokens{COL_DEFAULT}"
         else:
-            text = f"{COL_DEFAULT}Waiting for response: {COL_DIM}{duration_string(progress.elapsed)}"
+            phase = ("Waiting for first token..." if progress.response_received
+                     else "Waiting for response...")
+            text = f"{COL_DEFAULT}{phase} {COL_DIM}{duration_string(progress.elapsed)}"
             if progress.cancel_pending:
                 text += " (cancel pending)"
             text += COL_DEFAULT

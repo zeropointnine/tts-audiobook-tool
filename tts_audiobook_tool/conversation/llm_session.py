@@ -132,10 +132,11 @@ class LlmSession:
         on_chunk: Callable[[str], None] | None = None,
         interrupt_event: threading.Event | None = None,
         on_reasoning: Callable[[str], None] | None = None,
+        on_response: Callable[[], None] | None = None,
     ) -> str:
         """Serialize one history transaction and provider request."""
         with self._send_lock:
-            return self._send(message, on_chunk, interrupt_event, on_reasoning)
+            return self._send(message, on_chunk, interrupt_event, on_reasoning, on_response)
 
     def _send(
         self,
@@ -143,12 +144,16 @@ class LlmSession:
         on_chunk: Callable[[str], None] | None = None,
         interrupt_event: threading.Event | None = None,
         on_reasoning: Callable[[str], None] | None = None,
+        on_response: Callable[[], None] | None = None,
     ) -> str:
         """Send a user message and return the assistant reply.
 
         Blocks until the full reply is received. If on_chunk is provided, streams
         the response and calls on_chunk(text) for each incremental chunk; the full
         concatenated string is still returned at the end.
+        For streaming requests, on_response runs once successful HTTP headers
+        arrive, before reading the body. It does not confirm model prefill;
+        servers may send headers before or after queueing/prefill.
 
         If interrupt_event is set mid-stream, streaming stops after the next chunk
         and the partial reply is returned. If no content was received before the
@@ -180,10 +185,10 @@ class LlmSession:
         try:
             if self.resolved_api_type == "anthropic":
                 payload = self.build_anthropic_payload(history_snapshot)
-                reply = self.call_anthropic(payload, on_chunk, interrupt_event, on_reasoning)
+                reply = self.call_anthropic(payload, on_chunk, interrupt_event, on_reasoning, on_response)
             else:
                 payload = self.build_openai_payload(history_snapshot)
-                reply = self.call_openai(payload, on_chunk, interrupt_event, on_reasoning)
+                reply = self.call_openai(payload, on_chunk, interrupt_event, on_reasoning, on_response)
         except Exception as e:
             L.e(f"[llm] request failed after {time.monotonic() - send_t0:.1f}s: {type(e).__name__}: {e}")
             with self.history_lock:
@@ -323,6 +328,7 @@ class LlmSession:
         on_chunk: Callable[[str], None] | None,
         interrupt_event: threading.Event | None = None,
         on_reasoning: Callable[[str], None] | None = None,
+        on_response: Callable[[], None] | None = None,
     ) -> str:
         headers = {
             "Authorization": f"Bearer {self.token}",
@@ -346,6 +352,8 @@ class LlmSession:
                 timeout=self.timeout,
             )
             response.raise_for_status()
+            if on_response is not None:
+                on_response()
             L.i(f"[llm] openai: headers ok in {time.monotonic() - t0:.1f}s, reading stream")
             full_text = ""
             reasoning_text = ""
@@ -455,6 +463,7 @@ class LlmSession:
         on_chunk: Callable[[str], None] | None,
         interrupt_event: threading.Event | None = None,
         on_reasoning: Callable[[str], None] | None = None,
+        on_response: Callable[[], None] | None = None,
     ) -> str:
         headers = {
             "x-api-key": self.token,
@@ -475,6 +484,8 @@ class LlmSession:
                 timeout=self.timeout,
             )
             response.raise_for_status()
+            if on_response is not None:
+                on_response()
             L.i(f"[llm] anthropic: headers ok in {time.monotonic() - t0:.1f}s, reading stream")
             full_text = ""
             thinking_text = ""

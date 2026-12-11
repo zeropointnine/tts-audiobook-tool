@@ -21,7 +21,7 @@ def test_estimate_tokens(chars, expected):
     (0, 5_368, "Thinking: ~1.3K tokens"),
     (0, 3_200, "Thinking: ~0.8K tokens"),
     (1, 0, "Receiving: ~0.0K tokens"),
-    (0, 0, "Waiting for response: 1s"),
+    (0, 0, "Waiting for response... 1s"),
 ])
 def test_progress_displays_token_estimates(capsys, answer, reasoning, expected):
     # Both menus share this display; answer progress takes precedence over thinking.
@@ -72,3 +72,17 @@ def test_format_rate(output_tokens, reasoning, elapsed, expected):
     usage.add(LlmRequestResult(reply="", reasoning=reasoning, elapsed=elapsed,
                                output_tokens=output_tokens))
     assert usage.format_rate(elapsed) == expected
+
+
+@pytest.mark.parametrize("answer, reasoning, pending, expected", [
+    (0, 0, False, "Waiting for first token... 1s"),
+    (0, 0, True, "Waiting for first token... 1s (cancel pending)"),
+    (1, 0, False, "Receiving:"),
+    (0, 1, False, "Thinking:"),
+])
+def test_acknowledged_progress(capsys, answer, reasoning, pending, expected):
+    # Acknowledgement only affects the silent phase; output still takes precedence.
+    StatusLine().update_progress(LlmRequestProgress(
+        answer, reasoning, 1, cancel_pending=pending, response_received=True,
+    ))
+    assert expected in strip_ansi_codes(capsys.readouterr().out)
