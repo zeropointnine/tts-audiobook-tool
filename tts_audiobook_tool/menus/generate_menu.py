@@ -208,7 +208,7 @@ class GenerateMenu:
 
         MenuUtil.options_menu(
             state=state,
-            heading_text=make_tolerance_label(state),
+            heading_text="Word error tolerance",
             labels=[item.label for item in list(Strictness)],
             sublabels=[low_desc, medium_desc, high_desc, intolerant_desc],
             values=[item for item in list(Strictness)],

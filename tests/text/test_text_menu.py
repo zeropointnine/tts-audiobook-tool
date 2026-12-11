@@ -6,7 +6,10 @@ import pytest
 import tts_audiobook_tool.menus.text_menu as text_menu_module
 from tts_audiobook_tool.app_types import SegmentationStrategy
 from tts_audiobook_tool.constants import COL_DIM
-from tts_audiobook_tool.constants_hints import HINT_DIALOG_VOICE, HINT_TOLERANCE_FIRST_CLASS
+from tts_audiobook_tool.constants_hints import (
+    HINT_DIALOG_SEGMENTATION,
+    HINT_DIALOG_VOICE,
+)
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader
 from tts_audiobook_tool.menus.text_menu import TextMenu, on_select_import
 from tts_audiobook_tool.menus.voice.voice_menu_shared import VoiceMenuShared
@@ -189,7 +192,7 @@ def test_text_menu_reports_technical_launch_failure(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("source_kind", ["manual", "text", "epub"])
-def test_text_import_shows_tolerance_hint_for_first_class_language(
+def test_text_import_shows_dialog_segmentation_hint(
     monkeypatch, source_kind: str
 ) -> None:
     hint_calls: list[tuple[object, object, bool]] = []
@@ -280,61 +283,10 @@ def test_text_import_shows_tolerance_hint_for_first_class_language(
 
     on_select_import(state, MenuItem("Import", lambda *_: None, data=source_kind))
 
-    assert hint_calls == [(prefs, HINT_TOLERANCE_FIRST_CLASS, False)]
-
-
-def test_text_import_does_not_show_tolerance_hint_for_other_language(monkeypatch) -> None:
-    hint_calls: list[object] = []
-    project = SimpleNamespace(
-        sound_segments=SimpleNamespace(num_generated=lambda: 0, delete_all=lambda: None),
-        max_words=40,
-        segmentation_strategy=SegmentationStrategy.SENTENCE,
-        language_code="fr",
-        dialog_segmentation=False,
-        dir_path="/tmp/project",
-        markers=set(),
-        word_substitutions={},
-        has_multiple_book_sections=lambda: False,
-        book=SimpleNamespace(
-            segmentation_settings=SimpleNamespace(
-                language_code="fr",
-                max_words_per_segment=40,
-                strategy=SegmentationStrategy.SENTENCE,
-                dialog_segmentation=False,
-            )
-        ),
-    )
-    state = cast(
-        State,
-        SimpleNamespace(
-            project=project,
-            prefs=object(),
-        ),
-    )
-    monkeypatch.setattr(
-        text_menu_module.ask_phrase_groups,
-        "get_from_std_in",
-        lambda *args, **kwargs: ([object()], "Raw text"),
-    )
-    monkeypatch.setattr(
-        text_menu_module.ProjectTextIOUtil,
-        "set_phrase_groups_and_save",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None
-    )
-    monkeypatch.setattr(text_menu_module.ask, "ask_enter_to_continue", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        text_menu_module.hints,
-        "show_hint_if_necessary",
-        lambda *args, **kwargs: hint_calls.append(args),
-    )
-
-    on_select_import(state, MenuItem("Import", lambda *_: None, data="manual"))
-
-    assert hint_calls == []
+    # The dialog-segmentation nudge is the only hint in this fixture (segmentation is off).
+    assert hint_calls == [
+        (prefs, HINT_DIALOG_SEGMENTATION, True),
+    ]
 
 
 def make_dialog_import_state(
@@ -403,54 +355,62 @@ def run_dialog_import(
     ("dialog_segmentation", "dialog_line_count"),
     [(False, 0), (True, 0), (True, 2)],
 )
-def test_import_summary_reports_dialog_lines_and_prompts_only_when_found(
-    monkeypatch, dialog_segmentation: bool, dialog_line_count: int,
-) -> None:
-    # Dialog is no longer assigned a voice on import: the summary reports the
-    # detected lines, and the voice-2 assignment is an opt-in prompt (declined
-    # here, which leaves voices as they were).
+def test_import_summary_reports_dialog_lines(monkeypatch, dialog_segmentation: bool, dialog_line_count: int) -> None:
+    # The import summary reports the detected dialog lines; voice assignment
+    # is left to the Voices menu.
     from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT
 
     state, project = make_dialog_import_state(dialog_segmentation, dialog_line_count)
-    record = run_dialog_import(monkeypatch, state, [False] if dialog_line_count else [])
+    record = run_dialog_import(monkeypatch, state, [])
 
     assert f"{COL_DEFAULT}- Dialog segmentation:{COL_ACCENT} {dialog_segmentation}" in record["printed"]
     detected = [line for line in record["printed"] if strip_ansi_codes(line).startswith("  Dialog lines detected:")]
     assert detected == (
         [f"{COL_DEFAULT}  Dialog lines detected:{COL_ACCENT} {dialog_line_count}"] if dialog_segmentation else []
     )
-    if dialog_line_count:
-        assert record["prompts"][0].startswith(f"Assign the {dialog_line_count} dialog lines to voice sample 2?")
     assert [group.voice_index for group in project.phrase_groups] == [0] * (1 + dialog_line_count)
     assert record["book_saves"] == [] and project.save_calls == []
     assert (HINT_DIALOG_VOICE in record["hints"]) is bool(dialog_line_count)
 
 
-def test_accepting_dialog_voice_prompt_assigns_voice_2(monkeypatch) -> None:
-    # Accepting assigns only the dialog lines to voice sample 2 (index 1) and
-    # saves the text; no further prompt follows.
-    state, project = make_dialog_import_state(True, 2)
-    record = run_dialog_import(monkeypatch, state, [True])
+@pytest.mark.parametrize("dialog_segmentation", [False, True])
+def test_import_shows_dialog_segmentation_hint_only_when_disabled(
+    monkeypatch, dialog_segmentation: bool,
+) -> None:
+    # The one-time nudge toward dialog segmentation must not appear when the
+    # feature is already enabled.
+    state, _ = make_dialog_import_state(dialog_segmentation, 0)
+    record = run_dialog_import(monkeypatch, state, [])
 
-    assert [group.voice_index for group in project.phrase_groups] == [0, 1, 1]
-    assert record["book_saves"] == [project]
-    assert len(record["prompts"]) == 1
-    assert project.save_calls == []
+    assert (HINT_DIALOG_SEGMENTATION in record["hints"]) is not dialog_segmentation
 
 
-def test_dialog_voice_prompt_rolls_back_when_saving_fails(monkeypatch) -> None:
-    # In-memory voices must match the file on disk after a failed save.
-    state, project = make_dialog_import_state(True, 1)
-    errors: list[str] = []
-    monkeypatch.setattr(text_menu_module.ask, "ask_error", errors.append)
-    monkeypatch.setattr(text_menu_module.ProjectTextIOUtil, "save_book", lambda project: "disk full")
-    monkeypatch.setattr(text_menu_module.ask, "ask_confirm", lambda message, *, echo_yes: True)
-    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: None)
+def test_enabling_dialog_segmentation_marks_import_hint_seen(monkeypatch) -> None:
+    # Enabling the feature directly retires the one-time import nudge;
+    # disabling it again must not touch the hint state.
+    captured: dict = {}
 
-    text_menu_module.ask_assign_dialog_voice(state, 1)
+    def fake_options_menu(**kwargs):
+        captured["on_select"] = kwargs["on_select"]
 
-    assert [group.voice_index for group in project.phrase_groups] == [0, 0]
-    assert errors == ["disk full"]
+    monkeypatch.setattr(text_menu_module.MenuUtil, "options_menu", fake_options_menu)
+    monkeypatch.setattr(text_menu_module, "print_feedback", lambda *args, **kwargs: None)
+
+    hint_keys: list[str] = []
+    pref_saves: list[bool] = []
+    project = SimpleNamespace(dialog_segmentation=False, save=lambda: None)
+    prefs = SimpleNamespace(set_hint_true=hint_keys.append, save=lambda: pref_saves.append(True))
+    state = cast(State, SimpleNamespace(project=project, prefs=prefs))
+
+    TextMenu.dialog_segmentation_menu(state)
+    captured["on_select"](True)
+
+    assert project.dialog_segmentation is True
+    assert hint_keys == [HINT_DIALOG_SEGMENTATION.key]
+    assert pref_saves == [True]
+
+    captured["on_select"](False)
+    assert hint_keys == [HINT_DIALOG_SEGMENTATION.key]
 
 
 def make_import_project(

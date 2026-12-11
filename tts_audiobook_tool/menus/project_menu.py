@@ -181,7 +181,7 @@ def on_language(state: State, __: MenuItem) -> None:
         return ""
 
     prompt = f"Enter two-letter language code {COL_DIM}(Eg, \"en\", \"es\", \"zh\", \"pt\", etc){COL_DEFAULT}:"
-    did_save = ask.ask_string_and_save(
+    ask.ask_string_and_save(
         state.project,
         prompt,
         "language_code",
@@ -190,12 +190,6 @@ def on_language(state: State, __: MenuItem) -> None:
         normalizer=lambda value: value.strip().lower(),
     )
     Whitelist().set_language_code(state.project.language_code)
-    if did_save and Whitelist.supports_language(state.project.language_code):
-        hints.show_hint_if_necessary(
-            state.prefs,
-            HINT_TOLERANCE_FIRST_CLASS,
-            and_prompt=True,
-        )
 
 LANGUAGE_CODE_DESC = f"""For best results, set the book's main language before importing text.
 The app uses it when splitting text into sentences and phrases and to check

@@ -28,7 +28,7 @@ The {COL_ACCENT}combined{COL_DEFAULT} subdirectory contains the final, concatena
 
 HINT_LINE_BREAKS = Hint(
     "line_breaks",
-    "Note:",
+    "Note",
     "Line breaks are treated as paragraph delimiters.\nIf your source text uses manual line breaks for word wrapping\n(eg, Project Gutenberg), you will want to reformat it first."
 )
 
@@ -141,13 +141,6 @@ f"""Because language code is not en or es, the setting \"Word error tolerance\"
 has been automatically set to \"Low\""""
 )
 
-HINT_TOLERANCE_FIRST_CLASS = Hint(
-    "tolerance_first_class",
-    "Note",
-f"""The app has enhanced word error detection logic for language codes \"en\" and \"es\".
-Consider setting \"Word error tolerance\" to Moderate or even Strict."""
-)
-
 HINT_SEED = Hint(
     "seed",
     "Note",
@@ -219,17 +212,22 @@ SGL-Omni or audio.cpp server under "Options > Remote TTS server URL",
 then refresh the server listing."""
 )
 
+HINT_DIALOG_SEGMENTATION = Hint(
+    "dialog_segmentation",
+    "Tip",
+    f"""Consider enabling {COL_ACCENT}Dialog segmentation{COL_DEFAULT} (Text > Segmentation settings)
+if you plan to assign different voices to dialog in the text."""
+)
+
 HINT_DIALOG_VOICE = Hint(
     "dialog_lines",
     "Dialog voices",
-"""Because dialog segmentation was enabled for this import,
-detected dialog lines have been marked as dialog.
+f"""Dialog segmentation detected and marked dialog lines in your text.
 
-To generate dialog using voices other than the narrator's:
-(1) Add more voice samples
-(2) Assign voices to the dialog lines: in Voices > Voice/line editor
-    (press [D] to select all dialog lines), or per character using
-    Voices > Auto-identify characters."""
+To take advantage of them, add one or more additional voice samples
+and assign the dialog lines to them: in Voices > Voice/line editor
+(press [D] to select all dialog lines), or per character using
+{COL_ACCENT}Auto-identify characters{COL_DEFAULT} to automate the process."""
 )
 
 HINT_LLM_API_KEY_REMOVED = Hint(

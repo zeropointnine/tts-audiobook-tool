@@ -258,7 +258,7 @@ The flag is independent of `voice_index`: assigning any voice, including voice s
 
 - "Auto-identify characters" attributes the flagged lines (grouped into utterances by opening quote marks) to characters, and requires text imported with dialog segmentation enabled; otherwise the user must re-import.
 
-Detection assigns no voice. At the end of an import that found dialog, the user is asked (default no) whether to assign the dialog lines to zero-based `voice_index = 1`—voice sample 2 in the UI. The assignment takes effect directly; every line always uses its own (clamped) `voice_index`. Multi-item batching honors line assignments: each generation round is split into per-voice sub-batches (groups of batches), so every line is generated with its own voice sample.
+Detection assigns no voice, and no voice is assigned at import time; the user assigns voices through the Voices menu (voice/line editor or "Auto-identify characters"). Every line always uses its own (clamped) `voice_index`. Multi-item batching honors line assignments: each generation round is split into per-voice sub-batches (groups of batches), so every line is generated with its own voice sample.
 
 ### Pre-v3 books
 

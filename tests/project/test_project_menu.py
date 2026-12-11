@@ -7,7 +7,6 @@ import pytest
 import tts_audiobook_tool.ask as ask_module
 import tts_audiobook_tool.menus.project_menu as project_menu_module
 from tts_audiobook_tool.app_types import Strictness
-from tts_audiobook_tool.constants_hints import HINT_TOLERANCE_FIRST_CLASS
 from tts_audiobook_tool.menus.menu_util import MenuItem
 from tts_audiobook_tool.menus.project_menu import ProjectMenu, on_close_project, on_language
 from tts_audiobook_tool.prefs import Prefs
@@ -27,52 +26,31 @@ class SaveableProject(SimpleNamespace):
 
 
 @pytest.mark.parametrize(("entered_code", "expected_code"), [(" EN ", "en"), ("Es", "es")])
-def test_language_change_normalizes_and_shows_tolerance_hint(
+def test_language_change_normalizes_code(
     monkeypatch, entered_code: str, expected_code: str
 ) -> None:
     project = SaveableProject(language_code="fr", strictness=Strictness.LOW)
-    prefs = object()
-    state = cast(State, SimpleNamespace(project=project, prefs=prefs))
-    hint_calls: list[tuple[object, object, bool]] = []
+    state = cast(State, SimpleNamespace(project=project, prefs=object()))
 
-    stub_language_prompt(monkeypatch, entered_code, hint_calls)
+    stub_language_prompt(monkeypatch, entered_code)
 
     on_language(state, MenuItem("Language", lambda *_: None))
 
     assert project.language_code == expected_code
     assert project.save_count == 1
-    assert hint_calls == [(prefs, HINT_TOLERANCE_FIRST_CLASS, True)]
-
-
-@pytest.mark.parametrize("entered_code", ["en-US", "EN", "eng", "es-MX", "spa"])
-def test_language_change_shows_tolerance_hint_for_first_class_aliases(
-    monkeypatch, entered_code: str
-) -> None:
-    project = SaveableProject(language_code="fr", strictness=Strictness.LOW)
-    prefs = object()
-    state = cast(State, SimpleNamespace(project=project, prefs=prefs))
-    hint_calls: list[tuple[object, object, bool]] = []
-
-    stub_language_prompt(monkeypatch, entered_code, hint_calls)
-
-    on_language(state, MenuItem("Language", lambda *_: None))
-
-    assert hint_calls == [(prefs, HINT_TOLERANCE_FIRST_CLASS, True)]
 
 
 @pytest.mark.parametrize("entered_code", ["", "123", "fr"])
-def test_language_change_does_not_show_tolerance_hint_when_not_saved_to_en_or_es(
+def test_language_change_saves_only_valid_codes(
     monkeypatch, entered_code: str
 ) -> None:
     project = SaveableProject(language_code="de", strictness=Strictness.LOW)
     state = cast(State, SimpleNamespace(project=project, prefs=object()))
-    hint_calls: list[tuple[object, object, bool]] = []
 
-    stub_language_prompt(monkeypatch, entered_code, hint_calls)
+    stub_language_prompt(monkeypatch, entered_code)
 
     on_language(state, MenuItem("Language", lambda *_: None))
 
-    assert hint_calls == []
     if entered_code == "fr":
         assert project.language_code == "fr"
         assert project.save_count == 1
@@ -130,7 +108,6 @@ def test_close_project_cancelled_keeps_project(monkeypatch, tmp_path):
 def stub_language_prompt(
     monkeypatch,
     entered_code: str,
-    hint_calls: list[tuple[object, object, bool]],
 ) -> None:
     monkeypatch.setattr(project_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
     monkeypatch.setattr(project_menu_module, "printt", lambda *args, **kwargs: None)
@@ -141,13 +118,6 @@ def stub_language_prompt(
         project_menu_module.Whitelist,
         "set_language_code",
         lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        project_menu_module.hints,
-        "show_hint_if_necessary",
-        lambda prefs, hint, and_prompt=False: hint_calls.append(
-            (prefs, hint, and_prompt)
-        ),
     )
 
 

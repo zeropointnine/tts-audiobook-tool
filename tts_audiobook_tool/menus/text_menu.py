@@ -8,7 +8,6 @@ from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.text_ops.epub_extractor import EpubExtractor, EpubImportResult
 from tts_audiobook_tool.text_ops.epub_format_reapply import reapply_epub_formatting
 from tts_audiobook_tool.text_ops.epub_images import replace_project_images
-from tts_audiobook_tool.text_ops.whitelist import Whitelist
 from tts_audiobook_tool.menus.epub_menu_util import EpubMenuUtil
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.project import Project
@@ -364,6 +363,10 @@ class TextMenu:
         def on_select(value: bool) -> None:
             state.project.dialog_segmentation = value
             state.project.save()
+            if value:
+                # Enabling the feature makes the import nudge hint moot
+                state.prefs.set_hint_true(HINT_DIALOG_SEGMENTATION.key)
+                state.prefs.save()
             print_feedback("Dialog segmentation set to:", str(value))
 
         MenuUtil.options_menu(
@@ -463,6 +466,11 @@ def on_select_import(state: State, item: MenuItem) -> bool:
             heading = "Import text manually"
         case _:
             raise Exception("Bad value")
+    # One-time nudge toward dialog segmentation if it isn't enabled yet,
+    # shown before the screen clears for the import heading
+    if not state.project.dialog_segmentation:
+        hints.show_hint_if_necessary(state.prefs, HINT_DIALOG_SEGMENTATION, and_prompt=True)
+
     MenuUtil.print_screen_heading(state, heading)
 
     # Confirm before invalidating text-dependent project data. Manual entry opens a full-screen editor.
@@ -595,14 +603,6 @@ def on_select_import(state: State, item: MenuItem) -> bool:
     printt()
 
     if dialog_line_count:
-        ask_assign_dialog_voice(state, dialog_line_count)
-
-    if Whitelist.supports_language(state.project.language_code):
-        hints.show_hint_if_necessary(
-            state.prefs,
-            HINT_TOLERANCE_FIRST_CLASS
-        )
-    if dialog_line_count:
         hints.show_hint_if_necessary(
             state.prefs,
             HINT_DIALOG_VOICE,
@@ -611,36 +611,6 @@ def on_select_import(state: State, item: MenuItem) -> bool:
     ask.ask_enter_to_continue()
 
     return False
-
-# Zero-based; voice sample 2 in the UI
-DIALOG_VOICE_INDEX = 1
-
-def ask_assign_dialog_voice(state: State, dialog_line_count: int) -> None:
-    """
-    Opt-in convenience at the end of text import: assigns every detected
-    dialog line to voice sample 2.
-    """
-    lines_noun = make_noun("line", "lines", dialog_line_count)
-    prompt = (
-        f"Assign the {dialog_line_count} dialog {lines_noun} to voice sample 2?\n"
-        f"Press {make_hotkey_string('Y')} to confirm: "
-    )
-    if not ask.ask_confirm(prompt, echo_yes=True):
-        return
-
-    dialog_groups = [group for group in state.project.phrase_groups if group.is_dialog]
-    previous = [group.voice_index for group in dialog_groups]
-    for group in dialog_groups:
-        group.voice_index = DIALOG_VOICE_INDEX
-    err = ProjectTextIOUtil.save_book(state.project)
-    if err:
-        for group, voice_index in zip(dialog_groups, previous, strict=True):
-            group.voice_index = voice_index
-        ask.ask_error(err)
-        return
-    printt(f"Assigned {len(dialog_groups)} dialog {lines_noun} to voice sample 2")
-    printt()
-
 
 def on_ask_max_size(state: State, _) -> None:
 
