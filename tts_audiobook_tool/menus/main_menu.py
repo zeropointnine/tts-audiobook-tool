@@ -1,7 +1,7 @@
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.menus.concat_menu import ConcatMenu
 from tts_audiobook_tool.menus.chat_menu import ChatMenu
-from tts_audiobook_tool.menus.menu_shared import make_concat_menu_heading
+from tts_audiobook_tool.menus.menu_shared import CONCAT_MENU_LABEL
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.menus.real_time_playback_menu import RealTimePlaybackMenu
 from tts_audiobook_tool.menus.options_menu import OptionsMenu
@@ -45,7 +45,7 @@ class MainMenu:
 
         def make_items(_) -> list[MenuItem]:
             items = []
-            items.append(MenuSubheader("Main"))
+            items.append(MenuSubheader("Create audiobook"))
             items.append(
                 MenuItem(
                     "Project", lambda _, __: ProjectMenu.menu(state), hotkey="p"
@@ -66,7 +66,7 @@ class MainMenu:
                 )
             )
             items.append(
-                MenuItem(make_concat_menu_heading, on_concat, hotkey="c")
+                MenuItem(CONCAT_MENU_LABEL, on_concat, hotkey="c")
             )
 
             items.append(MenuSubheader("Voicelab"))
@@ -78,10 +78,11 @@ class MainMenu:
             items.append(
                 MenuItem("Voice chat", on_chat, hotkey="l")
             )
-            items.append(MenuSubheader("Options and tools"))
+            # Footer group: self-explanatory utility items need no subheader
             items.append(
                 MenuItem(
-                    "Options", lambda _, __: OptionsMenu.menu(state), hotkey="o"
+                    "Options", lambda _, __: OptionsMenu.menu(state), hotkey="o",
+                    blank_line_before=True,
                 )
             )
             items.append(

@@ -563,7 +563,7 @@ backfill path for projects imported before images were supported.
 
 ### Options
 
-**Create audiobook → Embed images** is shown for EPUB projects; its label summarizes the
+**Concatenate → Embed images** is shown for EPUB projects; its label summarizes the
 current state (`False`, or `True, <image size>`), and it opens the **Embed images from
 the source EPUB** submenu. The
 per-project `embed_epub_images` setting defaults to `true`, including for older

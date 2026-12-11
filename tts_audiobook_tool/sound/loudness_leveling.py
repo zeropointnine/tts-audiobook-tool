@@ -59,8 +59,10 @@ class LevelingStats:
         if reduction_db > 0:
             self.mix_limited += 1
 
-    def summary(self, specs: NormalizationSpecs) -> str:
-        s = f"Loudness leveling ({specs.label}, {specs.i:g} LUFS): {self.count} segments"
+    def summary(self, specs: NormalizationSpecs) -> tuple[str, str]:
+        """ Returns label and value, for the caller to style """
+        label = f"Loudness leveling ({specs.label}, {specs.i:g} LUFS)"
+        s = f"{self.count} segments"
         details = []
         if self.limited:
             details.append(f"peak-limited {self.limited}")
@@ -70,7 +72,7 @@ class LevelingStats:
             details.append(f"clamped {self.clamped}")
         if self.unmeasured:
             details.append(f"too short {self.unmeasured}")
-        return s + (", " + ", ".join(details) if details else "")
+        return label, s + (", " + ", ".join(details) if details else "")
 
 
 class LoudnessLeveling:

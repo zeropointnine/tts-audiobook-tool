@@ -5,7 +5,7 @@ from tts_audiobook_tool import ask
 from tts_audiobook_tool.constants_hints import *
 from tts_audiobook_tool.app_types.output_range_info import OutputRangeInfo
 from tts_audiobook_tool.menus.section_markers_menu import SectionMarkersMenu
-from tts_audiobook_tool.menus.menu_shared import make_concat_menu_heading, make_full_output_files_subheading, make_output_files_subheading, make_output_range_info_strings
+from tts_audiobook_tool.menus.menu_shared import CONCAT_MENU_LABEL, make_full_output_files_subheading, make_output_files_subheading, make_output_range_info_strings
 from tts_audiobook_tool.concat_util import ConcatUtil
 from tts_audiobook_tool.constants import *
 from tts_audiobook_tool.constants_config import *
@@ -194,7 +194,7 @@ class ConcatMenu:
 
             return items
 
-        MenuUtil.menu(state, make_concat_menu_heading, make_items, subheading=make_output_files_subheading)
+        MenuUtil.menu(state, CONCAT_MENU_LABEL, make_items, subheading=make_output_files_subheading)
 
     @staticmethod
     def file_type_menu(state: State) -> None:
@@ -695,6 +695,8 @@ def ask_output_indices_and_make(state: State) -> None:
         bookmark_indices = []
 
         noun = make_noun('file', 'files', len(output_indices))
+        # The separator divides file selection from the summary below,
+        # so the two file lists don't run together
         s = f"Will create the following {type_string} {noun}:"
         print_accent_separator(s, and_blank_line=False)
 
@@ -718,8 +720,9 @@ def ask_output_indices_and_make(state: State) -> None:
             bookmark_indices = []
 
         info = OutputRangeInfo.make_single_info(state.project)
-        s = f"Will create a single {type_string} file:"
-        print_accent_separator(s, and_blank_line=False)
+        # Nothing precedes this on screen, so unlike the multi-file summary,
+        # it needs no separator
+        printt(f"Will create a single {type_string} file:")
         s = f"    All lines "
         s += f"({info.num_files_exist}/{info.num_segments} generated){COL_DEFAULT}"
         printt(s)

@@ -93,10 +93,13 @@ class ConcatRenderResult:
     shortened), the map from the saved segment to the edited one (None where
     nothing was edited). STT word timings are recorded against the unedited
     saved audio, so subdivision has to push them through this map.
+
+    report_lines are the post-render metrics, for the caller to print.
     """
 
     durations: list[float]
     gap_trim_maps: list[GapTrimMap | None] = field(default_factory=list)
+    report_lines: list[str] = field(default_factory=list)
 
     @property
     def gap_trim_count(self) -> int:
@@ -199,7 +202,9 @@ class ConcatUtil:
             if len(file_cut_indices) > 1:
                 message += f" {i+1} of {len(file_cut_indices)} - output file {file_cut_index+1}"
             message += "..."
-            print_accent_separator(message)
+            print_accent_separator(message, and_blank_line=False)
+            printt(f"{COL_DIM}Press {make_hotkey_string('CTRL-C', outer_color=COL_DIM)} to interrupt")
+            printt()
 
             if state.project.chapter_mode == SectionMarkerMode.FILES:
                 ranges = make_file_line_ranges(state.project.markers, len(state.project.phrase_groups))
@@ -424,6 +429,8 @@ class ConcatUtil:
         else:
             durations = result.durations
             gap_trim_maps = result.gap_trim_maps
+            # Printed as one block once the file is saved
+            report_lines = list(result.report_lines)
 
         # [2] App metadata (final file)
 
@@ -461,23 +468,25 @@ class ConcatUtil:
                 cache=abr_image_cache,
             )
         if abr_images.missing_file_names:
-            printt(
+            report_lines.append(
                 f"{COL_DIM_ITALICS}Warning: {len(abr_images.missing_file_names)} referenced "
                 f"image file(s) missing or unreadable in {PROJECT_IMAGES_SUBDIR}/; skipped"
             )
             L.w(f"Missing project images: {abr_images.missing_file_names}")
         if abr_images.no_webp_file_names:
-            printt(
+            report_lines.append(
                 f"{COL_DIM_ITALICS}Warning: skipped {len(abr_images.no_webp_file_names)} image(s): "
                 f"the \"{state.project.epub_image_size.label}\" image size encodes WebP, which this "
                 "Pillow installation does not support. Choose the Original image size to embed them."
             )
             L.w(f"Skipped images without Pillow WebP support: {abr_images.no_webp_file_names}")
         if abr_images.blobs:
-            printt(
-                f"{COL_DIM_ITALICS}Embedding {len(abr_images.blobs)} "
-                f"{make_noun('image', 'images', len(abr_images.blobs))}"
-            )
+            num_images = len(abr_images.blobs)
+            report_lines.append(make_label_value_string(
+                "Embedded", f"{num_images} {make_noun('image', 'images', num_images)}"
+            ))
+        # Same format as the progress line's running timestamp
+        report_lines.append(make_label_value_string("Duration", time_stamp(sum(durations), with_tenth=False)))
         app_meta = AppMetadata(
             timed_phrases=timed_phrases,
             title=state.project.book.title,
@@ -503,6 +512,12 @@ class ConcatUtil:
             delete_intermediate_files()
             return "", err
         else:
+            # The erased progress line leaves the cursor below a blank line,
+            # so the block needs only a trailing blank line, separating it from "Saved"
+            if report_lines:
+                for line in report_lines:
+                    printt(line)
+                printt()
             delete_intermediate_files(keep_final=True)
             return final_path, "" # success
 
@@ -683,7 +698,7 @@ class ConcatUtil:
             room_tone_db += level_offset_db
         leveling_stats = LevelingStats()
 
-        Interrupts().set("concat")
+        Interrupts().set("concatenating")
 
         # Render-time break effect rules. The tracker is fed one entry per
         # flushed (present) segment, in emission order.
@@ -887,11 +902,13 @@ class ConcatUtil:
                 flush_pending(None)
 
             if print_progress:
-                printt()
-            printt()
+                # Erases the in-place progress line, leaving the cursor at its start,
+                # so the next printed line takes its place
+                print("\x1b[1G\x1b[K", end="", flush=True)
 
-            if print_progress:
-                ConcatUtil.print_render_metrics(gap_trim_maps, leveling_stats if loudness is not None else None, loudness)
+            report_lines = ConcatUtil.make_render_metrics_lines(
+                gap_trim_maps, leveling_stats if loudness is not None else None, loudness
+            )
 
             Interrupts().clear()
 
@@ -916,41 +933,40 @@ class ConcatUtil:
             writer.abort()
             raise
 
-        return ConcatRenderResult(durations=durations, gap_trim_maps=gap_trim_maps)
+        return ConcatRenderResult(durations=durations, gap_trim_maps=gap_trim_maps, report_lines=report_lines)
 
     @staticmethod
-    def print_render_metrics(
+    def make_render_metrics_lines(
         gap_trim_maps: list[GapTrimMap | None],
         leveling_stats: LevelingStats | None = None,
         loudness: NormalizationSpecs | None = None,
-    ) -> None:
+    ) -> list[str]:
         """
-        Prints post-render metrics as a single contiguous block, followed by
-        one blank line (nothing at all if there's nothing to report).
+        Returns the post-render metrics lines (empty if there's nothing to report).
         """
         lines: list[str] = []
         gap_maps = [gap_map for gap_map in gap_trim_maps if gap_map]
 
         if leveling_stats is not None and loudness is not None and leveling_stats.count:
-            lines.append(leveling_stats.summary(loudness))
+            lines.append(make_label_value_string(*leveling_stats.summary(loudness)))
 
         insertion_count = sum(len(gap_map.insertions) for gap_map in gap_maps)
         if insertion_count:
             added = sum(gap_map.inserted_duration for gap_map in gap_maps)
-            lines.append(f"Extended inner sentence gaps: {insertion_count} gaps, {added:.2f}s added")
+            lines.append(make_label_value_string(
+                "Extended inner sentence gaps", f"{insertion_count} gaps, {added:.2f}s added"
+            ))
 
         gap_trim_count = sum(len(gap_map.trims) for gap_map in gap_maps)
         if gap_trim_count:
             removed = sum(
                 trim.removed_duration for gap_map in gap_maps for trim in gap_map.trims
             )
-            lines.append(f"Limited silence gaps: {gap_trim_count} gaps, {removed:.2f}s removed")
+            lines.append(make_label_value_string(
+                "Limited silence gaps", f"{gap_trim_count} gaps, {removed:.2f}s removed"
+            ))
 
-        if not lines:
-            return
-        for line in lines:
-            printt(line)
-        printt()
+        return lines
 
     @staticmethod
     def extend_sentence_gaps_for_segment(

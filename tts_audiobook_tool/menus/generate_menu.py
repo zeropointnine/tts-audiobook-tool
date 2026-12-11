@@ -9,6 +9,7 @@ from tts_audiobook_tool import ask
 from tts_audiobook_tool.concat_util import ConcatUtil
 from tts_audiobook_tool.constants_config import *
 from tts_audiobook_tool.constants_hints import *
+from tts_audiobook_tool.menus.menu_shared import CONCAT_MENU_LABEL
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.project_support.model_settings import REGISTRY, SettingRef
 from tts_audiobook_tool.project_support.project_util import ProjectUtil
@@ -169,7 +170,7 @@ class GenerateMenu:
             state.project.save()
             print_feedback(f"Concatenate when finished set to: {value}")
 
-        SUBHEADING = 'Automatically runs concatenation step ("Create audiobook file")\nwhen job is finished.'
+        SUBHEADING = f"When the job is finished, automatically creates the audiobook file\nusing the settings under {CONCAT_MENU_LABEL}."
 
         MenuUtil.options_menu(
             state=state,

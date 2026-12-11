@@ -370,13 +370,15 @@ def test_ask_output_indices_and_make_single_file_uses_markers_as_bookmarks_for_s
     ), patch.object(
         concat_menu,
         "print_accent_separator",
-        side_effect=lambda message, **_kwargs: events.append(message),
+        side_effect=lambda message, **_kwargs: events.append(f"separator: {message}"),
     ):
         concat_menu.ask_output_indices_and_make(cast(State, state))
 
     print_screen_heading.assert_called_once_with(
         state, "Start", subheading=concat_menu.make_full_output_files_subheading
     )
+    # With nothing to separate it from, the single-file summary is printed without a rule
+    assert not any(event.startswith("separator: ") for event in events)
     assert events.index("heading") < events.index("Will create a single AAC/M4B file:")
     assert events.index("Will create a single AAC/M4B file:") < events.index("confirm")
     confirm_mock.assert_called_once_with(echo_yes=True)
@@ -443,33 +445,13 @@ def test_concat_menu_always_shows_generative_upsampling() -> None:
         return_value=[],
     ), patch.object(LavaSrUtil, "has_lava_sr", return_value=False):
         ConcatMenu.menu(state)
-        assert get_string_from(state, menu.call_args.args[1]) == "Create audiobook file"
+        assert get_string_from(state, menu.call_args.args[1]) == "Concatenate"
         assert menu.call_args.kwargs.get("breadcrumb") is None
         make_items = menu.call_args.args[2]
         items = make_items(state)
 
     labels = [get_string_from(state, item.label) for item in items]
     assert any(label.startswith("Generative upsampling") for label in labels)
-
-
-@pytest.mark.parametrize(
-    ("chapter_mode", "markers", "expected"),
-    [
-        (SectionMarkerMode.FILES, [], "Create audiobook file"),
-        (SectionMarkerMode.FILES, [1], "Create audiobook files"),
-        # Bookmark-mode markers still produce a single file
-        (SectionMarkerMode.BOOKMARKS, [1], "Create audiobook file"),
-    ],
-)
-def test_concat_menu_heading_pluralizes_by_output_file_count(chapter_mode, markers, expected) -> None:
-    project = SimpleNamespace(
-        chapter_mode=chapter_mode,
-        markers=markers,
-        phrase_groups=[make_phrase_group("One."), make_phrase_group("Two.")],
-    )
-    state = cast(State, SimpleNamespace(project=project))
-
-    assert concat_menu.make_concat_menu_heading(state) == expected
 
 
 def test_pause_timing_rules_menu_offers_limit_silence_gaps() -> None:

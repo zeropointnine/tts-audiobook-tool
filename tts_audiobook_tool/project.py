@@ -243,7 +243,7 @@ class Project(BaseModel):
     # - string literal "none" means no selection
     generate_range_string: str = Field(default="", alias="generate_range")
 
-    # Output file numbers last confirmed at the "create audiobook files" prompt,
+    # Output file numbers last confirmed at the Concatenate menu's file selection prompt,
     # as a normalized range string (eg, "1-3, 5" or "all").
     # Cleared when the marker count or section-marker mode changes.
     create_files: str = ""
