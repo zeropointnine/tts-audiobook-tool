@@ -114,7 +114,12 @@ tokens:
   without section dividers) becomes a paragraph of its own.
 - A paragraph opened after three or more line breaks, directly following another
   paragraph, gets the class `afterSpaceBreak`.
-- Dividers become `<hr>` siblings between paragraphs.
+- Dividers become `<hr>` siblings between paragraphs. Exception (a pragmatic
+  heuristic): a blank-line divider (not ornament text) right after a section's first
+  paragraph, when that paragraph has at most `TITLE_LINE_MAX_CHARS` (80) visible
+  characters, is dropped, leaving an ordinary paragraph boundary (no `afterSpaceBreak`
+  gap either). This covers title lines followed by three line feeds, whether marked as
+  headings or not, eg a bold `Afterword` or `Chapter 3:` / `No Road Ahead`.
 - Line breaks at the very start or end of a section are dropped. (The `<pre>` rendered
   them as blank lines; producer text normally has none at a section start.)
 - A paragraph whose visible text is all heading-styled becomes an `<h2>`

@@ -14,6 +14,11 @@ class BookText {
     // Height limit of embedded images (matches .bookImage max-height in main.css)
     static IMAGE_MAX_HEIGHT = "100vh";
 
+    // A section's first paragraph up to this many visible characters counts as
+    // title-like: a divider right after it is dropped, leaving an ordinary
+    // paragraph boundary (see _layoutSection)
+    static TITLE_LINE_MAX_CHARS = 80;
+
     /**
      * @param {Object} config - Configuration object
      * @param {HTMLElement} config.textHolder - The container element for generated text blocks
@@ -602,6 +607,7 @@ class BookText {
             node: this._makeSegmentSpan(index, split.content, contentMasks),
             empty: !split.content,
             coverage: BookText._headingCoverage(split.content, contentMasks),
+            visible: BookText._visibleLength(split.content),
         });
         this._appendTrailing(tokens, split.after, addSectionDividers, anchor ? anchor.after : null);
     }
@@ -674,17 +680,20 @@ class BookText {
         // Separators never carry heading style of their own; visible separator
         // text (eg an ornament between children) makes the group non-heading
         let coverage = "none";
+        let visible = 0;
         for (let i = firstIndex; i <= lastIndex; i++) {
             const offset = i - firstIndex;
             const split = splits[offset];
             if (i > firstIndex) {
                 appendSeparator(groupSpan, split.before, bridgeMask(offset - 1));
                 coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.before, null));
+                visible += BookText._visibleLength(split.before);
             }
 
             groupSpan.appendChild(this._makeSegmentSpan(i, split.content, contentMasks[offset]));
             this.segmentGroupSpans[i] = groupSpan;
             coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.content, contentMasks[offset]));
+            visible += BookText._visibleLength(split.content);
 
             if (i < lastIndex) {
                 // Block content (dividers, paragraph breaks) must not be put
@@ -693,10 +702,11 @@ class BookText {
                 // if it does, the break stays inside the group's paragraph.
                 appendSeparator(groupSpan, split.after, bridgeMask(offset));
                 coverage = BookText._combineCoverage(coverage, BookText._headingCoverage(split.after, null));
+                visible += BookText._visibleLength(split.after);
             }
         }
 
-        tokens.push({ type: "inline", node: groupSpan, empty: false, coverage });
+        tokens.push({ type: "inline", node: groupSpan, empty: false, coverage, visible });
         this._appendTrailing(tokens, splits.at(-1).after, addSectionDividers, anchor ? anchor.after : null);
     }
 
@@ -745,7 +755,8 @@ class BookText {
         }
         this._appendImages(tokens, images);
         if (isDivider) {
-            tokens.push({ type: "divider" });
+            // "ornament": visible text (eg `* * *`) rather than blank lines
+            tokens.push({ type: "divider", ornament: /\S/.test(text) });
         }
     }
 
@@ -770,11 +781,17 @@ class BookText {
      * A paragraph whose visible text is all heading-styled (`fmt` <h>) becomes
      * an <h2>. Its content is collected while it is open and placed when it
      * closes, once that is known.
+     *
+     * A blank-line divider (not an ornament) right after the section's first
+     * paragraph, when that paragraph is short (a title-like line such as a
+     * bold "Afterword", or a heading), becomes an ordinary paragraph boundary
+     * instead of an <hr>, with no extra space-break gap.
      */
     static _layoutSection(section, tokens) {
         const items = BookText._prepareLayoutTokens(tokens);
 
-        let paragraph = null; // the open paragraph: {content, afterSpaceBreak, coverage}
+        let paragraph = null; // the open paragraph: {content, afterSpaceBreak, coverage, visible}
+        let textBlockCount = 0; // paragraphs and headings placed so far
         let pendingBreaks = 0; // line breaks since the last paragraph closed
         let pendingLineBreak = false; // a single line break inside the open paragraph
         let pendingIndent = ""; // whitespace before the next line's first content
@@ -786,6 +803,7 @@ class BookText {
                     content: document.createDocumentFragment(),
                     afterSpaceBreak: pendingBreaks >= 3 && BookText._isTextBlock(section.lastChild),
                     coverage: "none",
+                    visible: 0,
                 };
             } else if (pendingLineBreak) {
                 paragraph.content.appendChild(document.createElement("br"));
@@ -809,6 +827,7 @@ class BookText {
                 }
                 element.appendChild(paragraph.content);
                 section.appendChild(element);
+                textBlockCount += 1;
             }
             paragraph = null;
             pendingLineBreak = false;
@@ -828,6 +847,7 @@ class BookText {
                 } else {
                     contentTarget().appendChild(item.node);
                     addCoverage(item.coverage);
+                    paragraph.visible += item.visible || 0;
                 }
             } else if (item.type === "image") {
                 if (item.inline && paragraph) {
@@ -837,7 +857,13 @@ class BookText {
                     appendBlock(item.node);
                 }
             } else if (item.type === "divider") {
-                appendBlock(document.createElement("hr"));
+                const isAfterTitleLine = !item.ornament && paragraph && textBlockCount === 0
+                    && paragraph.visible <= BookText.TITLE_LINE_MAX_CHARS;
+                if (isAfterTitleLine) {
+                    closeParagraph(2);
+                } else {
+                    appendBlock(document.createElement("hr"));
+                }
             } else {
                 // Text: alternating content and line-break runs (horizontal
                 // whitespace between line breaks is dropped; after the last one
@@ -858,6 +884,7 @@ class BookText {
                     } else if (/\S/.test(part)) {
                         contentTarget().appendChild(document.createTextNode(part));
                         addCoverage("text");
+                        paragraph.visible += BookText._visibleLength(part);
                     } else if (part) {
                         if (paragraph && !pendingLineBreak) {
                             paragraph.content.appendChild(document.createTextNode(part));
@@ -958,6 +985,11 @@ class BookText {
 
     static _countLineBreaks(text) {
         return (text || "").split("\n").length - 1;
+    }
+
+    /** Number of non-whitespace characters in `text`. */
+    static _visibleLength(text) {
+        return (text || "").replace(/\s/g, "").length;
     }
 
     /** Whether the node is a paragraph-level text block (<p> or <h2>). */

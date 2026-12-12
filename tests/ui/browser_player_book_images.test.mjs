@@ -266,16 +266,40 @@ test("images go between paragraphs only at paragraph boundaries", () => {
 // A section divider is a block between paragraphs; images next to it are its
 // siblings, on the side of the entry they belong to.
 test("section dividers sit between paragraphs and images", () => {
-    const leaves = [leaf("One.\n\n\n"), leaf("Two.")];
+    const leaves = [leaf("Zero.\n\n"), leaf("One.\n\n\n"), leaf("Two.")];
 
-    assert.deepEqual(plain(layout(leaves, { dividers: true })), ["¶<One.>", "<hr>", "¶<Two.>"]);
+    assert.deepEqual(plain(layout(leaves, { dividers: true })), ["¶<Zero.>", "¶<One.>", "<hr>", "¶<Two.>"]);
     assert.deepEqual(
-        plain(layout(leaves, { dividers: true, images: [image("A", 0, "after")] })),
-        ["¶<One.>", "[img:A]", "<hr>", "¶<Two.>"],
+        plain(layout(leaves, { dividers: true, images: [image("A", 1, "after")] })),
+        ["¶<Zero.>", "¶<One.>", "[img:A]", "<hr>", "¶<Two.>"],
     );
     assert.deepEqual(
-        plain(layout(leaves, { dividers: true, images: [image("B", 1, "before")] })),
-        ["¶<One.>", "<hr>", "[img:B]", "¶<Two.>"],
+        plain(layout(leaves, { dividers: true, images: [image("B", 2, "before")] })),
+        ["¶<Zero.>", "¶<One.>", "<hr>", "[img:B]", "¶<Two.>"],
+    );
+});
+
+// A section opening with a short title-like line (a bold "Afterword" not
+// detected as a heading, or a heading) followed by blank lines gets an
+// ordinary paragraph boundary: no <hr> and no space-break gap. A long first
+// paragraph, a later paragraph or an explicit ornament still gets the divider.
+test("a divider right after a short opening line is dropped", () => {
+    assert.deepEqual(
+        plain(layout([leaf("Afterword\n\n\n", "<b>Afterword</b>\n\n\n"), leaf("This is the author.")], { dividers: true })),
+        ["¶<Afterword>", "¶<This is the author.>"],
+    );
+    assert.deepEqual(
+        plain(layout([leaf("Afterword\n\n\n", "<h>Afterword</h>\n\n\n"), leaf("This is the author.")], { dividers: true })),
+        ["§<Afterword>", "¶<This is the author.>"],
+    );
+    const long = "A".repeat(81);
+    assert.deepEqual(
+        plain(layout([leaf(`${long}\n\n\n`), leaf("Two.")], { dividers: true })),
+        [`¶<${long}>`, "<hr>", "¶<Two.>"],
+    );
+    assert.deepEqual(
+        plain(layout([leaf("One.\n\n* * *\n\n"), leaf("Two.")], { dividers: true })),
+        ["¶<One.>", "<hr>", "¶<Two.>"],
     );
 });
 
