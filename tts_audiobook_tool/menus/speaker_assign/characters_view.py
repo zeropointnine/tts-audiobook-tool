@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.constants import COL_ACCENT, COL_DEFAULT, COL_DIM, COL_DIM_ITALICS, COL_ERROR
-from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuItem, MenuSubheader, MenuUtil
 from tts_audiobook_tool.speaker_assign.assign_plan import AssignPlan
 from tts_audiobook_tool.speaker_assign.attribution_summary import AttributionSummary
 from tts_audiobook_tool.speaker_assign.roster import RosterCharacter, RosterNarration
@@ -25,7 +25,6 @@ from tts_audiobook_tool.util import make_label_value_string, printt
 
 
 RESULTS_HEADING = "Character/dialog results"
-VIEW_RESULTS_LABEL = "View character/dialog results"
 ROSTER_STALE_MARKER = f"{COL_ERROR}*"
 ROSTER_STALE_NOTICE = f"{ROSTER_STALE_MARKER} {COL_DIM_ITALICS}This roster was generated from a different version of the text."
 
@@ -42,33 +41,24 @@ def make_roster_stale_notice(state: State) -> str:
     return ROSTER_STALE_NOTICE if make_roster_stale_marker(state) else ""
 
 
-def characters_menu(state: State) -> None:
+def make_results_items(state: State) -> list[MenuItem]:
+    """
+    The results subheader and its two view items, for the parent menu.
+    The subheader carries the stale-roster marker.
+    """
+    return [
+        MenuSubheader(lambda _: RESULTS_HEADING + make_roster_stale_marker(state)),
+        MenuItem("Summary", lambda _, __: show_results(state)),
+        MenuItem(f"Expanded {COL_DIM}(possible spoilers)", lambda _, __: show_results(state, expanded=True)),
+    ]
 
-    def on_summary(_: State, __: MenuItem) -> None:
-        # Fold the current results menu into the title, leaving only its ancestors in the trail.
-        MenuUtil.print_heading(
-            state, f"{RESULTS_HEADING} - Summary", breadcrumb_text=MenuUtil.make_breadcrumb_text(state),
-        )
-        if print_characters_info(state):
-            ask.ask_enter_to_continue()
 
-    def on_expanded(_: State, __: MenuItem) -> None:
-        MenuUtil.print_heading(
-            state, f"{RESULTS_HEADING} - Expanded", breadcrumb_text=MenuUtil.make_breadcrumb_text(state),
-        )
-        if print_characters_info(state, expanded=True):
-            ask.ask_enter_to_continue()
-
-    MenuUtil.menu(
-        state,
-        heading=RESULTS_HEADING,
-        items=[
-            MenuItem("Summary", on_summary),
-            MenuItem(f"Expanded {COL_DIM}(possible spoilers)", on_expanded),
-        ],
-        subheading=make_roster_stale_notice,
-        breadcrumb=RESULTS_HEADING,
-    )
+def show_results(state: State, expanded: bool = False) -> None:
+    # A pseudo-screen below the current menu, so the trail ends with that menu
+    view = "Expanded" if expanded else "Summary"
+    MenuUtil.print_screen_heading(state, f"{RESULTS_HEADING} - {view}")
+    if print_characters_info(state, expanded=expanded):
+        ask.ask_enter_to_continue()
 
 
 def print_characters_info(state: State, expanded: bool = False) -> bool:

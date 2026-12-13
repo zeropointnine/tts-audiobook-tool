@@ -27,29 +27,28 @@ def print_characters(
     return lines
 
 
-@pytest.mark.parametrize("index, view", [(0, "Summary"), (1, "Expanded")])
-def test_heading_folds_results_into_title(monkeypatch, index, view):
-    # Both screen titles include the results view instead of repeating it in the breadcrumb.
+@pytest.mark.parametrize("index, view, expanded", [(1, "Summary", False), (2, "Expanded", True)])
+def test_results_items_open_titled_screens(monkeypatch, index, view, expanded):
+    # Each view item opens a screen titled with its view, whose breadcrumb
+    # ends with the menu holding the items.
     from tts_audiobook_tool.menus.menu_util import MenuFrame, MenuUtil
 
     state = cast(State, SimpleNamespace())
-    frames = [MenuFrame(heading=heading) for heading in (
-        "Main", "Voices", "Auto-identify characters", characters_view.RESULTS_HEADING,
-    )]
-    monkeypatch.setattr(MenuUtil, "menu_frames", frames)
+    frames = [MenuFrame(heading=heading) for heading in ("Main", "Voices", "Auto-identify characters")]
+    monkeypatch.setattr(MenuUtil, "menu_frames", frames.copy())
     headings = []
     monkeypatch.setattr(MenuUtil, "print_heading", lambda state, title, **kwargs: headings.append((title, kwargs)))
-    monkeypatch.setattr(characters_view, "print_characters_info", lambda state, **kwargs: False)
+    printed = []
+    monkeypatch.setattr(characters_view, "print_characters_info",
+                        lambda state, **kwargs: printed.append(kwargs) and False)
 
-    def choose_view(state, *, items, **kwargs):
-        items[index].handler(state, items[index])
-
-    monkeypatch.setattr(MenuUtil, "menu", choose_view)
-    characters_view.characters_menu(state)
+    item = characters_view.make_results_items(state)[index]
+    item.handler(state, item)
 
     assert headings == [(f"Character/dialog results - {view}", {
         "breadcrumb_text": "Main > Voices > Auto-identify characters >",
     })]
+    assert printed == [{"expanded": expanded}]
     assert MenuUtil.menu_frames == frames
 
 

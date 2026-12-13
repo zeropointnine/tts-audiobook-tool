@@ -11,7 +11,7 @@ from tts_audiobook_tool.menus.speaker_assign import speaker_assign_menu
 from tts_audiobook_tool.menus.speaker_assign import roster_menu as roster_menu_module
 from tts_audiobook_tool.menus.speaker_assign.roster_menu import create_roster, roster_menu
 from tts_audiobook_tool.menus.speaker_assign.speaker_assign_menu import SpeakerAssignMenu
-from tts_audiobook_tool.menus.menu_util import MenuUtil
+from tts_audiobook_tool.menus.menu_util import MenuSubheader, MenuUtil
 from tts_audiobook_tool.speaker_assign.llm_request_util import LlmRequestResult, LlmRequestUtil
 from tts_audiobook_tool.speaker_assign.roster import Roster, RosterFile
 from tts_audiobook_tool.speaker_assign.roster_util import NormalizedRoster, RosterUtil
@@ -24,8 +24,9 @@ from tests.speaker_assign.speaker_assign_test_support import DIALOG, make_book
 
 @pytest.mark.parametrize("status", ["current", "stale", "unreadable", "missing"])
 def test_roster_menu_labels_mark_only_known_stale_data(monkeypatch, status):
-    # Both marked items link to a submenu that explains the asterisk before
-    # the user selects an action. Missing or unreadable rosters aren't marked.
+    # Step 1 and the results subheader are marked; the step 1 submenu explains
+    # the asterisk before the user selects an action. Missing or unreadable
+    # rosters aren't marked.
     book = make_book([('"Hello."', Reason.PHRASE_QUOTE_END, DIALOG)])
     book.segmentation_settings = book.segmentation_settings._replace(dialog_segmentation=True)
     hashes = ("old text",) if status == "stale" else UtteranceUtil.section_text_hashes(book)
@@ -59,16 +60,18 @@ def test_roster_menu_labels_mark_only_known_stale_data(monkeypatch, status):
         f"Step 1: Character roster {COL_DIM}(completed{marker}{COL_DIM})"
     )
     assert items[0].label(state) == expected_step
-    assert len(items) == (3 if status == "missing" else 4)
+    assert len(items) == (3 if status == "missing" else 6)
     items[0].handler(state, items[0])
     check_notice("Character roster")
     # An existing roster (even an unreadable one) can be replaced or cleared
     roster_items, _ = menus["Character roster"]
     assert [item.label for item in roster_items] == (["Start"] if status == "missing" else ["Start over", "Clear"])
     if status != "missing":
-        assert items[-1].label(state) == "View character/dialog results" + marker
-        items[-1].handler(state, items[-1])
-        check_notice("Character/dialog results")
+        # The results views sit directly in this menu, under a marked subheader
+        subheader, *views = items[3:]
+        assert isinstance(subheader, MenuSubheader)
+        assert subheader.label(state) == "Character/dialog results" + marker
+        assert [strip_ansi_codes(item.label) for item in views] == ["Summary", "Expanded (possible spoilers)"]
 
 
 @pytest.mark.parametrize("dialog_segmentation", [False, True])

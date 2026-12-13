@@ -1,12 +1,8 @@
 from tts_audiobook_tool import ask
-from tts_audiobook_tool.constants import COL_DIM, COL_DIM_ITALICS, COL_ERROR
+from tts_audiobook_tool.constants import COL_DIM, COL_ERROR
 from tts_audiobook_tool.menus.menu_util import MenuItem, MenuUtil, MenuSubheader
 from tts_audiobook_tool.menus.speaker_assign import assign_menu, seed_voices_menu, voices_menu
-from tts_audiobook_tool.menus.speaker_assign.characters_view import (
-    VIEW_RESULTS_LABEL,
-    characters_menu,
-    make_roster_stale_marker,
-)
+from tts_audiobook_tool.menus.speaker_assign.characters_view import make_results_items, make_roster_stale_marker
 from tts_audiobook_tool.menus.speaker_assign.roster_menu import roster_menu
 from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.speaker_assign.utterance_util import UtteranceUtil
@@ -62,11 +58,7 @@ class SpeakerAssignMenu:
                 MenuItem(voices_menu.make_step_label, lambda _, __: voices_menu.voices_menu(state)),
             ]
             if SpeakerAssignFileUtil.has_roster(state.project.dir_path):
-                items.append(MenuItem(
-                    lambda _: VIEW_RESULTS_LABEL + make_roster_stale_marker(state),
-                    lambda _, __: characters_menu(state),
-                    blank_line_before=True,
-                ))
+                items.extend(make_results_items(state))
             if seed_voices_menu.has_attribution_data(state.project.dir_path):
                 items.append(MenuSubheader("Other"))
                 items.append(MenuItem(
