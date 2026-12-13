@@ -97,6 +97,6 @@ def test_selecting_a_vibevoice_lora_is_checked_without_the_model(monkeypatch, tm
     monkeypatch.setattr(ModelWorker, "clear_models_if_running_blocking",
                         lambda: pytest.fail("Changing a voice's LoRA must not reload the model"))
     monkeypatch.setattr(lora_items, "print_feedback", lambda *_, **__: None)
-    lora_items.validate_and_set_voice_lora(state, menu.make_lora_spec(), 1, ModelTarget.hf("owner/new-speaker"))
+    lora_items.validate_and_set_voice_lora(state, menu.LORA_SPEC, 1, ModelTarget.hf("owner/new-speaker"))
     assert checks == [(ModelTarget.hf("owner/new-speaker"), ModelTarget.hf("microsoft/VibeVoice-1.5b"), 0.5)]
     assert state.project.voice_references[1].lora_for(MODEL_ID) == VoiceLora(ModelTarget.hf("owner/new-speaker"), 0.5)

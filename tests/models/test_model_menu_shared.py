@@ -445,6 +445,34 @@ def test_ask_target_can_omit_subject_heading_named_by_the_callers_menu(monkeypat
     assert lines == [""]
 
 
+def test_ask_target_show_hints_upfront_prints_plain_hint_lines_before_the_choice(monkeypatch):
+    # The LoRA prompt offers L and H together, so both hints and the note show
+    # between the current value and the choice, and the local step prints
+    # nothing (the picker would otherwise leave the note stray on screen).
+    from tts_audiobook_tool.menus.model.model_menu_shared import TargetPromptSpec
+    lines = []
+    monkeypatch.setattr(model_menu_shared, "printt", lambda text="": lines.append(text))
+    spec = TargetPromptSpec(
+        subject="Test LoRA", hf_hint="- hf rule", local_hint="- local rule\n  continued",
+        note="train note", show_hints_upfront=True,
+    )
+
+    run_ask_target(monkeypatch, hotkey="l", current=ModelTarget.local("/tmp/checkpoint-500"), spec=spec)
+
+    dim = model_menu_shared.COL_DIM
+    assert lines == [
+        "Test LoRA",
+        f"{dim}Currently: /tmp/checkpoint-500 "
+        f"(local directory){model_menu_shared.COL_DEFAULT}",
+        "",
+        "- hf rule",
+        "- local rule\n  continued",
+        f"{dim}train note",
+        "",
+        "",
+    ]
+
+
 @pytest.mark.parametrize("current, supports_clear, hotkey, should_clear", [
     (ModelTarget.local("/missing/checkpoint"), True, "c", True),
     (ModelTarget.hf("owner/repo"), True, "c", True),

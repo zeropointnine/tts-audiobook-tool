@@ -41,6 +41,9 @@ class TargetPromptSpec:
     hf_hint: str = ""
     # Shown only when selecting a local directory, eg the files it must contain
     local_hint: str = ""
+    # Print both hints under the subject, ahead of the L/H/C choice, instead of
+    # each with its own kind's step (the LoRA prompt shows them together up front)
+    show_hints_upfront: bool = False
     # Shown either way
     note: str = ""
     # Files that make a directory acceptable (`ModelTarget.exist_test`); None: the generic markers
@@ -477,6 +480,18 @@ class ModelMenuShared:
             printt(spec.subject)
         if custom_target is not None:
             printt(f"{COL_DIM}Currently: {custom_target.value} ({custom_target.kind.label}){COL_DEFAULT}")
+        if spec.show_hints_upfront:
+            # Both hints (and the note), set apart by blank lines, between the
+            # current value and the L/H/C choice (the caller's hint text
+            # carries its own bullet formatting); the per-kind steps below
+            # then skip them all.
+            printt()
+            for hint in (spec.hf_hint, spec.local_hint):
+                if hint:
+                    printt(hint)
+            if spec.note:
+                printt(f"{COL_DIM}{spec.note}")
+            printt()
         can_clear = custom_target is not None and on_clear is not None
         prompt = f"Press {make_hotkey_string('L')} to select a local directory, "
         if can_clear:
@@ -530,8 +545,10 @@ class ModelMenuShared:
             fallback_dir: str,
             on_selection: Callable[[Path], None] | None,
     ) -> ModelTarget | None:
-        # Show target-specific hints before opening the picker.
-        for hint in (spec.local_hint, spec.note):
+        # Show target-specific hints before opening the picker. With
+        # `show_hints_upfront`, `ask_target` already showed the hint and note,
+        # so there's nothing left to print here.
+        for hint in (() if spec.show_hints_upfront else (spec.local_hint, spec.note)):
             if hint:
                 printt(f"{COL_DIM}{hint}")
         # Start beside the current directory, where sibling checkpoints usually are
@@ -540,8 +557,13 @@ class ModelMenuShared:
             parent = os.path.dirname(os.path.normpath(current_target.value))
             if os.path.isdir(parent):
                 initialdir = parent
-        console_message = f"Enter local directory path of {spec.subject}:"
-        dialog_title = f"Select {spec.subject} directory"
+        # The subject may lead with the verb these messages carry themselves
+        # (eg "Select ...") and end with a parenthetical they shouldn't carry
+        # (eg a dimmed hyperlink), so neither belongs in the dialog title or
+        # the console message.
+        noun = spec.subject.removeprefix("Select ").split(" (", 1)[0]
+        console_message = f"Enter local directory path of {noun}:"
+        dialog_title = f"Select {noun} directory"
         match dialog_type:
             case FileDialogType.CONSOLE:
                 path = ask.ask_console_path(console_message)
@@ -564,7 +586,9 @@ class ModelMenuShared:
         if spec.hf_example:
             printt(f"{COL_DIM}Eg, \"{spec.hf_example}\"")
         printt(f"{COL_DIM}For a subdirectory within the repo, append its path: \"owner/repo/sub/dir\"")
-        for hint in (spec.hf_hint, spec.note):
+        # As above: with `show_hints_upfront`, `ask_target` already showed the
+        # hint and note, so there's nothing left to print here.
+        for hint in (() if spec.show_hints_upfront else (spec.hf_hint, spec.note)):
             if hint:
                 printt(f"{COL_DIM}{hint}")
         prefill = current_target.value if current_target is not None and current_target.is_hf else ""

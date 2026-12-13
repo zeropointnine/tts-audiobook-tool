@@ -74,7 +74,7 @@ def test_lora_select_strength_and_clear(monkeypatch, tmp_path, lora):
     monkeypatch.setattr(lora_items, "print_feedback", lambda *_, **__: None)
     monkeypatch.setattr("tts_audiobook_tool.model_worker.ModelWorker.inspect_tts_blocking",
                         lambda *_, **__: pytest.fail("Opening voice controls must not load the model"))
-    spec = menu.make_lora_spec()
+    spec = menu.LORA_SPEC
     items = lora_items.make_voice_lora_items(state, spec, 0)
     labels = labels_of(state, items)
     assert len(items) == (2 if lora else 1)
@@ -83,7 +83,9 @@ def test_lora_select_strength_and_clear(monkeypatch, tmp_path, lora):
     items[0].handler(state, items[0])
     assert asked["current_target"] == (lora.target if lora else None)
     assert asked["spec"].local_file_markers == LOCAL_FILE_MARKERS
-    assert "Instavar" in asked["spec"].subject
+    # The heading carries the training repo as a hyperlink (no separate note)
+    assert "github.com/instavar/breeze-tts2-finetuning" in asked["spec"].subject
+    assert asked["spec"].note == ""
     asked["callback"](state.project, ModelTarget.hf("new-lora"))
     assert [args[3] for args in validated] == [ModelTarget.hf("new-lora")]
     if lora:
@@ -114,7 +116,7 @@ def test_lora_is_saved_only_when_the_check_accepts_it(monkeypatch, tmp_path, res
     monkeypatch.setattr(lora_items.ask, "ask_enter_to_continue", lambda *_: pauses.append(True))
     monkeypatch.setattr(lora_items, "printt", lambda value="", *_, **__: printed.append(strip_ansi_codes(value)))
     monkeypatch.setattr(lora_items, "print_feedback", lambda *_, **__: None)
-    lora_items.validate_and_set_voice_lora(state, menu.make_lora_spec(), 0, ModelTarget.hf("new-lora"))
+    lora_items.validate_and_set_voice_lora(state, menu.LORA_SPEC, 0, ModelTarget.hf("new-lora"))
     assert checks == [VoiceLora(ModelTarget.hf("new-lora"), 0.5)]
     assert state.project.voice_references[0].lora_for(MODEL_ID) == VoiceLora(
         ModelTarget.hf("old-lora" if expected_error else "new-lora"), 0.5)
@@ -140,7 +142,7 @@ def test_strength_prompt_validates_and_saves(monkeypatch, tmp_path, entered, exp
     monkeypatch.setattr(lora_items.ask, "ask_input", lambda **_: entered)
     monkeypatch.setattr(lora_items.ask, "ask_error", errors.append)
     monkeypatch.setattr(lora_items, "print_feedback", lambda *_, **__: None)
-    lora_items.ask_voice_lora_strength(state, menu.make_lora_spec(), 0)
+    lora_items.ask_voice_lora_strength(state, menu.LORA_SPEC, 0)
     assert state.project.voice_references[0].lora_for(MODEL_ID) == VoiceLora(LEDA, expected)
     assert errors == ([error] if error else [])
     stored_path = tmp_path / "project.json"

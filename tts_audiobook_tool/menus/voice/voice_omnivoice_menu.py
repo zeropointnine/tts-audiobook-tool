@@ -10,6 +10,7 @@ from tts_audiobook_tool.state import State
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 from tts_audiobook_tool.menus.model.model_menu_shared import TargetPromptSpec
 from tts_audiobook_tool.project import Project
+from tts_audiobook_tool.tts_models.omnivoice_lora_check import ADAPTER_FILE_NAMES
 
 if TYPE_CHECKING:
     from tts_audiobook_tool.tts_models.lora_files import LoraCheck
@@ -25,14 +26,12 @@ def check_lora(project: Project, lora: VoiceLora) -> LoraCheck:
     return check_adapter(lora.target, base_target, lora.strength)
 
 
-def make_lora_spec() -> VoiceLoraMenuSpec:
-    from tts_audiobook_tool.tts_models.omnivoice_lora_check import ADAPTER_FILE_NAMES
-    return VoiceLoraMenuSpec(model_id=MODEL_ID, check=check_lora, target_prompt=TargetPromptSpec(
-        subject="OmniVoice LoRA",
-        hf_example="My-Weird-Prompts/Herman-LoRA-V3",
-        local_hint="An adapter directory (eg checkpoint-900) contains adapter_config.json and adapter_model.safetensors.",
-        local_file_markers=ADAPTER_FILE_NAMES,
-    ))
+LORA_SPEC = VoiceLoraMenuSpec(model_id=MODEL_ID, check=check_lora, target_prompt=TargetPromptSpec(
+    subject="OmniVoice LoRA",
+    hf_example="My-Weird-Prompts/Herman-LoRA-V3",
+    local_hint="An adapter directory (eg checkpoint-900) contains adapter_config.json and adapter_model.safetensors.",
+    local_file_markers=ADAPTER_FILE_NAMES,
+))
 
 
 class VoiceOmniVoiceMenu:
@@ -41,10 +40,8 @@ class VoiceOmniVoiceMenu:
 
     @staticmethod
     def menu(state: State) -> None:
-        spec = make_lora_spec()
-
         def voice_extra_items(s: State, index: int) -> list[MenuItem]:
-            return make_voice_lora_items(s, spec, index)
+            return make_voice_lora_items(s, LORA_SPEC, index)
 
         def make_items(_: State) -> list[MenuItem]:
             return VoiceMenuShared.make_voice_sample_items(
