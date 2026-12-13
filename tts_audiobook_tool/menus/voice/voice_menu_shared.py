@@ -44,7 +44,8 @@ SUBHEADER_VOICE_LIST = "Voice list"
 LABEL_ADD_VOICE_SAMPLE = "Add"  # Follows the listed voices; adds a default (sample-less) voice
 LABEL_CLEAR_VOICES = "Clear"  # Follows Add; resets the list to one default voice
 LABEL_MORE_VOICES = "More voices..."  # Opens the next page of voices
-LABEL_EDIT_VOICE_SELECTIONS = "Voice/line editor"
+SUBHEADER_ASSIGN_VOICES = "Assign voices to text"  # Heads the closing selection-controls group
+LABEL_EDIT_VOICE_SELECTIONS = "Edit line assignments"
 LABEL_AUTO_ASSIGN_CHARACTER_VOICES = "Auto-identify characters"
 
 # Per-voice submenu labels
@@ -720,12 +721,15 @@ class VoiceMenuShared:
 
     @staticmethod
     def make_voice_selection_items(state: State, tts_type: TtsModelType) -> list[MenuItem]:
-        """The closing group of every Voices menu: Voice/line editor
-        and Auto-identify characters. Added by `menu_wrapper`."""
+        """The closing group of every Voices menu, under an "Assign voices to text"
+        subheader: the manual line-assignment editor and the LLM-driven
+        Auto-identify characters. Added by `menu_wrapper`. The renderer prints
+        the blank line above the subheader, so the group stays visually detached
+        from the voice list without consuming an extra line between its items."""
         items: list[MenuItem] = []
+        items.append(MenuSubheader(SUBHEADER_ASSIGN_VOICES))
         items.append(VoiceMenuShared.make_assign_voice_samples_to_text_lines_item(tts_type))
         items.append(VoiceMenuShared.make_auto_assign_character_voices_item())
-        items[0].blank_line_before = True
         return items
 
     @staticmethod
@@ -737,10 +741,11 @@ class VoiceMenuShared:
 
         def make_label(state: State) -> str:
             from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
-            label = LABEL_AUTO_ASSIGN_CHARACTER_VOICES
-            if not SpeakerAssignFileUtil.has_any_data(state.project.dir_path):
-                label += f" {COL_DIM}(uses LLM; optional)"
-            return label
+            # The tag shows "(LLM, optional)" until any roster/attribution data
+            # exists, then drops entirely
+            if SpeakerAssignFileUtil.has_any_data(state.project.dir_path):
+                return LABEL_AUTO_ASSIGN_CHARACTER_VOICES
+            return f"{LABEL_AUTO_ASSIGN_CHARACTER_VOICES} {COL_DIM}(LLM, optional)"
 
         return MenuItem(make_label, on_item)
 

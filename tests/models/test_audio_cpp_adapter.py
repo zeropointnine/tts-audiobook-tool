@@ -318,11 +318,18 @@ def test_echo_menus_partition_voice_selections_and_settings(monkeypatch, tmp_pat
         f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} 2: second (0 lines)",
         voice_menu_shared.LABEL_ADD_VOICE_SAMPLE,
         voice_menu_shared.LABEL_CLEAR_VOICES,
+        # The closing selection-controls group carries its own menu subheader;
+        # the tag drops once speaker-assign data exists
+        voice_menu_shared.SUBHEADER_ASSIGN_VOICES,
         voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS,
-        f"{voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES} (uses LLM; optional)",
+        f"{voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES} (LLM, optional)",
     ]
-    # Only the sample list carries its shared menu subheader; no model headings.
-    assert [item.label for item in items if isinstance(item, MenuSubheader)] == [voice_menu_shared.SUBHEADER_VOICE_LIST]
+    # The voice list and the selection group carry shared menu subheaders;
+    # no model headings.
+    assert [item.label for item in items if isinstance(item, MenuSubheader)] == [
+        voice_menu_shared.SUBHEADER_VOICE_LIST,
+        voice_menu_shared.SUBHEADER_ASSIGN_VOICES,
+    ]
 
     items = ModelCatalogMenu.make_items(state, definition(ECHO_ID))
     assert [text_util.strip_ansi_codes(get_string_from(state, item.label)) for item in items] == [

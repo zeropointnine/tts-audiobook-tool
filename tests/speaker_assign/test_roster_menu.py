@@ -269,7 +269,7 @@ def write_dependents(tmp_path) -> list[str]:
 
 def test_regenerated_roster_discards_dialog_assignments_and_voice_mappings(monkeypatch, tmp_path):
     # A new roster may use different character ids, so step 2 and step 3 data
-    # are both discarded once it's saved, and the run says so.
+    # are both discarded once it's saved.
     book = make_book([('"Hello."', Reason.PHRASE_QUOTE_END, DIALOG)])
     state = cast(State, SimpleNamespace(prefs=None, project=SimpleNamespace(book=book, dir_path=str(tmp_path))))
     paths = write_dependents(tmp_path)
@@ -288,7 +288,7 @@ def test_regenerated_roster_discards_dialog_assignments_and_voice_mappings(monke
     create_roster(state)
 
     assert not any(os.path.exists(path) for path in paths)
-    assert f"{COL_DIM}Discarded dialog assignments and voice mappings made with the previous roster" in printed
+    assert not any("Discarded" in line for line in printed)
 
 
 @pytest.mark.parametrize("existing", ["nothing", "roster", "dependents"])

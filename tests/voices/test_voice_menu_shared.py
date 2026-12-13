@@ -226,10 +226,11 @@ def test_voice_menu_direct_actions_refresh_samples_and_preserve_callbacks(monkey
     assert any(label.startswith(voice_menu_shared.LABEL_CROP_VOICE_SAMPLE) for label in labels)
     remove = find_item(state, menus[-1]["items"](state), voice_menu_shared.LABEL_RESET_VOICE_SAMPLE)
     assert remove.handler(state, remove) is True  # exits the voice submenu, not Voice clone
-    # The only voice was reset: one default voice, Add, Voice/line editor
-    # and auto-assign (plus the "Voice list" menu subheader).
+    # The only voice was reset: one default voice, Add, the "Assign voices to
+    # text" subheader, Edit line assignments and auto-assign (plus the "Voice list"
+    # menu subheader).
     assert state.project.voice_references == [Voice()]
-    assert len(main["items"](state)) == 5
+    assert len(main["items"](state)) == 6
     assert events == ["before", "set 0", "after", "remove", "clear"]
     # Removing a voice that has no sample must not unload a model again.
     assert remove.handler(state, remove) is True
@@ -769,7 +770,7 @@ def test_voice_items_end_with_selection_items(
     # the selectable items it precedes are the expected_item_count below.
     assert isinstance(items[0], MenuSubheader)
     assert items[0].label == voice_menu_shared.SUBHEADER_VOICE_LIST
-    assert len(items) == expected_item_count + 1
+    assert len(items) == expected_item_count + 2  # Two menu subheaders in all
     labels = [get_string_from(state, item.label) for item in items]
     # No samples still means one (sample-less) voice, which has nothing to clear
     expected = [voice_menu_shared.LABEL_ADD_VOICE_SAMPLE]
@@ -779,27 +780,32 @@ def test_voice_items_end_with_selection_items(
     # The voice rows follow the menu subheader at index 0
     for index, label in enumerate(labels[1:1 + voice_count]):
         assert f"{voice_menu_shared.LABEL_VOICE_SAMPLE_ITEM} {index + 1}: " in label
-    assert items[-2].blank_line_before
-    expected.append(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
-    expected.append(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)
-    assert len(labels[1 + voice_count:]) == len(expected)
-    assert all(label.startswith(prefix) for label, prefix in zip(labels[1 + voice_count:], expected))
+    # The selection controls close the menu under their own menu subheader
+    assert isinstance(items[-3], MenuSubheader)
+    assert items[-3].label == voice_menu_shared.SUBHEADER_ASSIGN_VOICES
+    assert not any(item.blank_line_before for item in items)
+    tail = labels[1 + voice_count:-3]
+    assert len(tail) == len(expected)
+    assert all(label.startswith(prefix) for label, prefix in zip(tail, expected))
+    assert strip_ansi_codes(labels[-2]).startswith(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
+    assert strip_ansi_codes(labels[-1]).startswith(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)
     assert not any(label.startswith("Add/remove") for label in labels)
 
 
 @pytest.mark.parametrize("file_name", ["roster.json", "attributions.json"])
 def test_auto_assign_item_is_optional_until_speaker_assign_data_exists(tmp_path, file_name) -> None:
-    # The "(uses LLM; optional)" hint shows only while the project has no saved
-    # roster or attributions; either file removes it
+    # The "(LLM, optional)" tag shows while the project has no saved roster or
+    # attributions; once any exists it drops entirely
     state = cast(State, SimpleNamespace(project=SimpleNamespace(dir_path=str(tmp_path))))
     item = VoiceMenuShared.make_auto_assign_character_voices_item()
 
     label = strip_ansi_codes(get_string_from(state, item.label))
-    assert label == f"{voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES} (uses LLM; optional)"
+    assert label == f"{voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES} (LLM, optional)"
 
     (tmp_path / "speaker_assign").mkdir()
     (tmp_path / "speaker_assign" / file_name).write_text("{}", encoding="utf-8")
-    assert get_string_from(state, item.label) == voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES
+    assert strip_ansi_codes(get_string_from(state, item.label)) == \
+        voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES
 
 
 @pytest.mark.parametrize(("transcript", "variant"), [

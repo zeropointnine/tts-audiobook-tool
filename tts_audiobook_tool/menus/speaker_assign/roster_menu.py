@@ -302,8 +302,6 @@ def create_roster(state: State) -> bool:
         if error:
             fail(error)
             return False
-        printt(f"{COL_DIM}Discarded {dependents.describe()} made with the previous roster")
-        printt()
 
     app_support.play_done_sound()
     print_accent_separator("Roster summary")

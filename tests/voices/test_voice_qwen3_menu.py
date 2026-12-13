@@ -149,6 +149,7 @@ def test_qwen_voice_samples_are_available_without_inspection(monkeypatch, model_
     if sample_count:  # Not shown for the one default voice
         expected.append(voice_menu_shared.LABEL_CLEAR_VOICES)
     # Speakers are per voice (voice submenu), not Voices menu items
+    expected.append(voice_menu_shared.SUBHEADER_ASSIGN_VOICES)
     expected.append(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
     expected.append(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)
     assert len(rendered_labels) == len(expected)
@@ -291,9 +292,9 @@ def test_qwen_voice_menu_has_no_model_global_instruction_controls(monkeypatch, m
     assert not any(label.startswith(("Instructions", "Clear instructions")) for label in labels)
     # Shared voice rows may still preview this voice's instructions.
     # The "Voice list" menu subheader leads, then the voice, Add, Clear,
-    # then Voice/line editor and Auto-assign character voices (speakers are
-    # per voice).
+    # then the "Assign voices to text" subheader over Edit line assignments and
+    # Auto-assign character voices (speakers are per voice).
     assert labels[0] == voice_menu_shared.SUBHEADER_VOICE_LIST
-    assert len(labels) == 6
+    assert len(labels) == 7
     assert labels[-2].startswith(voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS)
     assert labels[-1].startswith(voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES)

@@ -1,6 +1,6 @@
 """
 Read-only access to saved speaker attributions for project views (eg the
-voice/line editor's character column). The attributions stay speaker
+line-assignment editor's character column). The attributions stay speaker
 assignment data, not project data: views only display them.
 """
 from __future__ import annotations

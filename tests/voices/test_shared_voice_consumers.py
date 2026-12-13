@@ -401,6 +401,7 @@ def test_static_menus_compose_voice_samples_and_model_seed(monkeypatch, module_n
                             "Emotion alpha (strength)"],
     }.get(model_id, []))
     expected.extend([
+        voice_menu_shared.SUBHEADER_ASSIGN_VOICES,
         voice_menu_shared.LABEL_EDIT_VOICE_SELECTIONS,
         voice_menu_shared.LABEL_AUTO_ASSIGN_CHARACTER_VOICES,
     ])

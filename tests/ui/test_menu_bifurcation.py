@@ -117,13 +117,15 @@ def test_all_local_voice_menus_keep_sample_selection_group(
     VoiceMenuShared.menu(state)
     items = captured["items"](state)
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in items]
-    # The selection controls always close the menu, after any model-specific items
+    # The selection controls always close the menu under their "Assign voices
+    # to text" subheader, after any model-specific items
     selection = selection_group_prefixes(max(voice_count, 1))
-    count = len(selection)
-    assert all(label.startswith(prefix) for label, prefix in zip(labels[-count:], selection, strict=True))
+    count = len(selection) + 1
+    assert all(label.startswith(prefix) for label, prefix in zip(
+        labels[-count:], [voice_menu_shared.SUBHEADER_ASSIGN_VOICES] + selection, strict=True))
     items, labels, selection_items = items[:-count], labels[:-count], items[-count:]
-    assert selection_items[0].blank_line_before
-    assert not any(item.blank_line_before for item in selection_items[1:])
+    assert isinstance(selection_items[0], MenuSubheader)
+    assert not any(item.blank_line_before for item in selection_items)
     if model_id == "indextts2_local":
         # The emotion controls follow an "Emotion" section-header entry
         assert isinstance(items[-4], MenuSubheader) and items[-4].label == "Emotion"
@@ -360,10 +362,12 @@ def test_remote_voice_factory_tracks_backend_changes(monkeypatch, next_id):
     assert callable(captured["items"])
     state.project.tts_model_type = next_id
     labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in captured["items"](state)]
-    # The "Voice list" section-header entry leads the sample list
-    assert len(labels) == 7
+    # The "Voice list" section-header entry leads the sample list; the
+    # selection group closes the menu under its own header
+    assert len(labels) == 8
     expected = ([voice_menu_shared.SUBHEADER_VOICE_LIST]
-                + sample_group_prefixes(2) + selection_group_prefixes(2))
+                + sample_group_prefixes(2)
+                + [voice_menu_shared.SUBHEADER_ASSIGN_VOICES] + selection_group_prefixes(2))
     assert all(label.startswith(prefix) for label, prefix in zip(labels, expected, strict=True))
     assert labels[3] == voice_menu_shared.LABEL_ADD_VOICE_SAMPLE
     assert not any(label.startswith("Instructions ") for label in labels)

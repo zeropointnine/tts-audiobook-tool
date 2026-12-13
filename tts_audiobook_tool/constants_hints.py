@@ -218,7 +218,7 @@ HINT_DIALOG_VOICE = Hint(
 f"""Dialog segmentation detected and marked dialog lines in your text.
 
 To take advantage of them, add one or more additional voice samples
-and assign the dialog lines to them: in Voices > Voice/line editor
+and assign the dialog lines to them: in Voices > Edit line assignments
 (press [D] to select all dialog lines), or per character using
 {COL_ACCENT}Auto-identify characters{COL_DEFAULT} to automate the process."""
 )
