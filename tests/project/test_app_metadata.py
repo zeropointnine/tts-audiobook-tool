@@ -16,7 +16,6 @@ from tts_audiobook_tool.concat_util import (
     ConcatRenderResult,
     ConcatUtil,
     make_app_metadata_sections,
-    save_abr_metadata_debug_json,
 )
 from tts_audiobook_tool.constants import ABR_VERSION, APP_NAME
 from tts_audiobook_tool.sound.audio_writers import Chapter
@@ -305,33 +304,6 @@ class TestAppMetadata(unittest.TestCase):
         assert isinstance(result, str)
         self.assertIn("sections", result)
 
-    def test_save_abr_metadata_debug_json_writes_standalone_payload(self):
-        meta = AppMetadata(
-            timed_phrases=[TimedPhrase.make_using(Phrase("One.", Reason.SENTENCE), 0.0, 1.0)],
-            title="Example Book",
-            version=4,
-            bookmark_indices=[0],
-            raw_text="One.",
-            has_break_audio=False,
-            project_snapshot={"voice": "test"},
-            sections=[AppMetadataSection(title="Chapter 1", start_index=0, end_index=1)],
-        )
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "sample.abr.metadata.json"
-            err = save_abr_metadata_debug_json(meta, str(path))
-
-            self.assertEqual(err, "")
-            self.assertTrue(path.exists())
-
-            # Title/sections/raw_text payload shape is already covered by
-            # test_app_metadata_round_trip_preserves_sections; this test pins
-            # the fields only this file adds beyond that.
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["version"], 4)
-            self.assertEqual(payload["text_segments"], [{"text": "One.", "time_start": 0.0, "time_end": 1.0}])
-            self.assertEqual(payload["project_snapshot"], {"voice": "test"})
-
     def test_make_app_metadata_sections_preserves_all_sections_for_split_exports(self):
         project = Project.model_validate({
             "book": Book(
@@ -401,7 +373,7 @@ class TestAppMetadata(unittest.TestCase):
 
             state = SimpleNamespace(
                 project=project,
-                prefs=SimpleNamespace(aac_bitrate="128k", save_debug_files=False),
+                prefs=SimpleNamespace(aac_bitrate="128k", save_debug_files=True),
             )
 
             phrases_and_paths = [
@@ -429,6 +401,8 @@ class TestAppMetadata(unittest.TestCase):
 
             self.assertEqual(err, "")
             self.assertEqual(result_path, stem_path + ".abr.m4b")
+            # Keeping debug files must not write a second copy of the metadata.
+            self.assertFalse(Path(stem_path + ".abr.metadata.json").exists())
             self.assertEqual(concat_mock.call_args.args[0], stem_path + " [concat].m4b")
             kwargs = concat_mock.call_args.kwargs
             self.assertEqual(kwargs["container_metadata"], {"title": "book", "artist": APP_NAME})

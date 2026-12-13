@@ -54,13 +54,8 @@ That payload is then embedded into the final file:
 - FLAC via `AppMetadata.save_to_flac()`
 - AAC/MP4/M4B via `AppMetadata.save_to_mp4()`
 
-During concat, the app can also write a standalone debug/dev JSON sidecar containing the same
-payload shape that is embedded into the audio file.
-
-- path pattern: `*.abr.metadata.json`
-- location: the active timestamped subdirectory under `combined/`
-- one sidecar is written per emitted ABR output file
-- this happens only when `DEV` is enabled or `Prefs.save_debug_files` is `True`
+Concat does not write a JSON sidecar. To inspect the embedded JSON separately, use
+[`testx.abr_meta_extract`](<../testx/abr_meta_extract.py>).
 
 The browser player reads the same payload through `browser_player/metadata-util.js`.
 
@@ -660,7 +655,6 @@ follow the stricter interpretation above.
   a FLAC input containing valid ABR metadata to an AAC-family output, reloads that payload from
   the FLAC and writes it to the MP4 custom tag. FLAC-to-FLAC normalization relies on FFmpeg
   preserving the FLAC metadata. Exports no longer use it (loudness is leveled per segment).
-- The optional `*.abr.metadata.json` debug sidecar is not part of the container format; it is only a developer/debug artifact mirroring the embedded payload.
 - File naming such as `.abr.flac` or `.abr.m4b` is a project convention, not part of the metadata spec itself.
 - Older ABR files may omit `type`; this does not imply either provenance value, and adding it does not require a version bump.
 - Version 1 ABR files do not contain `project_snapshot`; missing `version` should be interpreted as version 1.

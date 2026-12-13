@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-import json
 import math
 import os
 import time
@@ -499,11 +498,6 @@ class ConcatUtil:
             type="generated",
             images=abr_images.overlay,
         )
-        if DEV or state.prefs.save_debug_files:
-            debug_json_path = stem_path + ".abr.metadata.json"
-            err = save_abr_metadata_debug_json(app_meta, debug_json_path)
-            if err:
-                L.w(f"Couldn't save ABR metadata debug JSON: {err}")
         if is_aac:
             err = AppMetadata.save_to_mp4(app_meta, concat_path, final_path, image_blobs=abr_images.blobs)
         else:
@@ -1254,13 +1248,3 @@ def make_app_metadata_sections(
         ))
 
     return sections
-
-
-def save_abr_metadata_debug_json(app_meta: AppMetadata, path: str) -> str:
-    try:
-        payload = json.loads(app_meta.to_json_string())
-        with open(path, "w", encoding="utf-8") as file:
-            json.dump(payload, file, indent=4, ensure_ascii=False)
-        return ""
-    except Exception as e:
-        return make_error_string(e)

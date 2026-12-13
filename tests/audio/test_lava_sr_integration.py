@@ -131,8 +131,6 @@ def test_concat_unloads_lava_sr_before_final_output_processing() -> None:
     ), patch.object(
         AppMetadata, "save_to_flac", side_effect=save_metadata
     ), patch(
-        "tts_audiobook_tool.concat_util.save_abr_metadata_debug_json", return_value=""
-    ), patch(
         "tts_audiobook_tool.concat_util.app_support.log_unload_memory_snapshot"
     ), patch(
         "tts_audiobook_tool.concat_util.delete_silently"

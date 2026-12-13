@@ -644,7 +644,7 @@ Format details are in the [ABR metadata spec](abr-metadata-spec.md#image-data).
   ([audio_meta_util.py](../tts_audiobook_tool/sound/audio_meta_util.py)).
 - The FLAC → AAC transcode (`TranscodeUtil.transcode_abr_flac_to_aac`) moves image
   bytes to the trailing MP4 box and updates the ABR version.
-- The `*.abr.metadata.json` debug sidecar shows the overlay only, not the bytes.
+- The embedded JSON contains the image overlay, not the image bytes.
 
 ### URL loading and hosting requirements
 
