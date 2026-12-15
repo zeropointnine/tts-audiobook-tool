@@ -17,7 +17,7 @@ from tts_audiobook_tool.app_types import (
     RoomTone,
     SectionMarkerMode,
 )
-from tts_audiobook_tool.constants import COL_ACCENT, PROJECT_IMAGES_SUBDIR, PROJECT_JSON_FILE_NAME, PROJECT_TEXT_EPUB_FILE_NAME
+from tts_audiobook_tool.constants import PROJECT_IMAGES_SUBDIR, PROJECT_JSON_FILE_NAME, PROJECT_TEXT_EPUB_FILE_NAME
 from tts_audiobook_tool.app_types.phrase import Phrase, PhraseGroup, Reason
 from tts_audiobook_tool.app_types.voice import Voice
 from tts_audiobook_tool.menus import concat_menu
@@ -613,8 +613,8 @@ def test_concat_menu_only_offers_image_embedding_for_epub_sources(
             assert menu.call_args.kwargs["heading"] == "Embed images from the source EPUB"
 
 
-def test_concat_menu_image_embedding_label_shows_enabled_and_size(tmp_path: Path) -> None:
-    # The parent label summarizes the submenu: the size appears only when embedding is on.
+def test_concat_menu_image_embedding_label_shows_merged_choice(tmp_path: Path) -> None:
+    # The parent label shows the merged view: the size preset, or Disabled.
     project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind="epub"))
     state = cast(State, SimpleNamespace(project=project, prefs=SimpleNamespace(aac_bitrate="128k")))
     with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
@@ -632,41 +632,41 @@ def test_concat_menu_image_embedding_label_shows_enabled_and_size(tmp_path: Path
 
         project.embed_epub_images = True
         project.epub_image_size = EpubImageSize.MEDIUM
-        assert label() == "Embed images (currently: True, Medium size)"
+        assert label() == "Embed images (currently: Medium size)"
         project.embed_epub_images = False
-        assert label() == "Embed images (currently: False)"
+        assert label() == "Embed images (currently: Disabled)"
 
 
-def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) -> None:
+def test_epub_image_menu_choices_and_saves_even_without_images(tmp_path: Path) -> None:
     # Older settings omit the flag; the menu stays usable before images are backfilled.
     project = Project(dir_path=str(tmp_path), book=Book(sections=[], text_source_kind="epub"))
     state = cast(State, SimpleNamespace(project=project))
-    with patch.object(concat_menu.MenuUtil, "menu") as menu, patch.object(
-        concat_menu.MenuUtil, "options_menu",
-    ) as options:
+    presets = list(EpubImageSize)
+    with patch.object(concat_menu.MenuUtil, "options_menu") as options:
         ConcatMenu.embed_epub_images_menu(state)
-        kwargs = menu.call_args.kwargs
+        kwargs = options.call_args.kwargs
         assert "No EPUB images" in kwargs["subheading"]
         assert "Re-apply formatting and images from EPUB" in kwargs["subheading"]
-        item, size_item = kwargs["items"]
-        assert "Original size" in get_string_from(state, size_item.label)
-        size_item.handler(state, size_item)
-        choices = options.call_args.kwargs
-        assert choices["heading_text"] == "Image size"
-        assert choices["values"] == list(EpubImageSize)
-        assert choices["current_value"] is EpubImageSize.ORIGINAL
-        choices["on_select"](EpubImageSize.MEDIUM)
-        assert "Medium size" in get_string_from(state, size_item.label)
+        # The size presets keep their order; Disabled comes last.
+        assert kwargs["values"] == [*presets, concat_menu.EPUB_IMAGES_DISABLED]
+        assert kwargs["current_value"] is EpubImageSize.ORIGINAL
+        assert kwargs["default_value"] is EpubImageSize.ORIGINAL
+
+        # Choosing a preset enables embedding at that size.
+        kwargs["on_select"](EpubImageSize.MEDIUM)
+        assert project.embed_epub_images is True
+        assert project.epub_image_size is EpubImageSize.MEDIUM
         saved = json.loads((tmp_path / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
         assert saved["epub_image_size"] == "medium"
         assert Project.model_validate(saved).epub_image_size is EpubImageSize.MEDIUM
 
-        assert get_string_from(state, item.label) == f"Enabled: {COL_ACCENT}True"
-        for value in (False, True):
-            item.handler(state, item)
-            assert get_string_from(state, item.label) == f"Enabled: {COL_ACCENT}{value}"
-            saved = json.loads((tmp_path / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
-            assert Project.model_validate(saved).embed_epub_images is value
+        # Disabled turns embedding off but remembers the size for re-enabling.
+        kwargs["on_select"](concat_menu.EPUB_IMAGES_DISABLED)
+        assert project.embed_epub_images is False
+        assert project.epub_image_size is EpubImageSize.MEDIUM
+        saved = json.loads((tmp_path / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))
+        assert Project.model_validate(saved).embed_epub_images is False
+        assert Project.model_validate(saved).epub_image_size is EpubImageSize.MEDIUM
 
         # An anchored file suppresses the empty-state note.
         group = make_phrase_group("Text.")
@@ -676,8 +676,10 @@ def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) ->
         (tmp_path / PROJECT_IMAGES_SUBDIR).mkdir()
         (tmp_path / PROJECT_IMAGES_SUBDIR / "cover.jpg").touch()
         ConcatMenu.embed_epub_images_menu(state)
-        assert menu.call_args.kwargs["subheading"] is None
-        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+        assert options.call_args.kwargs["subheading"] == (
+            "Smaller sizes reduce the audiobook's file size."
+        )
+        assert strip_ansi_codes(options.call_args.kwargs["heading_text"]) == (
             "Embed images from the source EPUB (1 image)"
         )
 
@@ -685,11 +687,11 @@ def test_epub_image_menu_cycles_and_saves_even_without_images(tmp_path: Path) ->
         group.images_after = ["cover.jpg", "map.png", "missing.png"]
         (tmp_path / PROJECT_IMAGES_SUBDIR / "map.png").touch()
         ConcatMenu.embed_epub_images_menu(state)
-        assert strip_ansi_codes(menu.call_args.kwargs["heading"]) == (
+        assert strip_ansi_codes(options.call_args.kwargs["heading_text"]) == (
             "Embed images from the source EPUB (2 images)"
         )
-        # Child menus' breadcrumbs echo the parent item's short label, not the full heading.
-        assert menu.call_args.kwargs["breadcrumb"] == "Embed images"
+        # The breadcrumb echoes the parent item's short label, not the full heading.
+        assert options.call_args.kwargs["breadcrumb"] == "Embed images"
 
 
 def test_concat_menu_offers_room_tone_after_room_reverb_stereo_effect() -> None:

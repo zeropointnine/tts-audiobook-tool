@@ -563,17 +563,19 @@ backfill path for projects imported before images were supported.
 
 ### Options
 
-**Concatenate → Embed images** is shown for EPUB projects; its label summarizes the
-current state (`False`, or `True, <image size>`), and it opens the **Embed images from
-the source EPUB** submenu. The
-per-project `embed_epub_images` setting defaults to `true`, including for older
-projects that lack it. Turning it off omits both the overlay and the image bytes from
-future exports, without changing imported files or references. The submenu offers the
-toggle even before any images are available and suggests re-applying from the EPUB to
-backfill older projects.
+**Concatenate → Embed images** is shown for EPUB projects; its label shows the current
+choice (an image-size preset, or `Disabled`), and it opens the **Embed images from the
+source EPUB** screen: a single list with the export-only `epub_image_size` presets —
+`original` (default), `medium` (up to 2 MP), `small` (up to 1 MP) — plus a final
+`Disabled` choice. The per-project `embed_epub_images` setting defaults to `true`,
+including for older projects that lack it. `Disabled` stores
+`embed_epub_images = false` while remembering the last preset, so re-enabling restores
+the previous size; turning embedding off omits both the overlay and the image bytes
+from future exports, without changing imported files or references. The screen offers
+the choices even before any images are available and suggests re-applying from the EPUB
+to backfill older projects.
 
-**Image size** sets the export-only `epub_image_size` preset: `original` (default),
-`medium` (up to 2 MP) or `small` (up to 1 MP). The reduced presets re-encode every still
+The reduced presets re-encode every still
 image as lossy WebP (`EPUB_IMAGE_MEDIUM_WEBP_QUALITY` / `EPUB_IMAGE_SMALL_WEBP_QUALITY`,
 currently 80 and 70), keeping the aspect ratio and never upscaling:
 

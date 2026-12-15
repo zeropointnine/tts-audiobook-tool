@@ -29,7 +29,10 @@ from tts_audiobook_tool.util import *
 
 EMBED_EPUB_IMAGES_LABEL = "Embed images"
 EMBED_EPUB_IMAGES_TITLE = "Embed images from the source EPUB"
-EPUB_IMAGE_SIZE_TITLE = "Image size"
+# Value of the embed-images menu's "Disabled" choice. Deliberately not an
+# EpubImageSize: disabling keeps the last preset instead of replacing it.
+EPUB_IMAGES_DISABLED = object()
+EPUB_IMAGES_DISABLED_LABEL = "Disabled"
 
 
 class ConcatMenu:
@@ -71,9 +74,9 @@ class ConcatMenu:
         def make_embed_epub_images_label(_: State) -> str:
             project = state.project
             value = (
-                f"True, {project.epub_image_size.label}"
+                project.epub_image_size.label
                 if project.embed_epub_images
-                else "False"
+                else EPUB_IMAGES_DISABLED_LABEL
             )
             return f"{EMBED_EPUB_IMAGES_LABEL} {make_currently_string(value)}"
 
@@ -439,11 +442,18 @@ class ConcatMenu:
     def embed_epub_images_menu(state: State) -> None:
         project = state.project
 
-        def on_select(value: bool) -> None:
-            previous = project.embed_epub_images
-            project.embed_epub_images = value
+        def on_select(value: object) -> None:
+            previous_embed = project.embed_epub_images
+            previous_size = project.epub_image_size
+            if value is EPUB_IMAGES_DISABLED:
+                # Disabling omits image bytes but keeps the chosen size for later.
+                project.embed_epub_images = False
+            elif isinstance(value, EpubImageSize):
+                project.embed_epub_images = True
+                project.epub_image_size = value
             if project.save():
-                project.embed_epub_images = previous
+                project.embed_epub_images = previous_embed
+                project.epub_image_size = previous_size
 
         images_dir = get_project_images_dir(project.dir_path)
         image_names = {
@@ -454,56 +464,33 @@ class ConcatMenu:
             if project.dir_path and os.path.isfile(os.path.join(images_dir, name))
         }
         num_images = len(image_names)
-        subheading = None if num_images else (
+        subheading = (
+            "Smaller sizes reduce the audiobook's file size." if num_images else
             "No EPUB images are available to embed. If this project was imported before image support, "
             "try Text → Re-apply formatting and images from EPUB."
         )
         heading = EMBED_EPUB_IMAGES_TITLE
         if num_images:
             heading += f" {COL_DIM}({num_images} {make_noun('image', 'images', num_images)})"
-        MenuUtil.menu(
-            state=state,
-            heading=heading,
-            items=[MenuUtil.make_cycle_item(
-                label="Enabled",
-                values=[True, False],
-                value_labels=["True", "False"],
-                get_value=lambda: project.embed_epub_images,
-                default_value=None,
-                on_select=on_select,
-            ), MenuItem(
-                lambda _: make_menu_label(EPUB_IMAGE_SIZE_TITLE, project.epub_image_size.label),
-                lambda _, __: ConcatMenu.epub_image_size_menu(state),
-            )],
-            subheading=subheading,
-            breadcrumb=EMBED_EPUB_IMAGES_LABEL,
-        )
-
-    @staticmethod
-    def epub_image_size_menu(state: State) -> None:
-        project = state.project
-
-        def on_select(value: EpubImageSize) -> None:
-            previous = project.epub_image_size
-            project.epub_image_size = value
-            if project.save():
-                project.epub_image_size = previous
 
         presets = list(EpubImageSize)
         MenuUtil.options_menu(
             state=state,
-            heading_text=EPUB_IMAGE_SIZE_TITLE,
-            labels=[preset.label for preset in presets],
-            values=presets,
-            current_value=project.epub_image_size,
+            heading_text=heading,
+            labels=[preset.label for preset in presets] + [EPUB_IMAGES_DISABLED_LABEL],
+            values=[*presets, EPUB_IMAGES_DISABLED],
+            current_value=(
+                project.epub_image_size if project.embed_epub_images else EPUB_IMAGES_DISABLED
+            ),
             default_value=EpubImageSize.get_default(),
             on_select=on_select,
             sublabels=[
                 f"WebP up to {preset.max_pixels / 1_000_000:g} MP, quality {preset.webp_quality}"
                 if preset.max_pixels else "No resizing or re-encoding"
                 for preset in presets
-            ],
-            subheading="Smaller sizes reduce the audiobook's file size.",
+            ] + ["Omits image bytes from exported files; the chosen size is remembered"],
+            subheading=subheading,
+            breadcrumb=EMBED_EPUB_IMAGES_LABEL,
         )
 
     @staticmethod
