@@ -550,16 +550,19 @@ html, body {
     display: none;
 }
 
-#bookmarksAddButton {
+#bookmarksAddButton,
+#desktopBookmarksAddButton {
     flex: 0 0 auto;
     margin-bottom:16px;
     padding-right:12px;
 }
-#bookmarksAddDescLine {
+#bookmarksAddDescLine,
+#desktopBookmarksAddDescLine {
     display: flex;
     align-items: baseline;
 }
-#bookmarksAddDesc {
+#bookmarksAddDesc,
+#desktopBookmarksAddDesc {
     flex: 1;
     font-style: italic;
     font-size: 14px; /* TODO: make text size variables small medium large */
@@ -574,7 +577,9 @@ html, body {
 }
 
 #bookmarksList,
-#sectionList {
+#sectionList,
+#desktopBookmarksList,
+#desktopSectionList {
     flex: 1;
     width: 100%;
     min-height: 0;
@@ -584,7 +589,9 @@ html, body {
 }
 
 #bookmarksList::-webkit-scrollbar,
-#sectionList::-webkit-scrollbar {
+#sectionList::-webkit-scrollbar,
+#desktopBookmarksList::-webkit-scrollbar,
+#desktopSectionList::-webkit-scrollbar {
     display: none;
 }
 
@@ -663,6 +670,129 @@ html, body {
 }
 .navigationItemNone {
     padding-top:12px;
+}
+
+/* ------------------- */
+/* Desktop alternate sidebar layout */
+
+/* Two independent DOM sets live inside #navigationPanel: the original one
+   (#navigationPanelMobile) and the alternate one (#navigationPanelDesktop).
+   NavigationPanel sets data-panel-layout on :root from a
+   matchMedia("(min-width: 601px)") listener; the attribute both selects the
+   visible DOM set and serves as the programmatic hook for future layout
+   adjustments. The mobile wrapper uses display:contents so its children keep
+   laying out exactly as direct panel children, and hides the whole set
+   without fighting the inline display styles NavigationPanel writes on
+   #sectionsView / #bookmarksView. */
+
+#navigationPanelMobile {
+    display: contents;
+}
+
+#navigationPanelDesktop {
+    display: none;
+}
+
+[data-panel-layout="desktop"] #navigationPanelMobile {
+    display: none;
+}
+
+[data-panel-layout="desktop"] #navigationPanelDesktop {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Sections region spans from the panel top to the sidebar midpoint, so the
+   "Bookmarks" bar below it sits at 50% of the sidebar height. The percentage
+   basis resolves against the panel's own height, so the split stays half by
+   construction. The panel's padding is zero in this mode
+   (NavigationPanel._applyPanelPadding), so the flush Sections header needs
+   no negative-margin bleed and the sidebar equals the full panel height. */
+.navigationPanelDesktopRegion {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 50%;
+    min-height: 0;
+}
+
+/* Bookmarks region (bar + bookmark list) fills whatever the sections region
+   leaves: same column flow as the panel itself, so the bar keeps its natural
+   height and the list scrolls in the remaining space. */
+#desktopBookmarksRegion {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+/* Fit mode (NavigationPanel._updateDesktopRegionSizing): when both regions'
+   natural heights fit the sidebar, the 50% pin is dropped and the regions
+   stack from the top. Shrink is kept as a safety net so a later reflow that
+   exceeds the sidebar compresses the regions into their scrollable lists
+   instead of clipping. */
+#navigationPanelDesktop.desktopRegionsFit #desktopSectionsRegion,
+#navigationPanelDesktop.desktopRegionsFit #desktopBookmarksRegion {
+    flex: 0 1 auto;
+}
+
+/* Half mode: on overflow, the region whose content fits takes exactly its
+   natural height (no dead space, no scrollbar — hence no shrink here: the
+   filler region's overflow would otherwise shrink both) and the other fills
+   the remainder and scrolls. The sections pin is released only when the
+   bookmarks region is the small one. */
+#navigationPanelDesktop.desktopSectionsSmall #desktopSectionsRegion,
+#navigationPanelDesktop.desktopBookmarksSmall #desktopBookmarksRegion {
+    flex: 0 0 auto;
+}
+#navigationPanelDesktop.desktopBookmarksSmall #desktopSectionsRegion {
+    flex: 1 1 auto;
+}
+
+/* Measurement pass: unpin every box in the two regions so offsetHeight
+   reflects the natural, all-items-visible height. Added and removed inside
+   one synchronous task, so no paint ever shows it. */
+#navigationPanelDesktop.desktopMeasureRegions #desktopSectionsRegion,
+#navigationPanelDesktop.desktopMeasureRegions #desktopBookmarksRegion,
+#navigationPanelDesktop.desktopMeasureRegions #desktopSectionsView,
+#navigationPanelDesktop.desktopMeasureRegions #desktopBookmarksView,
+#navigationPanelDesktop.desktopMeasureRegions #desktopSectionList,
+#navigationPanelDesktop.desktopMeasureRegions #desktopBookmarksList {
+    flex: 0 0 auto;
+}
+
+/* Header bars are labels, not controls: never clickable. Their look comes
+   from the same class definition as #loadLocalButtonLabel (loadButton +
+   buttonText on the elements in index.html), so the text is the same size
+   at both breakpoints. This rule adds only the bar geometry (full-bleed
+   width, separation from the content below), the unclickable behavior, and
+   the removal of the load button's shadow (a raised-card effect that reads
+   wrong on a full-bleed bar over the same-color panel background). */
+.navigationPanelDesktopHeader {
+    flex: 0 0 auto;
+    width: calc(100% + 36px);
+    margin: 0 -18px 18px -18px;
+    pointer-events: none;
+    text-align: center;
+    box-shadow: none; /* overrides .loadButton's raised-card shadow */
+}
+
+/* The Bookmarks bar opens the bottom half with a 1px stroke across the
+   panel's full width. The load button's rounded corners are dropped here:
+   on a full-bleed bar they would curve the stroke's ends and round the
+   bar's edges against the square panel. */
+#desktopBookmarksBar {
+    border-top: 1px solid var(--color-text-dimmer);
+    border-radius: 0;
+}
+
+/* With no sections to show (<= 1, the same threshold that hides the mobile
+   tab strip), the top region and the Bookmarks bar disappear and the
+   bookmark list fills the panel exactly like the normal layout. */
+#navigationPanelDesktop.desktopNoSections #desktopSectionsRegion,
+#navigationPanelDesktop.desktopNoSections #desktopBookmarksBar {
+    display: none;
 }
 
 /* ------------------- */

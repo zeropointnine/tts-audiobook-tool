@@ -9,7 +9,7 @@
     <title>tts-audiobook-tool player</title>
 
     <link rel="stylesheet" href="base.css?version=1209a">
-    <link rel="stylesheet" href="main.css?version=1209d">
+    <link rel="stylesheet" href="main.css?version=1217o">
     <link rel="stylesheet" href="audio-player.css?version=1209a">
 
     <script src="pako.min.js"></script>
@@ -22,7 +22,7 @@
     <script src="zombie-checker.js?version=1209a"></script>
     <script src="storage-controller.js?version=1209a"></script>
     <script src="audio-player.js?version=1209a"></script>
-    <script src="navigation-panel.js?version=1209a"></script>
+    <script src="navigation-panel.js?version=1217k"></script>
     <script src="text-format.js?version=1209a"></script>
     <script src="image-loader.js?version=1209a"></script>
     <script src="book-text.js?version=1210c"></script>
@@ -139,22 +139,53 @@
         </div>
 
         <div id="navigationPanel">
-            <div id="navigationPanelTabs" class="navigationPanelTabs titleText" role="tablist" aria-label="Sidebar navigation">
-                <button id="sectionsTab" class="navigationPanelTab selected" type="button" data-tab="sections" aria-selected="true">Sections</button>
-                <button id="bookmarksTab" class="navigationPanelTab" type="button" data-tab="bookmarks" aria-selected="false">Bookmarks</button>
+            <!-- Original (mobile) layout DOM. Hidden via the data-panel-layout
+                 root attribute in the desktop alternate layout. -->
+            <div id="navigationPanelMobile">
+                <div id="navigationPanelTabs" class="navigationPanelTabs titleText" role="tablist" aria-label="Sidebar navigation">
+                    <button id="sectionsTab" class="navigationPanelTab selected" type="button" data-tab="sections" aria-selected="true">Sections</button>
+                    <button id="bookmarksTab" class="navigationPanelTab" type="button" data-tab="bookmarks" aria-selected="false">Bookmarks</button>
+                </div>
+                <div id="sectionsView" class="navigationPanelView">
+                    <div id="sectionList"></div>
+                </div>
+                <div id="bookmarksView" class="navigationPanelView navigationPanelViewHidden">
+                    <div id="bookmarksAddButton" class="buttonText loadButton">
+                        <div>Add:</div>
+                        <div id="bookmarksAddDescLine">
+                            <div id="bookmarksAddDesc" tabindex="-1"></div>
+                            <div id="bookmarksAddLocation" class="navigationItemLocation">666/999</div>
+                        </div>
+                    </div>
+                    <div id="bookmarksList"></div>
+                </div>
             </div>
-            <div id="sectionsView" class="navigationPanelView">
-                <div id="sectionList"></div>
-            </div>
-            <div id="bookmarksView" class="navigationPanelView navigationPanelViewHidden">
-                <div id="bookmarksAddButton" class="buttonText loadButton">
-                    <div>Add:</div>
-                    <div id="bookmarksAddDescLine">
-                        <div id="bookmarksAddDesc" tabindex="-1"></div>
-                        <div id="bookmarksAddLocation" class="navigationItemLocation">666/999</div>
+            <!-- Alternate (desktop) layout DOM: two regions mirroring the
+                 panel's two halves — #desktopSectionsRegion (sections header +
+                 list, pinned to the sidebar midpoint) and #desktopBookmarksRegion
+                 ("Bookmarks" bar + bookmark list, filling the rest). Shown via
+                 the data-panel-layout root attribute; NavigationPanel keeps
+                 both DOM sets in sync from the same state. -->
+            <div id="navigationPanelDesktop">
+                <div id="desktopSectionsRegion" class="navigationPanelDesktopRegion">
+                    <div id="desktopSectionsHeader" class="navigationPanelDesktopHeader loadButton buttonText">Sections</div>
+                    <div id="desktopSectionsView" class="navigationPanelView">
+                        <div id="desktopSectionList"></div>
                     </div>
                 </div>
-                <div id="bookmarksList"></div>
+                <div id="desktopBookmarksRegion">
+                    <div id="desktopBookmarksBar" class="navigationPanelDesktopHeader loadButton buttonText">Bookmarks</div>
+                    <div id="desktopBookmarksView" class="navigationPanelView">
+                        <div id="desktopBookmarksAddButton" class="buttonText loadButton">
+                            <div>Add:</div>
+                            <div id="desktopBookmarksAddDescLine">
+                                <div id="desktopBookmarksAddDesc" tabindex="-1"></div>
+                                <div id="desktopBookmarksAddLocation" class="navigationItemLocation">666/999</div>
+                            </div>
+                        </div>
+                        <div id="desktopBookmarksList"></div>
+                    </div>
+                </div>
             </div>
         </div>
         <div id="toast" class="buttonText">

@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 
-const context = vm.createContext({ console });
+// Minimal document stub so layout-mode-dependent methods can run in the vm;
+// tests drive the mode through layoutState.
+const layoutState = { mode: "mobile" };
+const context = vm.createContext({
+    console,
+    document: { documentElement: { getAttribute: () => layoutState.mode } },
+    ShowUtil: { isShowing: (el) => el.style.display !== "none" },
+});
 const source = readFileSync(new URL("../../browser_player/navigation-panel.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.NavigationPanel = NavigationPanel;`, context);
 
@@ -68,4 +75,152 @@ test("documents without sections have no indicator", () => {
     panel.sectionItemEls = [];
     panel.updateCurrentSection(0);
     assert.equal(panel.activeSectionIndex, -1);
+});
+
+function makeListHolder() {
+    return {
+        children: [],
+        replaceChildren() { this.children = []; },
+        appendChild(el) { this.children.push(el); },
+    };
+}
+
+test("bookmark list renders into every mounted layout container", () => {
+    // One state owner feeds both the mobile and the desktop list containers;
+    // a panel without a desktop container mounted must still work.
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.listHolder = makeListHolder();
+    panel.desktopListHolder = makeListHolder();
+    panel.indices = [2, 5];
+    panel._makeBookmarkItemEl = () => makeItem();
+    panel._makeElement = (html) => ({ html });
+    panel._updateList();
+    assert.equal(panel.listHolder.children.length, 2);
+    assert.equal(panel.desktopListHolder.children.length, 2);
+
+    const alone = Object.create(context.NavigationPanel.prototype);
+    alone.listHolder = makeListHolder();
+    alone.indices = [1];
+    alone._makeBookmarkItemEl = () => makeItem();
+    alone._makeElement = (html) => ({ html });
+    alone._updateList();
+    assert.equal(alone.listHolder.children.length, 1);
+});
+
+
+
+test("section indicator updates items in every mounted layout", () => {
+    // The mobile and desktop section lists carry separate item elements, but
+    // the shared activeSectionIndex must move the indicator in both.
+    const panel = makePanel();
+    panel.desktopSectionItemEls = [makeItem(), makeItem()];
+    const [firstMobile, secondMobile] = panel.sectionItemEls;
+    const [firstDesktop, secondDesktop] = panel.desktopSectionItemEls;
+
+    panel.updateCurrentSection(3);
+    assert.equal(secondMobile.classes.has("currentSection"), true);
+    assert.equal(secondDesktop.classes.has("currentSection"), true);
+
+    panel.updateCurrentSection(0);
+    assert.equal(secondMobile.classes.has("currentSection"), false);
+    assert.equal(secondDesktop.classes.has("currentSection"), false);
+    assert.equal(firstDesktop.classes.has("currentSection"), true);
+});
+
+test("desktop sections split follows the mobile tab threshold", () => {
+    // The alt layout hides its sections half at <= 1 section, matching the
+    // threshold that shows/hides the mobile tab strip.
+    const panel = Object.create(context.NavigationPanel.prototype);
+    const toggled = [];
+    panel.desktopEl = { classList: { toggle: (name, on) => toggled.push([name, on]) } };
+
+    panel.sections = [{ start_index: 0, end_index: 1 }];
+    panel._updateDesktopSectionsVisibility();
+    assert.deepEqual(toggled, [["desktopNoSections", true]]);
+
+    panel.sections = [{ start_index: 0, end_index: 1 }, { start_index: 1, end_index: 2 }];
+    toggled.length = 0;
+    panel._updateDesktopSectionsVisibility();
+    assert.deepEqual(toggled, [["desktopNoSections", false]]);
+});
+
+test("panel padding is zero only for the desktop two-region mode", () => {
+    // The flush desktop sections header relies on the panel's top padding
+    // being zero, and the zero bottom padding keeps the sidebar equal to the
+    // full panel height; mobile (tab-strip bleed) and the desktop collapsed
+    // state keep the normal 18px inset on both edges.
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.mainEl = { style: {} };
+    const twoSections = [
+        { start_index: 0, end_index: 1 },
+        { start_index: 1, end_index: 2 },
+    ];
+
+    layoutState.mode = "desktop";
+    panel.sections = twoSections;
+    panel._applyPanelPadding();
+    assert.equal(panel.mainEl.style.paddingTop, "0px");
+    assert.equal(panel.mainEl.style.paddingBottom, "0px");
+
+    panel.sections = [{ start_index: 0, end_index: 1 }]; // collapsed
+    panel._applyPanelPadding();
+    assert.equal(panel.mainEl.style.paddingTop, "18px");
+    assert.equal(panel.mainEl.style.paddingBottom, "18px");
+
+    layoutState.mode = "mobile";
+    panel.sections = twoSections;
+    panel._applyPanelPadding();
+    assert.equal(panel.mainEl.style.paddingTop, "18px");
+    assert.equal(panel.mainEl.style.paddingBottom, "18px");
+});
+
+test("region sizing picks fit, half, or pin from the measured heights", () => {
+    // The desktopMeasureRegions class brackets a synchronous measurement
+    // pass; the mode classes follow from the natural heights: fit when they
+    // sum to at most the sidebar height, half when overflow leaves one
+    // region under half the sidebar, pin otherwise.
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.mainEl = { style: { display: "flex" } };
+    const classes = new Set();
+    panel.desktopEl = {
+        classList: {
+            add: (name) => classes.add(name),
+            remove: (name) => classes.delete(name),
+            contains: (name) => classes.has(name),
+            toggle: (name, on) => { if (on) { classes.add(name); } else { classes.delete(name); } },
+        },
+        offsetHeight: 800,
+    };
+    // Region stubs report their natural height only while the measure class
+    // is on, mirroring what the measure-pass CSS unpins in the real DOM.
+    const setNaturalHeights = (sections, bookmarks) => {
+        panel.desktopSectionsRegion = {
+            get offsetHeight() { return classes.has("desktopMeasureRegions") ? sections : 382; },
+        };
+        panel.desktopBookmarksRegion = {
+            get offsetHeight() { return classes.has("desktopMeasureRegions") ? bookmarks : 250; },
+        };
+    };
+
+    setNaturalHeights(300, 450);
+    panel._updateDesktopRegionSizing(); // 300 + 450 <= 800
+    assert.deepEqual([...classes], ["desktopRegionsFit"]); // measure class cleaned up
+
+    setNaturalHeights(300, 550);
+    panel._updateDesktopRegionSizing(); // 850 > 800, sections 300 < 400
+    assert.deepEqual([...classes], ["desktopSectionsSmall"]);
+
+    setNaturalHeights(550, 300);
+    panel._updateDesktopRegionSizing(); // 850 > 800, bookmarks 300 < 400
+    assert.deepEqual([...classes], ["desktopBookmarksSmall"]);
+
+    setNaturalHeights(550, 550);
+    panel._updateDesktopRegionSizing(); // 1100 > 800, both >= 400
+    assert.deepEqual([...classes], []); // pin keeps no mode class
+
+    classes.add("desktopNoSections");
+    panel._updateDesktopRegionSizing();
+    // Collapsed state clears every mode class but keeps desktopNoSections,
+    // which the visibility updater owns.
+    assert.deepEqual([...classes], ["desktopNoSections"]);
 });
