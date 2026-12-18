@@ -12,6 +12,8 @@ const context = vm.createContext({
         MEDIA_ERR_DECODE: 3,
         MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
     },
+    // onVisibilityChange reads document.visibilityState; tests flip it.
+    document: { visibilityState: "visible" },
 });
 const source = readFileSync(new URL("../../browser_player/app.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.App = App;`, context);
@@ -20,7 +22,6 @@ function makeApp(highlightChanged = false, selection = {}) {
     const { playable = true, seeked = true } = selection;
     const calls = [];
     const app = Object.create(context.App.prototype);
-    app.zombieChecker = { isChecking: false };
     app.toast = { isShowingPlayPrompt: () => false };
     app.rootAttributer = { set: () => {} };
     app.audio = { currentTime: 12.5, ended: true };
@@ -93,13 +94,6 @@ test("debounced selection does not play or scroll", () => {
     assert.deepEqual(calls, [["hideAll"], ["seek", 5]]);
 });
 
-test("zombie checks do not trigger resume scrolling", () => {
-    const { app, calls } = makeApp();
-    app.zombieChecker.isChecking = true;
-    app.onAudioPlay();
-    assert.deepEqual(calls, []);
-});
-
 // Minimal harness for the local-file media-error paths: records alerts and
 // reset calls instead of touching the DOM.
 function makeErrorApp() {
@@ -108,6 +102,7 @@ function makeErrorApp() {
     const app = Object.create(context.App.prototype);
     app.file = { name: "book.m4a" };
     app.mediaErrorReported = false;
+    app.backgroundedSincePlayback = false;
     let resetCount = 0;
     app.reset = () => { resetCount += 1; };
     app.storageController = { clearLastOpened: () => {} };
@@ -167,4 +162,56 @@ test("play() format alert is suppressed after the element reported", async () =>
         assert.deepEqual(alerts, reported ? [] : [message]);
         assert.equal(resetCount(), 1);
     }
+});
+
+// Mobile browsers can evict a local audio resource's handle while the tab
+// is backgrounded; the generic "missing or renamed" report is then replaced
+// by one that names the eviction and its remedy.
+const EVICTION_MESSAGE =
+    "The browser has dropped the handle to the local audio file.\n\n" +
+    "This can occur when the mobile browser tab is put into the background while the audio is paused.\n\n" +
+    "Please load the file again to resume.";
+
+test("generic local-file failure after backgrounding reports the eviction", () => {
+    const { app, alerts, resetCount } = makeErrorApp();
+    app.backgroundedSincePlayback = true;
+    app.handleLocalAudioFileUnavailable();
+    assert.deepEqual(alerts, [EVICTION_MESSAGE]);
+    assert.equal(resetCount(), 1);
+});
+
+// The override applies to the whole "missing or renamed" family (the element's
+// NETWORK report included), but never over a condition the error code can
+// confirm on its own.
+test("eviction override applies to NETWORK but not to confirmable codes", () => {
+    const { MediaError } = context;
+
+    const network = makeErrorApp();
+    network.app.backgroundedSincePlayback = true;
+    network.app.onAudioError({ target: { error: { code: MediaError.MEDIA_ERR_NETWORK } } });
+    assert.deepEqual(network.alerts, [EVICTION_MESSAGE]);
+
+    const decode = makeErrorApp();
+    decode.app.backgroundedSincePlayback = true;
+    decode.app.onAudioError({ target: { error: { code: MediaError.MEDIA_ERR_DECODE } } });
+    assert.deepEqual(decode.alerts, ["File could not be decoded"]);
+});
+
+// The flag means "backgrounded since the last successful playback": set on
+// the hidden edge, untouched while visible, cleared by real playback.
+test("backgrounding flag lifecycle", () => {
+    const { app } = makeApp();
+
+    context.document.visibilityState = "hidden";
+    app.onVisibilityChange();
+    assert.equal(app.backgroundedSincePlayback, true);
+
+    context.document.visibilityState = "visible";
+    app.onVisibilityChange();
+    assert.equal(app.backgroundedSincePlayback, true);
+
+    app.onAudioPlay();
+    assert.equal(app.backgroundedSincePlayback, false);
+
+    context.document.visibilityState = "visible";
 });

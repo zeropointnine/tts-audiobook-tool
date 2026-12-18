@@ -6,6 +6,20 @@
 // suppressed at init by setting a root attribute the CSS reacts to.
 const DISABLE_SEGMENT_GROUP_COLORS = false;
 
+// Generic report for a local-file failure whose code can't name a more
+// specific condition.
+const LOCAL_FILE_MISSING_MESSAGE = "File missing or renamed";
+
+// Mobile browsers can evict a local audio resource's handle while the tab
+// is backgrounded; the element then reports no issues but fails on use.
+// Note: the removed ZombieChecker also had a URL-source recovery branch
+// (reload src, restore position). Consider restoring that logic if an
+// actual need is observed for URL sources.
+const AUDIO_HANDLE_EVICTION_MESSAGE =
+    "The browser has dropped the handle to the local audio file.\n\n" +
+    "This can occur when the mobile browser tab is put into the background while the audio is paused.\n\n" +
+    "Please load the file again to resume.";
+
 class App {
 
     // DOM Elements
@@ -19,7 +33,6 @@ class App {
     navigationPanel;
     bookText;
     sleepTimer;
-    zombieChecker;
     dragDropController;
     header;
     toast;
@@ -41,6 +54,10 @@ class App {
     // Set when the audio element's error event reports a failure, so the
     // matching play() rejection doesn't stack a second alert on it.
     mediaErrorReported = false;
+    // True once the tab has been hidden since the last successful playback;
+    // a local-file failure in this state is likely a browser resource
+    // eviction rather than a missing or renamed file.
+    backgroundedSincePlayback = false;
     pollIntervalId = -1;
     lastStorePositionTime = 0;
     appMetadata = null;
@@ -75,7 +92,6 @@ class App {
             onShowToast: (message) => this.toast.show(message),
             onUpdateMenu: () => this.menu.update()
         });
-        this.zombieChecker = new ZombieChecker(this.audio, this.onZombieDetected);
         this.dragDropController = new DragDropController({
             overlay: document.getElementById('dragOverlay'),
             onDropFile: (file) => this.loadAudioFileOrUrl(file, null),
@@ -100,7 +116,6 @@ class App {
             onSeek: (seconds) => this.onSeek(seconds),
             onPlay: () => this.playerPlay(),
             onStorePosition: (time) => this.storePosition(time),
-            onShouldUpdateHighlight: () => !this.zombieChecker.isChecking,
             onAdvancedOnce: () => { this.overlayManager.collapseMenuButton(); },
             onIsPaused: () => this.audio.paused,
             onIsEnded: () => this.audio.ended,
@@ -195,6 +210,7 @@ class App {
         this.fileId = "";
         this.appMetadata = null;
         this.lastStorePositionTime = 0;
+        this.backgroundedSincePlayback = false;
 
         this.rootAttributer.set("data-player-status", "none");
         this.rootAttributer.set("data-book-loaded", null);
@@ -485,9 +501,9 @@ class App {
     }
 
     onAudioPlay() {
-        if (this.zombieChecker.isChecking) {
-            return;
-        }
+        // Playback succeeded: any earlier background stint can no longer
+        // explain a subsequent local-file failure as an eviction.
+        this.backgroundedSincePlayback = false;
         if (this.toast.isShowingPlayPrompt()) {
             this.toast.hide();
         }
@@ -501,9 +517,6 @@ class App {
     }
 
     onAudioPause() {
-        if (this.zombieChecker.isChecking) {
-            return;
-        }
         this.rootAttributer.set("data-player-status", "pause");
     }
 
@@ -529,7 +542,11 @@ class App {
             return;
         }
         const mediaError = e.target.error;
-        console.error("Local audio file media error", mediaError);
+        // The flag rides along in the log: if an evicted element ever fires
+        // its play event before erroring, onAudioPlay will have cleared it
+        // and the eviction message won't apply. That would show up here as
+        // a false flag against a NETWORK code.
+        console.error("Local audio file media error", mediaError, { backgroundedSincePlayback: this.backgroundedSincePlayback });
         // An aborted load is an intentional teardown, not a failure state.
         if (!mediaError || mediaError.code === MediaError.MEDIA_ERR_ABORTED) {
             return;
@@ -560,10 +577,8 @@ class App {
     }
 
     onVisibilityChange() {
-        if (document.visibilityState === 'visible') {
-            if (Util.isTouchDevice()) {
-                this.zombieChecker.check();
-            }
+        if (document.visibilityState === 'hidden') {
+            this.backgroundedSincePlayback = true;
         }
     }
 
@@ -611,24 +626,9 @@ class App {
         this.storageController.saveBookmarks(this.navigationPanel.indices);
     }
 
-    onZombieDetected = (originalTime) => {
-        if (this.file) {
-            this.handleLocalAudioFileUnavailable();
-        } else {
-            // "Reload" the audio src to resolve
-            this.audio.src = this.url;
-            this.audio.load();
-            this.audio.currentTime = originalTime;
-        }
-    }
-
     // ========================================
 
     poll() {
-        if (this.zombieChecker.isChecking) {
-            return;
-        }
-
         this.playerVisibility.updateVisibility();
 
         if (!this.audio.ended && new Date().getTime() - this.lastStorePositionTime > 5000) {
@@ -750,7 +750,14 @@ class App {
         }
     }
 
-    handleLocalAudioFileUnavailable(message = "File missing or renamed") {
+    handleLocalAudioFileUnavailable(message = LOCAL_FILE_MISSING_MESSAGE) {
+        // "Missing or renamed" is the generic local-file failure report.
+        // When the tab has been backgrounded since the last successful
+        // playback, browser resource eviction is the likelier cause: say
+        // so instead.
+        if (message === LOCAL_FILE_MISSING_MESSAGE && this.backgroundedSincePlayback) {
+            message = AUDIO_HANDLE_EVICTION_MESSAGE;
+        }
         alert(message);
         this.storageController.clearLastOpened();
         this.reset();

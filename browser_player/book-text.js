@@ -26,7 +26,6 @@ class BookText {
      * @param {Function} config.onSeek - Callback when seeking audio(time) void
      * @param {Function} config.onPlay - Callback when play is requested () => Promise<void>
      * @param {Function} config.onStorePosition - Callback to store playback position (time) void
-     * @param {Function} config.onShouldUpdateHighlight - Guard callback () => boolean
      * @param {Function} config.onAdvancedOnce - Callback when first segment advance occurs () void
      * @param {Function} config.onIsPaused - Callback to check if audio is paused () => boolean
      * @param {Function} config.onIsEnded - Callback to check if audio has ended () => boolean
@@ -34,7 +33,7 @@ class BookText {
      * @param {ImageLoader} [config.imageLoader] - Optional lazy loader for embedded images
      */
     constructor(config) {
-        const requiredKeys = ["textHolder", "fileNameLabel", "onSeek", "onPlay", "onStorePosition", "onShouldUpdateHighlight", "onAdvancedOnce", "onIsPaused", "onIsEnded", "onPause"]
+        const requiredKeys = ["textHolder", "fileNameLabel", "onSeek", "onPlay", "onStorePosition", "onAdvancedOnce", "onIsPaused", "onIsEnded", "onPause"]
         const err = Util.validateObject(config, requiredKeys, ["imageLoader"]);
         if (err) {
             throw new Error(err)
@@ -50,7 +49,6 @@ class BookText {
         this.onSeek = config.onSeek;
         this.onPlay = config.onPlay;
         this.onStorePosition = config.onStorePosition;
-        this.onShouldUpdateHighlight = config.onShouldUpdateHighlight;
         this.onAdvancedOnce = config.onAdvancedOnce;
         this.onIsPaused = config.onIsPaused;
         this.onIsEnded = config.onIsEnded;
@@ -407,10 +405,6 @@ class BookText {
      * @returns {boolean} True if highlight changed, false otherwise
      */
     updateHighlight(currentTime) {
-        if (!this.onShouldUpdateHighlight()) {
-            return false;
-        }
-
         const previousIndex = this.currentIndex;
         this.currentIndex = this.getSegmentIndexBySeconds(currentTime);
 

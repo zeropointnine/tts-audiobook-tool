@@ -160,7 +160,7 @@ test("constructor accepts an imageLoader config key", () => {
     const loader = new ImageLoader();
     const bookText = new BookText({
         textHolder: holder, fileNameLabel: new FakeNode("DIV"),
-        onSeek: noop, onPlay: noop, onStorePosition: noop, onShouldUpdateHighlight: noop,
+        onSeek: noop, onPlay: noop, onStorePosition: noop,
         onAdvancedOnce: noop, onIsPaused: noop, onIsEnded: noop, onPause: noop,
         imageLoader: loader,
     });
