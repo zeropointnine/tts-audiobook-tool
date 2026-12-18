@@ -33,6 +33,22 @@ function makeLookupBook(textSegments, textSegmentGroups = []) {
     return bookText;
 }
 
+// Playability is the gate the selection handler uses to decide between
+// seek-and-play and scroll-only; zero-timed and gap-clamped leaves are not
+// playable, and an out-of-range index must not throw.
+test("isPlayableIndex reflects segment playability and tolerates out-of-range", () => {
+    const bookText = makeLookupBook([
+        segment("One.", 0, 1),
+        segment("Missing.", 0, 0),
+        segment("Clamped.", 5, 5),
+    ]);
+
+    assert.equal(bookText.isPlayableIndex(0), true);
+    assert.equal(bookText.isPlayableIndex(1), false);
+    assert.equal(bookText.isPlayableIndex(2), false);
+    assert.equal(bookText.isPlayableIndex(3), false);
+});
+
 test("time lookup handles exact boundaries, gaps, and zero-timed leaves", () => {
     const bookText = makeLookupBook([
         segment("One.", 0, 1),

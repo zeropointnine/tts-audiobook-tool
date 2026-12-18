@@ -577,10 +577,23 @@ class App {
     }
 
     onNavigationItemSelected(index, isSection = false) {
-        const seeked = this.bookText.seekBySegmentIndex(index);
-        this.playerPlay();
         this.overlayManager.hideAll();
+        // A selection whose segment has no audio (eg a bookmark whose audio
+        // was never rendered or no longer exists) only scrolls to the
+        // segment: there is no timestamp to seek to, and playing from the
+        // segment's zero (or gap-clamped) time would misrepresent the
+        // selection as playable. Any playback continues untouched -- this is
+        // a "show me" gesture, not a pause.
+        if (!this.bookText.isPlayableIndex(index)) {
+            this.bookText.scrollToIndex(index, isSection === true);
+            return;
+        }
+        // A debounced seek (selections less than 200ms apart) moves nothing,
+        // so playing or scrolling would act on the pre-selection position:
+        // skip those too.
+        const seeked = this.bookText.seekBySegmentIndex(index);
         if (seeked) {
+            this.playerPlay();
             // Scroll the text to the selected bookmark immediately. The poll-driven
             // follow-along scroll only fires when the highlighted segment changes
             // (and is animated), so it can't be relied upon here.

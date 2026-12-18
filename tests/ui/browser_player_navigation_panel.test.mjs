@@ -13,14 +13,21 @@ const context = vm.createContext({
 });
 const source = readFileSync(new URL("../../browser_player/navigation-panel.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.NavigationPanel = NavigationPanel;`, context);
+// _makeBookmarkItemEl escapes the segment text for its title attribute.
+const utilSource = readFileSync(new URL("../../browser_player/util.js", import.meta.url), "utf8");
+vm.runInContext(`${utilSource}\nglobalThis.Util = Util;`, context);
 
 function makeItem() {
     const classes = new Set();
     const attributes = new Map();
+    const listeners = {};
     return {
         classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
         setAttribute: (name, value) => attributes.set(name, value),
         removeAttribute: name => attributes.delete(name),
+        appendChild: () => {},
+        addEventListener: (name, fn) => { listeners[name] = fn; },
+        listeners,
         classes,
         attributes,
     };
@@ -105,6 +112,50 @@ test("bookmark list renders into every mounted layout container", () => {
     alone._makeElement = (html) => ({ html });
     alone._updateList();
     assert.equal(alone.listHolder.children.length, 1);
+});
+
+// Bookmark membership is range-only: a bookmark whose segment currently
+// lacks audio stays listed (dimmed, but still clickable to scroll to it)
+// instead of being silently dropped -- and the next save would lose it
+// outright. Out-of-range and malformed indexes are still rejected, and
+// section targets still require playability.
+test("no-audio bookmarks stay listed, dimmed, and clickable", () => {
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.textSegments = [
+        { text: "One.", time_start: 0, time_end: 1, playable: true },
+        { text: "Missing.", time_start: 0, time_end: 0, playable: false },
+        { text: "Clamped.", time_start: 5, time_end: 5, playable: false },
+    ];
+    panel.sections = [];
+    panel.listHolder = makeListHolder();
+    // Class fields don't exist on a prototype-only instance; the real
+    // constructor provides this handler for the item click listener.
+    panel._onItemClick = () => {};
+    const madeEls = [];
+    panel._makeElement = (html) => {
+        const el = makeItem();
+        el.html = html;
+        madeEls.push(el);
+        return el;
+    };
+
+    panel.initIndices([0, 1, 2, 3, NaN]);
+    // Spread: panel.indices is vm-realm, and strict equality compares realms.
+    assert.deepEqual([...panel.indices], [0, 1, 2]);
+    assert.equal(panel.isValidIndex(0), true);
+    assert.equal(panel.isValidIndex(1), false);
+
+    // Each item is four _makeElement calls: item, text, location, delete.
+    // The playable item (index 0) renders plain; the no-audio items carry
+    // navigationItemNoAudio; both stay click-navigable.
+    const itemEl = (itemNumber) => madeEls[itemNumber * 4];
+    const textEl = (itemNumber) => madeEls[itemNumber * 4 + 1];
+    assert.equal(itemEl(0).html.includes("navigationItemNoAudio"), false);
+    assert.equal(itemEl(1).html.includes("navigationItemNoAudio"), true);
+    assert.equal(itemEl(2).html.includes("navigationItemNoAudio"), true);
+    for (const itemNumber of [0, 1, 2]) {
+        assert.equal(typeof textEl(itemNumber).listeners.click, "function");
+    }
 });
 
 

@@ -646,6 +646,17 @@ html, body {
 .navigationItemDisabled .navigationItemLocation {
     opacity: 0.35;
 }
+
+/* A bookmark whose segment currently lacks audio: subordinate like a
+   disabled section, but still clickable (selecting it scrolls to the
+   segment without playing), so it keeps the hover tint and pointer
+   cursor -- only the text/location dimming applies. */
+.navigationItemNoAudio .navigationItemText {
+    opacity: 0.5;
+}
+.navigationItemNoAudio .navigationItemLocation {
+    opacity: 0.35;
+}
 .navigationItemText {
     flex: 1;
 
@@ -1199,6 +1210,15 @@ span.bookmark::before {
 
 span.bookmark.highlight::before {
     background-color: var(--color-segment-highlight);
+}
+
+/* A no-audio bookmark keeps its gutter marker at half the alpha: the
+   segment stays identifiable without implying that audio exists. A
+   no-audio segment can never be the playing highlight, so this cannot
+   stack with the rule above. The marker is a single solid color, so
+   opacity is equivalent to (and lighter than) mixing the variable. */
+span.bookmark.noAudio::before {
+    opacity: 0.5;
 }
 
 @media (pointer: fine) {

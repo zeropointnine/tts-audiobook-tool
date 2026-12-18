@@ -16,7 +16,8 @@ const context = vm.createContext({
 const source = readFileSync(new URL("../../browser_player/app.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.App = App;`, context);
 
-function makeApp(highlightChanged = false) {
+function makeApp(highlightChanged = false, selection = {}) {
+    const { playable = true, seeked = true } = selection;
     const calls = [];
     const app = Object.create(context.App.prototype);
     app.zombieChecker = { isChecking: false };
@@ -24,6 +25,8 @@ function makeApp(highlightChanged = false) {
     app.rootAttributer = { set: () => {} };
     app.audio = { currentTime: 12.5, ended: true };
     app.playerVisibility = { updateVisibility() {} };
+    app.playerPlay = () => { calls.push(["play"]); };
+    app.overlayManager = { hideAll() { calls.push(["hideAll"]); } };
     app.navigationPanel = {
         updateCurrentSection(index) {
             calls.push(["section", index]);
@@ -38,6 +41,11 @@ function makeApp(highlightChanged = false) {
         },
         scrollToIndex(index) {
             calls.push(["scroll", index]);
+        },
+        isPlayableIndex() { return playable; },
+        seekBySegmentIndex(index) {
+            calls.push(["seek", index]);
+            return seeked;
         },
     };
     return { app, calls };
@@ -59,6 +67,30 @@ test("poll synchronizes the section indicator with the highlighted index", () =>
     const { app, calls } = makeApp(true);
     app.poll();
     assert.deepEqual(calls, [["highlight", 12.5], ["section", 3]]);
+});
+
+// A selection whose segment has no audio (eg a bookmark whose audio was never
+// rendered) only scrolls to the segment: no seek, no playback, and any
+// playback continues untouched rather than being paused.
+test("no-audio selection scrolls without seeking or playing", () => {
+    const { app, calls } = makeApp(false, { playable: false });
+    app.onNavigationItemSelected(5);
+    assert.deepEqual(calls, [["hideAll"], ["scroll", 5]]);
+});
+
+test("playable selection seeks, plays, and scrolls", () => {
+    const { app, calls } = makeApp(false, {});
+    app.onNavigationItemSelected(5);
+    assert.deepEqual(calls, [["hideAll"], ["seek", 5], ["play"], ["scroll", 5]]);
+});
+
+// A debounced seek (selections less than 200ms apart) moves nothing, so
+// playing or scrolling would act on the pre-selection position: both are
+// skipped, but the panel still closes.
+test("debounced selection does not play or scroll", () => {
+    const { app, calls } = makeApp(false, { seeked: false });
+    app.onNavigationItemSelected(5);
+    assert.deepEqual(calls, [["hideAll"], ["seek", 5]]);
 });
 
 test("zombie checks do not trigger resume scrolling", () => {

@@ -155,6 +155,16 @@ class BookText {
     }
 
     /**
+     * Whether the segment at `i` has audio (is playable). Out-of-range
+     * indexes report false.
+     * @param {number} i - Segment index
+     * @returns {boolean} True if the segment has audio
+     */
+    isPlayableIndex(i) {
+        return BookText._isPlayableSegment(this.textSegments[i]);
+    }
+
+    /**
      * Get span element by index
      * @param {number} i - Segment index
      * @returns {HTMLElement|null} The span element or null

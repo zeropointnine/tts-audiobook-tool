@@ -159,7 +159,12 @@ class NavigationPanel {
     }
 
     addIndex(index, andUpdate=true) {
-        if (!this.isValidIndex(index)) {
+        // Bookmark membership is range-only, playability-agnostic: a
+        // bookmark whose segment currently lacks audio stays listed (dimmed
+        // via navigationItemNoAudio; selecting it scrolls without playing)
+        // instead of being silently dropped -- and the next save would lose
+        // it outright.
+        if (!this.isIndexInRange(index)) {
             return;
         }
         const exists = (this.indices.indexOf(index) > -1);
@@ -173,8 +178,26 @@ class NavigationPanel {
         }
     }
 
+    /**
+     * Whether `index` addresses an existing text segment, playability
+     * aside. Integer-guarded so malformed persisted indexes (eg NaN from a
+     * hand-edited store) are rejected instead of crashing lookups.
+     * @param {number} index - Segment index
+     * @returns {boolean} True if the index is in range
+     */
+    isIndexInRange(index) {
+        return Number.isInteger(index) && index >= 0 && index < this.textSegments.length;
+    }
+
+    /**
+     * Whether `index` addresses a segment that has audio. Section targets
+     * use this (a section with no playable segment gets no target);
+     * bookmark membership does not -- see addIndex().
+     * @param {number} index - Segment index
+     * @returns {boolean} True if the index is in range and playable
+     */
     isValidIndex(index) {
-        if (index < 0 || index >= this.textSegments.length) {
+        if (!this.isIndexInRange(index)) {
             return false;
         }
         const segment = this.textSegments[index];
@@ -399,8 +422,16 @@ class NavigationPanel {
 
     _makeBookmarkItemEl(index) {
 
+        // A bookmark whose segment currently lacks audio renders dimmed
+        // (navigationItemNoAudio) but stays clickable: selecting it scrolls
+        // to the segment without playing (App.onNavigationItemSelected).
+        const hasAudio = this.isValidIndex(index);
+        const itemClasses = hasAudio
+            ? "navigationItem hoverable"
+            : "navigationItem hoverable navigationItemNoAudio";
+
         // Item
-        const itemEl = this._makeElement(`<div class="navigationItem hoverable">`);
+        const itemEl = this._makeElement(`<div class="${itemClasses}">`);
 
         // Description text
         const text = this.textSegments[index].text;
