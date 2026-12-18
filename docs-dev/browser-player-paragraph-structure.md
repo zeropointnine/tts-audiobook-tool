@@ -49,9 +49,14 @@ So a poem or an address stays one paragraph with line breaks, as in the source.
 
 A top-level entry is a flat leaf or a nested group (one generated phrase). Its leading
 and trailing whitespace (`Util.splitWhitespace` / `BookText._splitTextSegment`) lies
-outside its span and is where structure comes from. Line breaks **inside** a span are
-not structural: the span stays in one paragraph, and `white-space: pre-wrap` renders
-them as before. This is the fallback for:
+outside its span and is where structure comes from. That whitespace also receives
+clicks that land on no segment span: `handleTextClick` falls back to the engine's
+caret placement (`caretRangeFromPoint` / `caretPositionFromPoint`) and activates the
+nearer neighbor segment, split at the gap's midpoint. Only points inside a paragraph
+block qualify — its rect covers the paragraph's own leading — so clicks in the gap
+between two paragraphs, which sit outside both rects, never activate a segment.
+Line breaks **inside** a span are not structural: the span stays in one paragraph,
+and `white-space: pre-wrap` renders them as before. This is the fallback for:
 
 - **Leading ornaments** merged into the first phrase after them, eg
   `"* * *\n\nIt began here. "`. `Util.splitWhitespace` doesn't match text with an

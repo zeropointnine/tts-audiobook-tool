@@ -449,10 +449,24 @@ class BookText {
     handleTextClick(event) {
 
         const target = event.target;
-        const clickedSpan = target instanceof Element
+        let clickedSpan = target instanceof Element
             ? target.closest(".textSegment[data-segment-index]")
             : null;
-        if (!clickedSpan || !this.textHolder.contains(clickedSpan)) {
+        if (clickedSpan) {
+            if (!this.textHolder.contains(clickedSpan)) {
+                return -1;
+            }
+        } else if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+            // Clicks on the whitespace between segments (or, on engines that
+            // don't hit-test inline padding, the leading between a segment's
+            // lines) land on no segment span: resolve the point against the
+            // engine's caret placement instead.
+            const resolved = this._segmentSpanAtPoint(event.clientX, event.clientY);
+            if (!resolved) {
+                return -1;
+            }
+            clickedSpan = resolved;
+        } else {
             return -1;
         }
 
@@ -481,6 +495,116 @@ class BookText {
         }
 
         return segmentIndex;
+    }
+
+    /**
+     * The segment span whose text is nearest a click point, for points that
+     * land on no segment span: the whitespace between segments, or the
+     * leading between a segment's lines on engines that don't hit-test
+     * inline padding. The engine's own caret placement resolves the point
+     * (caretRangeFromPoint / caretPositionFromPoint): caret text inside a
+     * segment wins outright; caret text that is a bare separator node is
+     * split at the gap's midpoint, so the nearer neighbor is activated
+     * deterministically instead of whichever side the engine happens to
+     * snap to. Only points inside a paragraph block qualify: the leading
+     * between a paragraph's own lines sits inside its rect, while the gap
+     * between two paragraphs sits outside both, so paragraph breaks are
+     * never bridged.
+     * @param {number} x - client x coordinate
+     * @param {number} y - client y coordinate
+     * @returns {Element|null}
+     */
+    _segmentSpanAtPoint(x, y) {
+        const caret = BookText._caretAtPoint(x, y);
+        if (!caret) {
+            return null;
+        }
+        const el = caret.node.nodeType === 3
+            ? caret.node.parentElement
+            : caret.node;
+        if (!el || typeof el.closest !== "function") {
+            return null;
+        }
+        const block = el.closest("p, h2");
+        if (!block) {
+            return null;
+        }
+        const rect = block.getBoundingClientRect();
+        if (y < rect.top || y > rect.bottom) {
+            return null;
+        }
+        const own = el.closest(".textSegment[data-segment-index]");
+        if (own && this.textHolder.contains(own)) {
+            return own;
+        }
+        return this._neighborSegmentAcrossGap(caret.node, x);
+    }
+
+    /**
+     * The engine's caret placement at a point, normalized to a text node;
+     * null when neither API exists or the point resolves to nothing.
+     * @param {number} x - client x coordinate
+     * @param {number} y - client y coordinate
+     * @returns {{node: Node}|null}
+     */
+    static _caretAtPoint(x, y) {
+        const doc = document;
+        if (doc.caretRangeFromPoint) {
+            const range = doc.caretRangeFromPoint(x, y);
+            return range ? { node: range.startContainer } : null;
+        }
+        if (doc.caretPositionFromPoint) {
+            const position = doc.caretPositionFromPoint(x, y);
+            return position ? { node: position.offsetNode } : null;
+        }
+        return null;
+    }
+
+    /**
+     * The segment span on the near side of a bare separator text node: the
+     * click x decides against the gap's midpoint, so the left half of a gap
+     * activates the preceding segment and the right half the following one.
+     * @param {Node} gapNode - the separator text node the caret resolved to
+     * @param {number} x - client x coordinate
+     * @returns {Element|null}
+     */
+    _neighborSegmentAcrossGap(gapNode, x) {
+        const parent = gapNode.parentElement;
+        if (!parent || !this.textHolder.contains(parent)) {
+            return null;
+        }
+        const siblings = Array.from(parent.childNodes);
+        const at = siblings.indexOf(gapNode);
+        if (at < 0) {
+            return null;
+        }
+        const nearestSegment = (nodes, last) => {
+            for (const node of nodes) {
+                if (typeof node.matches !== "function") {
+                    continue;
+                }
+                const found = node.matches(".textSegment[data-segment-index]")
+                    ? [node]
+                    : node.querySelectorAll(".textSegment[data-segment-index]");
+                if (found.length > 0) {
+                    return last ? found[found.length - 1] : found[0];
+                }
+            }
+            return null;
+        };
+        const prev = nearestSegment(siblings.slice(0, at).reverse(), true);
+        const next = nearestSegment(siblings.slice(at + 1), false);
+        if (!prev && !next) {
+            return null;
+        }
+        if (typeof document.createRange !== "function") {
+            return next ?? prev;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(gapNode);
+        const rect = range.getBoundingClientRect();
+        const midpoint = rect.left + rect.width / 2;
+        return x < midpoint ? (prev ?? next) : (next ?? prev);
     }
 
     /**

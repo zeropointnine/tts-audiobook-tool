@@ -1192,6 +1192,12 @@ body {
     /* Lives on the base class (not span.highlight) so the transition also
        applies when the highlight class is removed, fading out smoothly. */
     transition: background-color 0.3s ease, color 0.3s ease;
+    /* The hover band's vertical extent (same value .segmentGroup and
+       span.highlight carry), applied always and transparent at rest so
+       hovering changes only the color. Adding it mid-hover changes the
+       inline box geometry, and the engine's pixel snapping can then move
+       the text on some lines. */
+    padding: 0.1em 0;
 }
 
 /* Display formatting carried by ABR leaves (text-format.js) */
@@ -1295,7 +1301,6 @@ span.bookmark.noAudio::before {
 
     .textHolder span.hasAudio:hover {
         background-color: var(--color-segment-hover);
-        padding: 0.1em 0;
         border-radius: 3px;
         cursor: pointer;
     }
@@ -1307,7 +1312,6 @@ span.bookmark.noAudio::before {
 
     .textHolder span.noAudio:hover {
         background-color: var(--color-segment-noaudio-hover);
-        padding: 0.1em 0;
         border-radius: 3px;
         cursor: pointer;
     }

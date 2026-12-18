@@ -126,6 +126,74 @@ test("trailing quoted beat stays content instead of becoming a divider", () => {
     });
 });
 
+// Clicks on the whitespace between segments resolve to the nearer neighbor
+// segment by the gap's midpoint, and caret text inside a segment wins
+// outright. The engine caret APIs and the gap's rect are stubbed, so this
+// exercises the resolution logic rather than the browser's caret placement.
+// The paragraph-block gate rejects clicks outside the resolved block's rect,
+// so gaps between paragraphs never activate a segment.
+test("caret fallback resolves gap clicks by midpoint and segment text outright", () => {
+    const segmentSpan = (index) => ({
+        dataset: { segmentIndex: String(index) },
+        matches: (selector) => selector === ".textSegment[data-segment-index]",
+        querySelectorAll: () => [],
+    });
+    const prevSpan = segmentSpan(0);
+    const nextSpan = segmentSpan(1);
+    const gapNode = { nodeType: 3, parentElement: null };
+    // The stubbed paragraph block spans y 0..1000: clicks inside qualify.
+    const block = { getBoundingClientRect: () => ({ top: 0, bottom: 1000 }) };
+    const parent = {
+        childNodes: [prevSpan, gapNode, nextSpan],
+        closest: (selector) => (selector === "p, h2" ? block : null),
+    };
+    gapNode.parentElement = parent;
+
+    const bookText = makeLookupBook([
+        segment("One.", 0, 1),
+        segment("Two.", 1, 2),
+    ]);
+    bookText.textHolder = { contains: () => true };
+
+    let currentCaretNode = null;
+    const doc = context.document;
+    doc.caretRangeFromPoint = () => ({ startContainer: currentCaretNode });
+    doc.createRange = () => ({
+        selectNodeContents: () => {},
+        getBoundingClientRect: () => ({ left: 100, width: 10 }),
+    });
+
+    // Caret inside a segment's own text: that segment wins.
+    const ownSpan = segmentSpan(0);
+    currentCaretNode = {
+        nodeType: 3,
+        parentElement: {
+            closest: (selector) => (selector === "p, h2" ? block : ownSpan),
+        },
+    };
+    assert.equal(bookText._segmentSpanAtPoint(0, 0), ownSpan);
+
+    // Caret on the bare gap: the midpoint (105) decides the side.
+    currentCaretNode = gapNode;
+    assert.equal(bookText._segmentSpanAtPoint(100, 0), prevSpan);
+    assert.equal(bookText._segmentSpanAtPoint(110, 0), nextSpan);
+
+    // Between paragraphs: the caret snaps onto a segment's text, but the
+    // click point falls outside that paragraph's rect, so nothing resolves.
+    const shortBlock = { getBoundingClientRect: () => ({ top: 0, bottom: 100 }) };
+    currentCaretNode = {
+        nodeType: 3,
+        parentElement: {
+            closest: (selector) => (selector === "p, h2" ? shortBlock : ownSpan),
+        },
+    };
+    assert.equal(bookText._segmentSpanAtPoint(0, 110), null);
+
+    // Caret resolves outside any paragraph block: nothing resolves.
+    currentCaretNode = { nodeType: 3, parentElement: { closest: () => null } };
+    assert.equal(bookText._segmentSpanAtPoint(0, 0), null);
+});
+
 test("ordered lookup remains fast and correct for a large leaf sequence", () => {
     const leafCount = 50000;
     const leaves = Array.from(
