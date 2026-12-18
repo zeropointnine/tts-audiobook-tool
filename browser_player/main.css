@@ -171,9 +171,32 @@ h1, h2 {
 html {
     -webkit-tap-highlight-color: transparent; /* Chrome, Safari, Edge */
 
-    /* reserve space for scrollbar to prevent layout shifts (windows chrome desktop, etc) */
-    /* color does not match bg post-scrim, revisit or not, ugh*/
-    /* scrollbar-gutter: stable;  */
+    /* Chrome (and other classic-scrollbar browsers) take layout space for the
+       document scrollbar. The overlay scroll-lock (.bodyNoScroll, added while
+       a panel/scrim is open) removes it, so without a reservation the viewport
+       widens by the scrollbar width and everything reflows sideways: opening
+       the menu panel or sidebar jumps the layout horizontally. Reserving the
+       gutter keeps the width identical in both states. Browsers with overlay
+       scrollbars (macOS, mobile) reserve no space at all, so the rule is a
+       no-op there and they never shifted to begin with. */
+    scrollbar-gutter: stable;
+
+    /* The reserved gutter is outside the initial containing block: Chrome
+       paints no page content into it (fixed overlays can't reach it either),
+       so it shows the canvas background. While the overlay is open that would
+       be an undimmed strip beside the scrim; repainting the canvas in the
+       scrim's composite color (html:has rule below) hides the seam. The
+       transition tracks the scrim's own 0.3s opacity fade so the strip fades
+       in step with the rest of the dim. */
+    transition: background-color 0.3s ease-out;
+}
+
+/* Scroll-lock state: canvas becomes the scrim's composite color over the
+   page background, matching what the scrim paints over that same background
+   elsewhere. Alpha comes from --scrim-alpha so both themes stay in sync with
+   #scrim's own background. */
+html:has(body.bodyNoScroll) {
+    background-color: color-mix(in srgb, #000 calc(var(--scrim-alpha) * 100%), var(--color-bg));
 }
 
 html {
@@ -184,6 +207,18 @@ html, body {
     margin: 0;
     padding: 0;
     background-color: var(--color-bg);
+}
+
+/* The body box must always reach the viewport bottom: while the overlay is
+   open the canvas (html background) is repainted in the scrim's composite
+   color, and on a page shorter than the viewport the uncovered canvas below
+   the body would then show through the scrim as a darker band. Stretching
+   the body keeps the canvas visible only in the scrollbar gutter. No visual
+   change otherwise: the body paints the same background color. dvh re: mobile
+   URL bars, with the vh fallback for browsers without dvh. */
+body {
+    min-height: 100vh;
+    min-height: 100dvh;
 }
 
 *, *::before, *::after {
@@ -416,7 +451,12 @@ html, body {
     right: 0;
     bottom: 0;
 
-    width: 100vw;
+    /* No width here on purpose: the four insets already pin the fixed box to
+       the initial containing block in every engine. A 100vw width would
+       resolve differently per browser under scrollbar-gutter: stable (Chrome
+       excludes the reserved gutter from vw units) and could extend the scrim
+       past the ICB into that gutter, where the canvas is repainted in the
+       scrim's composite color while locked — double-dimming it into a seam. */
 
     /* Dynamic viewport height re: mobile */
     height: calc(100dvh);
@@ -425,12 +465,9 @@ html, body {
         height: 100vh; /* Back compat */
     }
 
-    background: #00000066;
+    background: rgb(0 0 0 / var(--scrim-alpha));
     opacity: 0;
     transition: opacity 0.3s ease-out;
-}
-:root[data-theme="dark"] #scrim {
-    background: #00000088;
 }
 #scrim.showing {
     opacity: 1;
@@ -989,7 +1026,7 @@ html, body {
 @media (max-width: 600px) {
     .textHolder {
         --holder-pad-x: 18px;
-        --holder-pad-y: 18px;
+        --holder-pad-y: 36px;
         border-radius: 0;
         box-shadow: none;
         }
