@@ -824,14 +824,35 @@ html, body {
     box-shadow: none; /* overrides .loadButton's raised-card shadow */
 }
 
-/* The Bookmarks bar opens the bottom half with a 1px stroke across the
-   panel's full width. The load button's rounded corners are dropped here:
-   on a full-bleed bar they would curve the stroke's ends and round the
-   bar's edges against the square panel. */
+/* The Bookmarks bar opens the bottom half of the panel. The load button's
+   rounded corners are dropped here: on a full-bleed bar they would round
+   the bar's edges against the square panel. */
 #desktopBookmarksBar {
-    border-top: 1px solid var(--color-text-dimmer);
+    position: relative; /* anchor for the scroll-fade pseudo-element */
     border-radius: 0;
     margin-bottom: 0px;
+}
+
+/* Scroll fade: when the sections list overflows, a 46px gradient above the
+   Bookmarks bar fades the list's bottom edge into the panel background,
+   hinting at more content below. Toggled by NavigationPanel
+   (_updateDesktopRegionSizing sets desktopSectionsScrollable only while the
+   list actually scrolls). The alpha progression is deliberately ease-in:
+   the mid stop holds the top of the band nearly clear and concentrates the
+   ramp toward the bottom, so the fade gets more severe as it nears the bar.
+   pointer-events:none keeps the list items under the fade clickable. */
+#navigationPanelDesktop.desktopSectionsScrollable #desktopBookmarksBar::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 46px;
+    background: linear-gradient(to bottom,
+        transparent 0%,
+        color-mix(in srgb, var(--color-content-bg) 55%, transparent) 65%,
+        var(--color-content-bg) 100%);
+    pointer-events: none;
 }
 
 /* With no sections to show (<= 1, the same threshold that hides the mobile

@@ -336,3 +336,37 @@ test("region sizing picks fit, half, or pin from the measured heights", () => {
     // which the visibility updater owns.
     assert.deepEqual([...classes], ["desktopNoSections"]);
 });
+
+test("scroll-fade class tracks sections list overflow", () => {
+    // desktopSectionsScrollable gates the gradient above the Bookmarks bar
+    // (main.css: #desktopBookmarksBar::before): set only while the sections
+    // list overflows its box, cleared once it fits again, and never set in
+    // the collapsed no-sections state where the bar itself hides.
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.mainEl = { style: { display: "flex" } };
+    const classes = new Set();
+    panel.desktopEl = {
+        classList: {
+            add: (name) => classes.add(name),
+            remove: (name) => classes.delete(name),
+            contains: (name) => classes.has(name),
+            toggle: (name, on) => { if (on) { classes.add(name); } else { classes.delete(name); } },
+        },
+        offsetHeight: 800,
+    };
+    const list = { scrollHeight: 100, clientHeight: 800 };
+    panel.desktopSectionList = list;
+
+    list.scrollHeight = 900; // overflows the 800px list box
+    panel._updateDesktopRegionSizing();
+    assert.ok(classes.has("desktopSectionsScrollable"));
+
+    list.scrollHeight = 400; // fits again
+    panel._updateDesktopRegionSizing();
+    assert.ok(!classes.has("desktopSectionsScrollable"));
+
+    classes.add("desktopNoSections");
+    list.scrollHeight = 900;
+    panel._updateDesktopRegionSizing();
+    assert.ok(!classes.has("desktopSectionsScrollable"));
+});

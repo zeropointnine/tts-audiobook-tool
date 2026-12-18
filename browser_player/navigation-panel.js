@@ -351,6 +351,7 @@ class NavigationPanel {
             classes.remove("desktopRegionsFit");
             classes.remove("desktopSectionsSmall");
             classes.remove("desktopBookmarksSmall");
+            classes.remove("desktopSectionsScrollable");
             return;
         }
         const sidebarHeight = this.desktopEl.offsetHeight;
@@ -358,6 +359,13 @@ class NavigationPanel {
         const sectionsHeight = this.desktopSectionsRegion ? this.desktopSectionsRegion.offsetHeight : 0;
         const bookmarksHeight = this.desktopBookmarksRegion ? this.desktopBookmarksRegion.offsetHeight : 0;
         classes.remove("desktopMeasureRegions");
+        // Scroll-fade flag for the gradient above the Bookmarks bar (CSS:
+        // #desktopBookmarksBar::before). Measured after the measure pass:
+        // while desktopMeasureRegions is on, the list is unpinned to its
+        // natural height and would always read as not scrolling.
+        const sectionsList = this.desktopSectionList;
+        classes.toggle("desktopSectionsScrollable",
+            !!sectionsList && sectionsList.scrollHeight > sectionsList.clientHeight);
         const fits = sectionsHeight + bookmarksHeight <= sidebarHeight;
         const sectionsSmall = !fits && sectionsHeight < sidebarHeight / 2;
         // Both regions under half the sidebar would sum to less than the
