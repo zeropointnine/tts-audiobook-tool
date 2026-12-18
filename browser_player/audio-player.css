@@ -243,3 +243,15 @@
     -webkit-mask-position: center;
     mask-position: center;
 }
+
+/* Keyboard focus styling for the player's three real <button> controls,
+   matching the app-wide ring (.loadButton / #menuButton / #loadUrlInput).
+   :focus-visible rather than plain :focus because these buttons also take
+   click focus natively: the ring should mark keyboard focus only, exactly
+   like the tabbable controls elsewhere (where clicks can't set focus). The
+   author outline also replaces the UA's default focus ring. */
+.play-pause-btn:focus-visible,
+.volume-btn:focus-visible,
+.pin-btn:focus-visible {
+    outline: 3px solid var(--color-segment-highlight);
+}

@@ -7,10 +7,10 @@ import test from "node:test";
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const context = vm.createContext({
     console,
-    // _scrollSpanIntoView checks `document.activeElement instanceof
-    // HTMLInputElement`; a null activeElement passes the guard so scrolls run.
+    // _scrollSpanIntoView suppresses scrolls while a tabbable control has
+    // focus (Util.isTabbableControlFocused); a null activeElement passes the
+    // guard so scrolls run.
     document: { activeElement: null },
-    HTMLInputElement: class {},
 });
 const utilSource = readFileSync(`${repoRoot}/browser_player/util.js`, "utf8");
 vm.runInContext(`${utilSource}\nglobalThis.Util = Util;`, context);
@@ -227,4 +227,25 @@ test("instant-scroll request jumps one scroll, then smooth scrolling resumes", (
     bookText.setInstantNextScroll();
     bookText.init(segments);
     assert.equal(bookText._instantScrollPending, false);
+});
+
+// Scrolls (follow-along and explicit alike) are suppressed while one of the
+// four tabbable controls — marked .tabbableControl — holds focus, a state
+// only Tab can produce since clicks never focus them. Any other focus
+// state, including none, leaves scrolling intact.
+test("scrolls are suppressed while a tabbable control has focus", () => {
+    const behaviors = [];
+    const span = { scrollIntoView: (options) => behaviors.push(options.behavior) };
+    const bookText = makeLookupBook([segment("One.", 0, 1)]);
+    bookText.spans = [span];
+
+    const doc = context.document;
+    doc.activeElement = { closest: () => null }; // some other element
+    bookText.scrollToIndex(0);
+    doc.activeElement = { closest: (sel) => sel === ".tabbableControl" ? {} : null };
+    bookText.scrollToIndex(0); // tabbable control focused: suppressed
+    doc.activeElement = null; // focus cleared
+    bookText.scrollToIndex(0);
+
+    assert.deepEqual(behaviors, ["smooth", "smooth"]);
 });

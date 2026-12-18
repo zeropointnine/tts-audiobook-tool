@@ -1,8 +1,11 @@
 "use strict";
 
 /**
- * Manages the visibility of the audio player based on mouse position.
- * Handles showing/hiding the player when the mouse enters/leaves the player area.
+ * Manages the visibility of the audio player based on mouse position and
+ * keyboard focus. Handles showing/hiding the player when the mouse enters/
+ * leaves the player area, and when its controls gain or lose focus (the
+ * hidden player slides off-screen rather than display:none, so it stays
+ * tabbable — focus reveals it, exactly like hover).
  * On touch devices or when the player is pinned, the player remains visible.
  */
 class PlayerVisibilityController {
@@ -80,9 +83,15 @@ class PlayerVisibilityController {
     }
 
     /**
-     * Hide the player holder element.
+     * Hide the player holder element. The holder slides off-screen rather
+     * than becoming display:none, so it stays rendered and tabbable: focus
+     * inside it therefore keeps the player visible — hiding it would strand
+     * focus on an off-screen control.
      */
     hide() {
+        if (this.playerHolder.contains(document.activeElement)) {
+            return;
+        }
         ShowUtil.hide(this.playerHolder, false);
     }
 
@@ -104,6 +113,12 @@ class PlayerVisibilityController {
      */
     _initListeners() {
         window.addEventListener('mousemove', this._onMouseMove.bind(this));
+        // Keyboard focus reveals the player just like hovering does: the
+        // hidden player stays tabbable (it slides off-screen, never
+        // display:none), so focusing a control must bring it into view, and
+        // focus leaving it — with no hover — must retract it again.
+        this.playerHolder.addEventListener('focusin', this._onFocusIn.bind(this));
+        this.playerHolder.addEventListener('focusout', this._onFocusOut.bind(this));
     }
 
     /**
@@ -114,5 +129,32 @@ class PlayerVisibilityController {
     _onMouseMove(event) {
         this.mousePosition.x = event.clientX;
         this.mousePosition.y = event.clientY;
+    }
+
+    /**
+     * Handle focus arriving inside the player: reveal it.
+     * @private
+     */
+    _onFocusIn() {
+        this.show();
+    }
+
+    /**
+     * Handle focus leaving the player: retract it, unless focus merely moved
+     * between the player's own controls or the mouse is (still) over the hit
+     * area. Touch/pinned players never auto-hide.
+     * @private
+     */
+    _onFocusOut() {
+        if (this.isTouchDevice || this.player.isPinned()) {
+            return;
+        }
+        if (this.playerHolder.contains(document.activeElement)) {
+            return; // focus moved to another control inside the player
+        }
+        if (this.isMouseOverPlayer()) {
+            return; // hover keeps the player visible
+        }
+        this.hide();
     }
 }

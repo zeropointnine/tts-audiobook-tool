@@ -75,6 +75,47 @@ class Util {
     }
 
     /**
+     * Returns true when the focused element is one of the page's tabbable
+     * controls — the elements marked .tabbableControl in the markup (see
+     * index.html for the tab order). Focus on those is keyboard-only (Tab):
+     * clicks and taps never focus them, so this doubles as a reliable
+     * "user is tabbing through the controls" signal.
+     */
+    static isTabbableControlFocused() {
+        const el = document.activeElement;
+        return !!(el && el.closest && el.closest(".tabbableControl"));
+    }
+
+    /**
+     * Wires keyboard and focus behavior for a div-based button — an element
+     * that isn't a native <button>, so button behavior needs explicit
+     * wiring:
+     * - Enter/Space activate, like a native button. preventDefault stops
+     *   Space from scrolling the page; the repeat check stops a held key
+     *   from firing repeatedly; stopPropagation keeps a handled key from
+     *   an ancestor div-button activating too (matters for nested
+     *   controls, eg the bookmark row's delete button inside a clickable
+     *   row).
+     * - pointerdown preventDefault suppresses the focus a mouse or touch
+     *   press would otherwise set, keeping focus on these controls
+     *   keyboard-only (Tab).
+     * @param {HTMLElement} el - The element acting as a button
+     * @param {Function} onActivate - Activation callback (Enter/Space)
+     */
+    static wireDivButton(el, onActivate) {
+        el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) {
+                    onActivate();
+                }
+            }
+        });
+        el.addEventListener('pointerdown', (e) => { e.preventDefault(); });
+    }
+
+    /**
      * Splits a string into leading whitespace, content, and trailing whitespace
      */
     static splitWhitespace(str) {

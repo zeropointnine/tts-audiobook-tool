@@ -1384,7 +1384,9 @@ class BookText {
      * @private
      */
     _scrollSpanIntoView(span, block = 'center') {
-        if (span && !(document.activeElement instanceof HTMLInputElement)) {
+        // Scrolls are suppressed while a tabbable control holds focus —
+        // a keyboard-only state, so the page never moves under Tab.
+        if (span && !Util.isTabbableControlFocused()) {
             const instant = this._instantScrollPending;
             this._instantScrollPending = false;
             span.scrollIntoView({

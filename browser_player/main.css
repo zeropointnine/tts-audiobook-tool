@@ -506,6 +506,16 @@ body {
     fill: var(--color-text-dim);
 }
 
+/* Keyboard focus rings for the floating tab buttons and the menu panel
+   buttons, mirroring .loadButton:focus. Their focus state is keyboard-only
+   (Tab): Util.wireDivButton suppresses pointerdown focus, so clicks never
+   show this state. */
+#menuButton:focus,
+#navigationPanelButton:focus,
+#menuPanel > div:focus {
+    outline: 3px solid var(--color-segment-highlight);
+}
+
 #menuPanel {
     pointer-events: auto;
 
@@ -538,7 +548,12 @@ body {
     width: 66%;
     max-width:500px;
     height: 100%;
-    padding:18px;
+    /* No horizontal padding in either layout: inner elements carry the 18px
+       inset themselves (list items via padding, the add button via margin),
+       so rows and their hover tints can reach the panel edges while content
+       stays inset. Top/bottom are managed inline by
+       NavigationPanel._applyPanelPadding. */
+    padding: 18px 0;
     background: var(--color-content-bg);
     color: var(--color-text-dim);
     overflow: hidden;
@@ -559,10 +574,10 @@ body {
     flex: 0 0 auto;
     display: flex;
     align-items: stretch;
-    width: calc(100% + 36px);
-    /* Full-bleed over the panel's 18px padding; no gap below the bar —
-       the list content sits directly against it. */
-    margin: -18px -18px 0 -18px;
+    /* Bleeds up over the panel's 18px top padding; the panel has no
+       horizontal padding, so the strip spans the panel width on its own.
+       No gap below the bar — the list content sits directly against it. */
+    margin: -18px 0 0 0;
 }
 
 .navigationPanelTab {
@@ -589,7 +604,9 @@ body {
     border-left: 1px solid currentColor;
 }
 
-.navigationPanelTab:focus {
+/* The tabs are native buttons that take click focus natively; the ring is
+   keyboard-only (:focus-visible), matching the player button convention. */
+.navigationPanelTab:focus-visible {
     outline: 3px solid var(--color-segment-highlight);
     outline-offset: -3px;
 }
@@ -611,6 +628,10 @@ body {
     flex: 0 0 auto;
     margin-top:12px;
     margin-bottom:16px;
+    /* The side margins carry the inset the panel no longer provides, so the
+       tinted background stays inset along with the list content. */
+    margin-left: 18px;
+    margin-right: 18px;
     padding-right:12px;
     /* --color-text-dim at 5% opacity: the variable carries its own alpha
        per theme, so color-mix scales hue and alpha together. */
@@ -662,12 +683,28 @@ body {
     align-items: center;
     gap: 10px;
 }
-#sectionList .navigationItem {
-    position: relative;
+/* The panel carries no horizontal padding, so the items carry the inset
+   themselves. The padding sits on the item, so the hover tint (painted over
+   the whole item box) still reaches the panel edges while the text stays
+   inset. All four lists (mobile/desktop x sections/bookmarks) share it. */
+#sectionList .navigationItem,
+#bookmarksList .navigationItem,
+#desktopSectionList .navigationItem,
+#desktopBookmarksList .navigationItem {
     padding-left: 18px;
+    padding-right: 18px;
+}
+/* Both section lists render the current-section marker: updateCurrentSection
+   toggles .currentSection on the items in each layout's list, so the anchor
+   (position: relative) and the ::before bar cover both. The bar sits at the
+   item's left edge — the panel edge now that rows are full-bleed. */
+#sectionList .navigationItem,
+#desktopSectionList .navigationItem {
+    position: relative;
     color: var(--color-text-dim);
 }
-#sectionList .currentSection::before {
+#sectionList .currentSection::before,
+#desktopSectionList .currentSection::before {
     content: "";
     position: absolute;
     left: 0;
@@ -737,12 +774,43 @@ body {
     height:42px;
     padding: 6px;
     cursor:pointer;
+    /* The row's 18px right padding would inset the button from the panel
+       edge; cancel it so the close button sits flush with the edge like the
+       full-bleed rows. The icon keeps the button's own 6px of breathing
+       room. */
+    margin-right: -18px;
 }
 .bookmarksItemDelete svg {
     width: 100%;
     height: 100%;
     fill: var(--color-text-dim);
 }
+
+/* Keyboard focus rings for the panel's focusable items and delete buttons.
+   They're div-based and wired via Util.wireDivButton — pointer presses
+   never focus them, so :focus is keyboard-only. Every list row carries the
+   focus itself (the whole item is the control). The panel's add buttons
+   carry .loadButton and inherit its focus ring. Rows span the panel's full
+   width and the delete button sits flush against the panel edge; both the
+   list (overflow-y: auto) and the panel (overflow: hidden) clip anything
+   outside their boxes, so an outward outline would lose its edges. The
+   rings are drawn inside their boxes instead (negative offset), matching
+   the tab strip's ring. */
+.bookmarksItemDelete:focus,
+.navigationItem:focus {
+    outline: 3px solid var(--color-segment-highlight);
+    outline-offset: -3px;
+}
+
+/* List rows are clickable end-to-end, so the pointer cursor spans the whole
+   row; disabled rows keep the default cursor. */
+.navigationItem {
+    cursor: pointer;
+}
+.navigationItemDisabled {
+    cursor: default;
+}
+
 .navigationItemNone {
     padding-top:12px;
 }
@@ -848,14 +916,15 @@ body {
 /* Header bars are labels, not controls: never clickable. Their look comes
    from the same class definition as #loadLocalButtonLabel (loadButton +
    buttonText on the elements in index.html), so the text is the same size
-   at both breakpoints. This rule adds only the bar geometry (full-bleed
-   width, separation from the content below), the unclickable behavior, and
-   the removal of the load button's shadow (a raised-card effect that reads
-   wrong on a full-bleed bar over the same-color panel background). */
+   at both breakpoints. This rule adds only the bar geometry (separation
+   from the content below), the unclickable behavior, and the removal of
+   the load button's shadow (a raised-card effect that reads wrong on a
+   full-bleed bar over the same-color panel background). The bars span the
+   full panel width on their own: the panel carries no horizontal padding,
+   so no negative-margin bleed is needed. */
 .navigationPanelDesktopHeader {
     flex: 0 0 auto;
-    width: calc(100% + 36px);
-    margin: 0 -18px 18px -18px;
+    margin: 0 0 18px 0;
     pointer-events: none;
     text-align: center;
     box-shadow: none; /* overrides .loadButton's raised-card shadow */

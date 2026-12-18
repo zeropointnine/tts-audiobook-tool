@@ -150,6 +150,10 @@ class OverlayManager {
         this.scrim.addEventListener("click", this._onScrimClick.bind(this));
         this.menuButton.addEventListener('click', () => { this.toggleMenu() });
         this.navigationPanelButton.addEventListener('click', () => { this.toggleNavigationPanel(); });
+        // Div-based toggles: Enter/Space activation + keyboard-only focus
+        // (see Util.wireDivButton).
+        Util.wireDivButton(this.menuButton, () => this.toggleMenu());
+        Util.wireDivButton(this.navigationPanelButton, () => this.toggleNavigationPanel());
     }
 
     /**

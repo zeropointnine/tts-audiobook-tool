@@ -13,8 +13,11 @@ const context = vm.createContext({
         MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
     },
     // onVisibilityChange reads document.visibilityState; tests flip it.
-    document: { visibilityState: "visible" },
+    // onKeyDown reads document.activeElement (Escape-to-baseline tests).
+    document: { visibilityState: "visible", activeElement: null },
 });
+const utilSource = readFileSync(new URL("../../browser_player/util.js", import.meta.url), "utf8");
+vm.runInContext(`${utilSource}\nglobalThis.Util = Util;`, context);
 const source = readFileSync(new URL("../../browser_player/app.js", import.meta.url), "utf8");
 vm.runInContext(`${source}\nglobalThis.App = App;`, context);
 
@@ -214,4 +217,91 @@ test("backgrounding flag lifecycle", () => {
     assert.equal(app.backgroundedSincePlayback, false);
 
     context.document.visibilityState = "visible";
+});
+
+// Escape is the keyboard-only route back to the page baseline ("focus is
+// nowhere"): it blurs a focused tabbable control so the global hotkeys work
+// again, closes an open panel first when one is showing, and — with focus
+// already on the page and no panel — stays the play/pause hotkey.
+function makeKeyApp(scrimShowing) {
+    const calls = [];
+    const app = Object.create(context.App.prototype);
+    app.overlayManager = {
+        isScrimShowing: () => scrimShowing,
+        hideAll: () => calls.push(["hideAll"]),
+    };
+    app.audio = { paused: true, pause: () => calls.push(["pause"]) };
+    app.playerPlay = () => calls.push(["play"]);
+    app.isStarted = true;
+    app.header = { doFileButtonClick: () => calls.push(["fileDialog"]) };
+    // Fake player holder: contains() reports whether a (fake) focused
+    // element belongs to the player widget.
+    const playerHolder = {
+        children: [],
+        contains(el) { return this.children.includes(el); },
+    };
+    app.playerHolder = playerHolder;
+    return { app, calls, playerHolder };
+}
+
+function focusTabbableControl() {
+    context.document.activeElement = {
+        tagName: "DIV",
+        closest: (sel) => (sel === ".tabbableControl" ? {} : null),
+        blur: () => { context.document.activeElement = null; },
+    };
+}
+
+const escapeEvent = { key: "Escape", target: { tagName: "DIV" }, preventDefault: () => {} };
+
+test("Escape blurs a focused tabbable control back to the page baseline", () => {
+    const { app, calls } = makeKeyApp(false);
+    focusTabbableControl();
+    app.onKeyDown(escapeEvent);
+    assert.equal(context.document.activeElement, null); // blurred: hotkeys live again
+    assert.deepEqual(calls, []); // nothing else consumed
+});
+
+test("Escape closes an open panel and blurs the focused control together", () => {
+    const { app, calls } = makeKeyApp(true);
+    focusTabbableControl();
+    app.onKeyDown(escapeEvent);
+    assert.equal(context.document.activeElement, null);
+    assert.deepEqual(calls, [["hideAll"]]); // closing consumes the key: no play/pause
+});
+
+test("Escape with focus on the page and no panel toggles playback", () => {
+    const { app, calls } = makeKeyApp(false);
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["play"]]); // audio.paused → playerPlay
+    assert.equal(context.document.activeElement, null);
+});
+
+test("Escape with an open panel and no focused control closes it without playing", () => {
+    const { app, calls } = makeKeyApp(true);
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["hideAll"]]);
+});
+
+// The player widget's buttons eat Escape too: blur to the baseline instead
+// of falling through to the play/pause hotkey.
+test("Escape on a focused player button blurs it instead of toggling playback", () => {
+    const { app, calls, playerHolder } = makeKeyApp(false);
+    const button = { blur: () => calls.push(["blur"]) };
+    playerHolder.children.push(button);
+    context.document.activeElement = button;
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["blur"]]); // eaten: no play/pause fall-through
+    context.document.activeElement = null;
+});
+
+// The bail-out that makes Escape-to-baseline necessary: while a control is
+// focused, page hotkeys (here "o") stay muted.
+test("hotkeys stay muted while a tabbable control is focused", () => {
+    const { app, calls } = makeKeyApp(false);
+    focusTabbableControl();
+    app.onKeyDown({ key: "o", target: { tagName: "DIV" }, preventDefault: () => {} });
+    assert.deepEqual(calls, []);
+    assert.notEqual(context.document.activeElement, null); // focus untouched
+    context.document.activeElement = null;
 });

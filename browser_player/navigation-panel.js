@@ -86,6 +86,10 @@ class NavigationPanel {
 
         this.addButton.addEventListener('click', () => { this._onAddButton() });
         this.desktopAddButton.addEventListener('click', () => { this._onAddButton() });
+        // Div-based controls: Enter/Space activation + keyboard-only focus
+        // (see Util.wireDivButton). Activation reuses the click handlers.
+        Util.wireDivButton(this.addButton, () => this.addButton.click());
+        Util.wireDivButton(this.desktopAddButton, () => this.desktopAddButton.click());
         this.sectionsTab.addEventListener('click', () => { this.selectTab("sections"); });
         this.bookmarksTab.addEventListener('click', () => { this.selectTab("bookmarks"); });
         this.mainEl.addEventListener("click", (e) => { e.stopPropagation(); });
@@ -396,11 +400,9 @@ class NavigationPanel {
         this.bookmarksView.style.display = isSections ? "none" : "flex";
         this._applyPanelPadding();
 
-        setTimeout(() => {
-            if (document.activeElement === this.sectionsTab || document.activeElement === this.bookmarksTab) {
-                document.activeElement.blur();
-            }
-        }, 1);
+        // No blur here: the tabs are tabbable and keyboard-activated, so
+        // focus stays on the tab the user just selected. Pointer clicks
+        // focus natively but show no ring (the CSS rule is :focus-visible).
     }
 
     _shouldShowTabs() {
@@ -421,7 +423,10 @@ class NavigationPanel {
      * margin and the sidebar equals the full panel height, putting the 50%
      * split at the true midpoint of both. Layout mode is read from the
      * data-panel-layout root attribute, the same hook the CSS uses, so the
-     * value always matches the visible layout.
+     * value always matches the visible layout. This method manages only the
+     * top/bottom values; the panel carries no horizontal padding in either
+     * layout (see the base #navigationPanel rule in main.css — the inset
+     * lives on the inner elements).
      */
     _applyPanelPadding() {
         const isDesktop = document.documentElement.getAttribute("data-panel-layout") === "desktop";
@@ -440,23 +445,29 @@ class NavigationPanel {
             ? "navigationItem hoverable"
             : "navigationItem hoverable navigationItemNoAudio";
 
-        // Item
-        const itemEl = this._makeElement(`<div class="${itemClasses}">`);
-
         // Description text
         const text = this.textSegments[index].text;
         const escapedText = Util.escapeHtml(text);
-        const s = `<div class="navigationItemText" data-index="${index}" tabindex="-1" title="${escapedText}">${escapedText}</div>`;
-        const textEl = this._makeElement(s);
-        textEl.addEventListener("click", this._onItemClick);
+
+        // The whole item is the control: the target index, keyboard wiring,
+        // and interactive attributes live on the item, so the entire row
+        // (padding included) activates it. The text is a pure label. The
+        // delete button is a nested control: its handlers stop the click
+        // and the keydown from reaching the row, so pressing it never
+        // navigates.
+        const itemEl = this._makeElement(`<div class="${itemClasses}" data-index="${index}" tabindex="9" role="button" title="${escapedText}">`);
+        const textEl = this._makeElement(`<div class="navigationItemText">${escapedText}</div>`);
+        itemEl.addEventListener("click", this._onItemClick);
+        Util.wireDivButton(itemEl, () => itemEl.click());
 
         // Location text
         const location = (index + 1) + "";
         const locationEl = this._makeElement(`<div class="navigationItemLocation">${location}</div>`)
 
         // Delete button
-        const deleteButtonEl = this._makeElement(`<div class="bookmarksItemDelete chromelessButton" data-index='${index}'><svg><use href="#iconDelete"></use></svg></div>`);
+        const deleteButtonEl = this._makeElement(`<div class="bookmarksItemDelete chromelessButton" data-index='${index}' tabindex="9" role="button" aria-label="Delete bookmark"><svg><use href="#iconDelete"></use></svg></div>`);
         deleteButtonEl.addEventListener("click", (e) => { this._onItemDeleteButton(e) } );
+        Util.wireDivButton(deleteButtonEl, () => deleteButtonEl.click());
 
         itemEl.appendChild(textEl);
         itemEl.appendChild(locationEl);
@@ -481,14 +492,18 @@ class NavigationPanel {
                 ? "navigationItem hoverable"
                 : "navigationItem hoverable navigationItemNoAudio");
         const location = hasTarget ? `${targetIndex + 1}` : "—";
-        const textAttrs = hasTarget
-            ? `data-index="${targetIndex}" data-section-index="${sectionIndex}" tabindex="-1" title="${escapedTitle}"`
+        // The whole item is the control: the target index, keyboard wiring,
+        // and interactive attributes live on the item, so the entire row
+        // (padding included) activates it. The text is a pure label.
+        const itemAttrs = hasTarget
+            ? `data-index="${targetIndex}" data-section-index="${sectionIndex}" tabindex="9" role="button" title="${escapedTitle}"`
             : `tabindex="-1" aria-disabled="true" title="${escapedTitle}"`;
 
-        const itemEl = this._makeElement(`<div class="${itemClasses}">`);
-        const textEl = this._makeElement(`<div class="navigationItemText" ${textAttrs}>${escapedTitle}</div>`);
+        const itemEl = this._makeElement(`<div class="${itemClasses}" ${itemAttrs}>`);
+        const textEl = this._makeElement(`<div class="navigationItemText">${escapedTitle}</div>`);
         if (hasTarget) {
-            textEl.addEventListener("click", this._onItemClick);
+            itemEl.addEventListener("click", this._onItemClick);
+            Util.wireDivButton(itemEl, () => itemEl.click());
         }
 
         const locationEl = this._makeElement(`<div class="navigationItemLocation">${location}</div>`);
@@ -549,6 +564,9 @@ class NavigationPanel {
     }
 
     _onItemDeleteButton(e) {
+        // The delete button sits inside the clickable row: stop the click
+        // before the row's navigation handler sees it.
+        e.stopPropagation();
         const index = e.currentTarget.dataset.index;
         this.removeIndex(index);
         this.onChanged();

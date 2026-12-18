@@ -61,6 +61,10 @@ class AudioPlayer {
 
         this.playPauseBtn = document.createElement('button');
         this.playPauseBtn.className = 'play-pause-btn hoverable-more';
+        // Page-wide tab order: the player's three buttons lead (1-3), then
+        // the load screen and the floating bottom-right group (see the
+        // tab-order comment in index.html).
+        this.playPauseBtn.tabIndex = 1;
 
         this.progressBar = document.createElement('div');
         this.progressBar.className = 'progress-bar';
@@ -81,6 +85,7 @@ class AudioPlayer {
 
         this.volumeBtn = document.createElement('button');
         this.volumeBtn.className = 'volume-btn hoverable-more';
+        this.volumeBtn.tabIndex = 2;
 
         this.volumeSlider = document.createElement('div');
         this.volumeSlider.className = 'volume-slider';
@@ -93,6 +98,7 @@ class AudioPlayer {
 
         this.pinBtn = document.createElement('button');
         this.pinBtn.className = 'pin-btn hoverable-more';
+        this.pinBtn.tabIndex = 3;
 
         this.playerElement.appendChild(this.playPauseBtn);
         this.playerElement.appendChild(this.progressBar);

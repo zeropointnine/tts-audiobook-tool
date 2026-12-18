@@ -43,6 +43,13 @@ class Menu {
             }
         }
 
+        // Keyboard activation for the panel buttons (div-based): Enter/Space
+        // activate — reusing each button's click handler — and pointer
+        // presses never focus them (keyboard-only convention).
+        for (const el of els) {
+            Util.wireDivButton(el, () => el.click());
+        }
+
         this.onScrollTop = config.onScrollTop;
         this.onHidePanels = config.onHidePanels;
         this.onSleepTimerStart = config.onSleepTimerStart;

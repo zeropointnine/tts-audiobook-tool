@@ -149,12 +149,28 @@ test("no-audio bookmarks stay listed, dimmed, and clickable", () => {
     // The playable item (index 0) renders plain; the no-audio items carry
     // navigationItemNoAudio; both stay click-navigable.
     const itemEl = (itemNumber) => madeEls[itemNumber * 4];
-    const textEl = (itemNumber) => madeEls[itemNumber * 4 + 1];
+    const deleteEl = (itemNumber) => madeEls[itemNumber * 4 + 3];
     assert.equal(itemEl(0).html.includes("navigationItemNoAudio"), false);
     assert.equal(itemEl(1).html.includes("navigationItemNoAudio"), true);
     assert.equal(itemEl(2).html.includes("navigationItemNoAudio"), true);
     for (const itemNumber of [0, 1, 2]) {
-        assert.equal(typeof textEl(itemNumber).listeners.click, "function");
+        assert.equal(typeof itemEl(itemNumber).listeners.click, "function");
+    }
+
+    // Keyboard focusability: item rows and delete buttons are div-based
+    // tab stops (value 9 = the nav panel's content group, right after its
+    // toggle) with Enter/Space wiring and pointer-focus suppression. The
+    // whole row is the control: the target index and button semantics live
+    // on the item, not the text label.
+    for (const itemNumber of [0, 1, 2]) {
+        assert.equal(itemEl(itemNumber).html.includes(`data-index="${itemNumber}"`), true);
+        assert.equal(itemEl(itemNumber).html.includes('tabindex="9"'), true);
+        assert.equal(itemEl(itemNumber).html.includes('role="button"'), true);
+        assert.equal(typeof itemEl(itemNumber).listeners.keydown, "function");
+        assert.equal(typeof itemEl(itemNumber).listeners.pointerdown, "function");
+        assert.equal(deleteEl(itemNumber).html.includes('tabindex="9"'), true);
+        assert.equal(deleteEl(itemNumber).html.includes('aria-label="Delete bookmark"'), true);
+        assert.equal(typeof deleteEl(itemNumber).listeners.keydown, "function");
     }
 });
 
@@ -194,25 +210,35 @@ test("section items prefer playable targets and fall back to scroll-only", () =>
     const silent = render({ title: "Silent chapter", start_index: 1, end_index: 3 });
     assert.equal(silent.item.html.includes("navigationItemNoAudio"), true);
     assert.equal(silent.item.html.includes("navigationItemDisabled"), false);
-    assert.equal(silent.text.html.includes('data-index="1"'), true);
-    assert.equal(silent.text.html.includes("aria-disabled"), false);
-    assert.equal(typeof silent.text.listeners.click, "function");
+    // The whole item is the control: the target index and the click/keyboard
+    // wiring live on the item, so the entire row activates it.
+    assert.equal(silent.item.html.includes('data-index="1"'), true);
+    assert.equal(silent.item.html.includes("aria-disabled"), false);
+    assert.equal(typeof silent.item.listeners.click, "function");
+    // Navigable sections are tab stops with Enter/Space wiring, even when
+    // their target has no audio (scroll-only navigation).
+    assert.equal(silent.item.html.includes('tabindex="9"'), true);
+    assert.equal(silent.item.html.includes('role="button"'), true);
+    assert.equal(typeof silent.item.listeners.keydown, "function");
     assert.equal(silent.location.html.includes(">2</div>"), true);
 
     // A range containing any audio still targets its first playable
     // segment (index 3 here, not the silent 1 and 2).
     const mixed = render({ title: "Mixed chapter", start_index: 1, end_index: 4 });
     assert.equal(mixed.item.html.includes("navigationItemNoAudio"), false);
-    assert.equal(mixed.text.html.includes('data-index="3"'), true);
-    assert.equal(typeof mixed.text.listeners.click, "function");
+    assert.equal(mixed.item.html.includes('data-index="3"'), true);
+    assert.equal(typeof mixed.item.listeners.click, "function");
 
     // A wholly out-of-range section has nothing to navigate to: it stays
     // fully disabled, with no click listener.
     const gone = render({ title: "Gone", start_index: 4, end_index: 6 });
     assert.equal(gone.item.html.includes("navigationItemDisabled"), true);
     assert.equal(gone.location.html.includes(">—</div>"), true);
-    assert.equal(gone.text.html.includes("aria-disabled"), true);
-    assert.equal(gone.text.listeners.click, undefined);
+    assert.equal(gone.item.html.includes("aria-disabled"), true);
+    assert.equal(gone.item.listeners.click, undefined);
+    // Disabled sections stay out of the tab order — no wiring either.
+    assert.equal(gone.item.html.includes('tabindex="-1"'), true);
+    assert.equal(gone.item.listeners.keydown, undefined);
 
     // A malformed range is rejected the same way.
     const malformed = render({ title: "Bad", start_index: 1.5, end_index: 3 });

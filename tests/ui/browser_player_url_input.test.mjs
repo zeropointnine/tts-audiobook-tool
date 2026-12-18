@@ -121,6 +121,9 @@ test("loadAudioFileOrUrl completes the scheme before opening the url", async () 
     app.isStarted = false;
     app.toast = { isShowingPlayPrompt: () => false };
     app.header = { showHelpIfKeyboard() {} };
+    // loadAudioFileOrUrl retracts the player via the visibility controller
+    // (hide() also re-establishes the holder's inert state).
+    app.playerVisibility = { hide() {} };
     app.syncAddressBar = () => {};
     await app.loadAudioFileOrUrl(null, "127.0.0.1:8000/book.m4a");
     assert.deepEqual(openedUrls, ["http://127.0.0.1:8000/book.m4a"]);

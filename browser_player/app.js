@@ -253,7 +253,7 @@ class App {
         // Each load owns its alert-suppression flag; a previous load's
         // outcome must not silence this load's alerts.
         this.mediaErrorReported = false;
-        ShowUtil.hide(this.playerHolder, false);
+        this.playerVisibility.hide();
 
         if (this.toast.isShowingPlayPrompt()) {
             this.toast.hide();
@@ -449,8 +449,36 @@ class App {
             return;
         }
 
-        if (event.key == "Escape" && this.overlayManager.isScrimShowing()) {
-            this.overlayManager.hideAll();
+        if (event.key == "Escape") {
+            const scrimWasShowing = this.overlayManager.isScrimShowing();
+            if (scrimWasShowing) {
+                this.overlayManager.hideAll();
+            }
+            // Escape returns focus to the page baseline ("nowhere") — the
+            // keyboard-only route back to working global hotkeys. It covers
+            // the four tabbable controls and the player widget's buttons
+            // alike: without the latter, Escape on a player button would
+            // fall through to the play/pause hotkey below. (For the player,
+            // losing focus also retracts the auto-hidden player, unless the
+            // mouse is over it.)
+            const focused = document.activeElement;
+            if (Util.isTabbableControlFocused() || (focused && this.playerHolder.contains(focused))) {
+                focused.blur();
+                return;
+            }
+            if (scrimWasShowing) {
+                // Closing an open overlay consumes the key: no play/pause.
+                return;
+            }
+            // Otherwise fall through: Escape toggles playback below when
+            // nothing else applies.
+        }
+
+        // Hotkeys belong to the page, not to a focused tabbable control:
+        // while one of the four controls has focus (keyboard-only state),
+        // keys are left to it. Escape above still runs first, so an open
+        // panel can always be dismissed.
+        if (Util.isTabbableControlFocused()) {
             return;
         }
 
@@ -459,12 +487,6 @@ class App {
             this.header.doFileButtonClick()
         }.bind(this);
 
-        if (document.activeElement == this.header.loadLocalButtonLabel) {
-            if (event.key === "Enter" || event.key === " ") {
-                doLoadLocal();
-                return;
-            }
-        }
         if (event.key == "o") {
             doLoadLocal();
             return;
@@ -765,13 +787,17 @@ class App {
 
     onOverlayStart() {
         document.body.classList.add("bodyNoScroll");
-        document.getElementById('loadLocalButtonLabel').setAttribute("inert", "");
+        // Everything under the scrim leaves the tab order: the scrim already
+        // blocks pointer interaction with it, inert blocks keyboard focus.
+        // (.main covers the load controls and book text; the custom player
+        // sits outside it and is handled by makeButtonsInert.)
+        document.getElementById("main").setAttribute("inert", "");
         this.player.makeButtonsInert(true);
     }
 
     onOverlayEnd() {
         document.body.classList.remove("bodyNoScroll");
-        document.getElementById('loadLocalButtonLabel').removeAttribute("inert");
+        document.getElementById("main").removeAttribute("inert");
         this.player.makeButtonsInert(false);
     }
 }

@@ -67,6 +67,7 @@ class Header {
 
         this.urlInput.addEventListener('keydown', this._onLoadUrlKeyDown.bind(this));
         this.urlInput.addEventListener('blur', this._onLoadUrlBlur.bind(this));
+        this.loadLocalButtonLabel.addEventListener('keydown', this._onLoadLocalKeyDown.bind(this));
         this.fileInput.addEventListener('change', this._onLoadFileChange.bind(this));
         this.fileInput.addEventListener('click', this._onLoadFileClick.bind(this));
         this.loadUrlIcon.addEventListener('click', this._onLoadUrlIconClick.bind(this));
@@ -125,6 +126,27 @@ class Header {
             if (url) {
                 this.urlInput.blur();
                 this.onUrlSubmit(url);
+            }
+        } else if (e.key === 'Escape') {
+            // Conventional "abandon this entry": blur returns focus to the
+            // page baseline (global hotkeys work again); the blur handler
+            // clears the typed value.
+            this.urlInput.blur();
+        }
+    }
+
+    /**
+     * Handle keydown on the load-local button: Enter/Space activate it,
+     * like a native button. preventDefault stops Space from scrolling the
+     * page; the repeat check stops a held key from re-opening the dialog.
+     * @param {KeyboardEvent} e
+     * @private
+     */
+    _onLoadLocalKeyDown(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (!e.repeat) {
+                this.doFileButtonClick();
             }
         }
     }
@@ -213,6 +235,9 @@ class Header {
                 const link = document.createElement("a");
                 link.href = playerUrl.href;
                 link.textContent = fileName;
+                // Deliberately out of the tab order: the page's tab sequence
+                // is the four .tabbableControl controls only.
+                link.setAttribute("tabindex", "-1");
                 this.lastFileNameText.appendChild(link);
             } else {
                 this.lastFileNameText.textContent = fileName;
