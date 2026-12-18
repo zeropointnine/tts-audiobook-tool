@@ -190,9 +190,11 @@ class NavigationPanel {
     }
 
     /**
-     * Whether `index` addresses a segment that has audio. Section targets
-     * use this (a section with no playable segment gets no target);
-     * bookmark membership does not -- see addIndex().
+     * Whether `index` addresses a segment that has audio. Bookmark and
+     * section membership/targeting are range-only: a no-audio bookmark or
+     * section stays listed (dimmed, scroll-navigable). This separates the
+     * playable targets, which seek and play, from the scroll-only ones --
+     * see addIndex() and _getSectionTargetIndex().
      * @param {number} index - Segment index
      * @returns {boolean} True if the index is in range and playable
      */
@@ -455,20 +457,29 @@ class NavigationPanel {
     }
 
     _makeSectionItemEl(section, sectionIndex) {
-        const targetIndex = this._getSectionPlayableIndex(section);
-        const isPlayable = targetIndex >= 0;
+        const targetIndex = this._getSectionTargetIndex(section);
+        const hasTarget = targetIndex >= 0;
         const title = section.title || `Section ${sectionIndex + 1}`;
         const escapedTitle = Util.escapeHtml(title);
-        // Disabled sections get no hover tint (nothing to navigate to).
-        const itemClasses = isPlayable ? "navigationItem hoverable" : "navigationItem navigationItemDisabled";
-        const location = isPlayable ? `${targetIndex + 1}` : "—";
-        const textAttrs = isPlayable
+        // Three states: a playable target seeks and plays as usual; a
+        // target whose segment lacks audio stays listed dimmed
+        // (navigationItemNoAudio) and clickable -- selecting it scrolls
+        // without playing, matching no-audio bookmarks; only a section
+        // with nothing in range to navigate to (malformed or wholly
+        // out-of-range) stays fully disabled with no hover tint.
+        const itemClasses = !hasTarget
+            ? "navigationItem navigationItemDisabled"
+            : (this.isValidIndex(targetIndex)
+                ? "navigationItem hoverable"
+                : "navigationItem hoverable navigationItemNoAudio");
+        const location = hasTarget ? `${targetIndex + 1}` : "—";
+        const textAttrs = hasTarget
             ? `data-index="${targetIndex}" data-section-index="${sectionIndex}" tabindex="-1" title="${escapedTitle}"`
             : `tabindex="-1" aria-disabled="true" title="${escapedTitle}"`;
 
         const itemEl = this._makeElement(`<div class="${itemClasses}">`);
         const textEl = this._makeElement(`<div class="navigationItemText" ${textAttrs}>${escapedTitle}</div>`);
-        if (isPlayable) {
+        if (hasTarget) {
             textEl.addEventListener("click", this._onItemClick);
         }
 
@@ -479,7 +490,16 @@ class NavigationPanel {
         return itemEl;
     }
 
-    _getSectionPlayableIndex(section) {
+    /**
+     * The segment a section item navigates to: the first segment in the
+     * section's range that has audio, else the range's first in-range
+     * segment (eg its clamped start) so the item stays scroll-navigable
+     * when nothing in the range has audio. Returns -1 only when the range
+     * is malformed or wholly out of range, leaving nothing to navigate to.
+     * @param {object} section - Section with integer start_index/end_index
+     * @returns {number} Target segment index, or -1
+     */
+    _getSectionTargetIndex(section) {
         if (!section || !Number.isInteger(section.start_index) || !Number.isInteger(section.end_index)) {
             return -1;
         }
@@ -493,7 +513,9 @@ class NavigationPanel {
             }
         }
 
-        return this.isValidIndex(startIndex) ? startIndex : -1;
+        // No playable segment in range: fall back to the first in-range
+        // segment so the item can still scroll to the section.
+        return this.isIndexInRange(startIndex) ? startIndex : -1;
     }
 
     _makeElement(htmlString) {

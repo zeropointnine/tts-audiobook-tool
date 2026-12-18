@@ -450,13 +450,17 @@ Important notes:
   contiguous, non-empty, ordered, and together cover the complete flattened leaf sequence;
   otherwise text display should fall back to one flat block
 - the browser navigation panel exposes section navigation only when more than one valid
-  section is present and targets the first playable leaf in each section
+  section is present and targets the first playable leaf in each section; a section
+  containing no playable leaf instead targets its first in-range leaf and stays listed
+  dimmed and scroll-navigable, like a no-audio bookmark (it is disabled only when the
+  range is malformed or wholly out of range)
 - because one inline group cannot span separate section text blocks, the browser falls
   back to one text block if a section boundary bisects a nested group
 - normal concat mirrors the project's section list without filtering empty sections, so
   a project containing an empty section can produce `start_index == end_index`; the
-  browser retains that descriptor for navigation normalization but disables it when no
-  playable leaf exists
+  browser retains that descriptor for navigation normalization, keeping an in-range
+  empty section listed dimmed and scroll-navigable to its start leaf, and disabling
+  only malformed or wholly out-of-range sections
 
 If missing, consumers should treat it as an empty list.
 

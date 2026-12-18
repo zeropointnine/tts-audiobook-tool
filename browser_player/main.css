@@ -160,7 +160,7 @@ h1, h2 {
     height: calc(100dvh);
     /* Back compat */
     @supports not (height: 100dvh) {
-        height: 100vh; 
+        height: 100vh;
     }
 
     pointer-events: none;
@@ -572,6 +572,7 @@ html, body {
 #bookmarksAddButton,
 #desktopBookmarksAddButton {
     flex: 0 0 auto;
+    margin-top:12px;
     margin-bottom:16px;
     padding-right:12px;
     /* --color-text-dim at 5% opacity: the variable carries its own alpha
@@ -647,15 +648,15 @@ html, body {
     opacity: 0.35;
 }
 
-/* A bookmark whose segment currently lacks audio: subordinate like a
-   disabled section, but still clickable (selecting it scrolls to the
-   segment without playing), so it keeps the hover tint and pointer
+/* A bookmark or section whose segment currently lacks audio: subordinate
+   like a disabled section, but still clickable (selecting it scrolls to
+   the segment without playing), so it keeps the hover tint and pointer
    cursor -- only the text/location dimming applies. */
 .navigationItemNoAudio .navigationItemText {
     opacity: 0.5;
 }
 .navigationItemNoAudio .navigationItemLocation {
-    opacity: 0.35;
+    opacity: 0.5;
 }
 .navigationItemText {
     flex: 1;
@@ -676,13 +677,16 @@ html, body {
     }
 }
 
+/* The segment index renders at full opacity for items that navigate to
+   real audio; scroll-only (no-audio) items dim it to 0.5 via
+   navigationItemNoAudio, and fully disabled items to 0.35. */
 .navigationItemLocation {
     flex: 0 0 auto;
 
     font-family: sans-serif;
     font-size: 14px;
     color: var(--color-text-dim);
-    opacity: 0.5;
+    opacity: 1;
 }
 @media (max-width: 600px) {
     .navigationItemLocation {
@@ -827,6 +831,7 @@ html, body {
 #desktopBookmarksBar {
     border-top: 1px solid var(--color-text-dimmer);
     border-radius: 0;
+    margin-bottom: 0px;
 }
 
 /* With no sections to show (<= 1, the same threshold that hides the mobile
@@ -903,9 +908,9 @@ html, body {
     height: 100%;
     background-color: var(--color-segment-highlight);
     opacity:0.5;
-    display: none; 
+    display: none;
     z-index: 9999;
-    pointer-events: none; 
+    pointer-events: none;
 }
 
 /* ------------------- */
@@ -1194,17 +1199,17 @@ span.bookmark::before {
     height: calc( var(--book-text-size) * 1.5);
     margin-top: calc( var(--book-text-size) * 0.15);
 
-    background-color: var(--color-segment-hover); 
-    
+    background-color: var(--color-segment-hover);
+
     -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'><path d='M200-120v-640q0-33 23.5-56.5T280-840h400q33 0 56.5 23.5T760-760v640L480-240 200-120Zm80-122 200-86 200 86v-518H280v518Zm0-518h400-400Z'/></svg>");
     mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'><path d='M200-120v-640q0-33 23.5-56.5T280-840h400q33 0 56.5 23.5T760-760v640L480-240 200-120Zm80-122 200-86 200 86v-518H280v518Zm0-518h400-400Z'/></svg>");
-    
+
     -webkit-mask-repeat: no-repeat;
     mask-repeat: no-repeat;
     -webkit-mask-size: contain;
-    mask-size: contain;    
+    mask-size: contain;
 
-    /* top: 50%; 
+    /* top: 50%;
     transform: translateY(-50%);     */
 }
 
@@ -1296,7 +1301,7 @@ span.bookmark.noAudio::before {
 }
 #helpHolder td.help2 {
     padding-top:16px;
-    
+
 }
 
 #githubCorner {

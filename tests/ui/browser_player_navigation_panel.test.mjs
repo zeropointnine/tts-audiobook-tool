@@ -117,8 +117,8 @@ test("bookmark list renders into every mounted layout container", () => {
 // Bookmark membership is range-only: a bookmark whose segment currently
 // lacks audio stays listed (dimmed, but still clickable to scroll to it)
 // instead of being silently dropped -- and the next save would lose it
-// outright. Out-of-range and malformed indexes are still rejected, and
-// section targets still require playability.
+// outright. Out-of-range and malformed indexes are still rejected.
+// Section targets get the same treatment; see the section test below.
 test("no-audio bookmarks stay listed, dimmed, and clickable", () => {
     const panel = Object.create(context.NavigationPanel.prototype);
     panel.textSegments = [
@@ -156,6 +156,67 @@ test("no-audio bookmarks stay listed, dimmed, and clickable", () => {
     for (const itemNumber of [0, 1, 2]) {
         assert.equal(typeof textEl(itemNumber).listeners.click, "function");
     }
+});
+
+// Sections follow the bookmark treatment when their range has no audio:
+// the item stays listed dimmed and clickable, targeting the range's first
+// in-range segment (selecting it scrolls without playing), while a range
+// containing any audio still targets its first playable segment. Only a
+// malformed or wholly out-of-range section -- nothing to navigate to --
+// stays fully disabled.
+test("section items prefer playable targets and fall back to scroll-only", () => {
+    const panel = Object.create(context.NavigationPanel.prototype);
+    panel.textSegments = [
+        { text: "One.", time_start: 0, time_end: 1, playable: true },
+        { text: "Silent.", time_start: 0, time_end: 0, playable: false },
+        { text: "Also silent.", time_start: 0, time_end: 0, playable: false },
+        { text: "Back.", time_start: 4, time_end: 5, playable: true },
+    ];
+    // Class fields don't exist on a prototype-only instance; the real
+    // constructor provides this handler for the item click listener.
+    panel._onItemClick = () => {};
+    const madeEls = [];
+    panel._makeElement = (html) => {
+        const el = makeItem();
+        el.html = html;
+        madeEls.push(el);
+        return el;
+    };
+    // Each item is three _makeElement calls: item, text, location.
+    const render = (section) => {
+        madeEls.length = 0;
+        panel._makeSectionItemEl(section, 0);
+        return { item: madeEls[0], text: madeEls[1], location: madeEls[2] };
+    };
+
+    // A fully silent range falls back to its first in-range segment:
+    // dimmed but clickable, with no aria-disabled.
+    const silent = render({ title: "Silent chapter", start_index: 1, end_index: 3 });
+    assert.equal(silent.item.html.includes("navigationItemNoAudio"), true);
+    assert.equal(silent.item.html.includes("navigationItemDisabled"), false);
+    assert.equal(silent.text.html.includes('data-index="1"'), true);
+    assert.equal(silent.text.html.includes("aria-disabled"), false);
+    assert.equal(typeof silent.text.listeners.click, "function");
+    assert.equal(silent.location.html.includes(">2</div>"), true);
+
+    // A range containing any audio still targets its first playable
+    // segment (index 3 here, not the silent 1 and 2).
+    const mixed = render({ title: "Mixed chapter", start_index: 1, end_index: 4 });
+    assert.equal(mixed.item.html.includes("navigationItemNoAudio"), false);
+    assert.equal(mixed.text.html.includes('data-index="3"'), true);
+    assert.equal(typeof mixed.text.listeners.click, "function");
+
+    // A wholly out-of-range section has nothing to navigate to: it stays
+    // fully disabled, with no click listener.
+    const gone = render({ title: "Gone", start_index: 4, end_index: 6 });
+    assert.equal(gone.item.html.includes("navigationItemDisabled"), true);
+    assert.equal(gone.location.html.includes(">—</div>"), true);
+    assert.equal(gone.text.html.includes("aria-disabled"), true);
+    assert.equal(gone.text.listeners.click, undefined);
+
+    // A malformed range is rejected the same way.
+    const malformed = render({ title: "Bad", start_index: 1.5, end_index: 3 });
+    assert.equal(malformed.item.html.includes("navigationItemDisabled"), true);
 });
 
 
