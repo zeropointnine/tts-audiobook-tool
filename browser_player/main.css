@@ -1258,6 +1258,22 @@ body {
 }
 
 .textSegment {
+    /* Vertical padding extends each line fragment's painted band into the
+       leading above and below the text, so a multi-line segment's hover tint
+       and playing highlight read as one contiguous block across the line
+       gaps instead of separate per-line strips (opaque premixed tints in
+       base.css keep the fragments' overlap invisible). It does not affect
+       line layout: inline boxes' vertical padding leaves the line box and
+       the glyph positions untouched. --band-pad-y is the measured
+       half-leading (band-metrics.js), so the band fills its line box exactly
+       per engine and font; the em fallback approximates the serif stack's
+       half-leading. The +1px overlaps neighboring bands by a device pixel
+       instead of leaving them exactly touching: engines rasterize each band
+       edge independently, and when a line boundary falls on a half device
+       pixel the floor/ceil disagreement would otherwise open a 1px hairline
+       at some font sizes. The overlap is invisible because the tints are
+       opaque. */
+    padding: calc(var(--band-pad-y, 0.25em) + 1px) 0;
     /* Lives on the base class (not span.highlight) so the transition also
        applies when the highlight class is removed, fading out smoothly. */
     transition: background-color 0.3s ease, color 0.3s ease;
@@ -1268,6 +1284,8 @@ body {
        the text on some lines. */
     padding: 0.1em 0;
 }
+
+
 
 /* Display formatting carried by ABR leaves (text-format.js) */
 .fmtBold {
@@ -1287,10 +1305,23 @@ body {
 
 .segmentGroup {
     display: inline;
-    padding: 0.1em 0;
+    /* The group's vertical padding matches .textSegment's measured
+       line-box band (band-metrics.js), so the group tint and the segment
+       bands share one height and the separator gaps between inner segments
+       read as continuous tint. The +1px matches .textSegment's overlap
+       epsilon (see its comment) so group bands meet their neighbors' bands
+       the same way. No horizontal padding: the group tint shows only where
+       the segments' own bands don't cover it, and nothing extends into the
+       whitespace around the group — the text never rewraps and no matte
+       frame is involved. */
+    padding: calc(var(--band-pad-y, 0.25em) + 1px) 0;
     border-radius: 3px;
     transition: background-color 0.3s ease-out;
 }
+/* Clone decorates every line fragment with the padding and the rounding, so
+   the per-line bands meet across the gaps (slice would only pad/round the
+   box's two ends). */
+.textSegment,
 .segmentGroup,
 span.highlight {
     -webkit-box-decoration-break: clone;
@@ -1310,7 +1341,7 @@ span.highlight {
 span.highlight {
     background-color: var(--color-segment-highlight);
     color: var(--color-text);
-    padding: 0.1em 0;
+    /* Vertical extent comes from .textSegment's padding. */
     border-radius: 3px;
 
     display: inline;

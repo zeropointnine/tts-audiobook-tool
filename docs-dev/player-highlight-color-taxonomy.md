@@ -41,32 +41,91 @@ Notes:
   `hasAudio` / `noAudio` class on the group span.
 - The active (playing) segment always sits inside its active group, so the
   two "current" tints stack: the group's tint shows around the gaps between
-  child segments (separators), while the segment's tint covers the segment
-  text itself.
+  child segments (separators), while the segment's own tint covers the
+  segment text itself. Both are opaque, so within the segment's box the
+  segment tint replaces rather than composites over the group tint.
 
 ## Color derivation
 
-All audio-bearing highlight colors derive from a single per-theme
-**reference color** (`--color-segment-highlight`). The other variables are
-produced from it with `color-mix()`, holding the hue constant and varying
-only opacity. This guarantees every audio-bearing state is visibly the same
-*color* and differs only in strength.
+All audio-bearing highlight colors derive from two per-theme base values —
+`--color-segment-hue` (the color) and `--color-segment-strength` (the
+reference coverage) — and every tint is premixed against the content
+background (`--color-content-bg`) to be **fully opaque**, never translucent.
+This guarantees every audio-bearing state is visibly the same *color* and
+differs only in strength, and it makes overlapping painted regions harmless
+(see [Line-gap contiguity](#line-gap-contiguity)).
 
-| Variable | Derivation (relative to reference color) | Relative strength |
+| Variable | Derivation (hue premixed with the content background) | Relative strength |
 |---|---|---|
-| `--color-segment-highlight` | Reference (defined directly per theme) | Strongest |
-| `--color-segment-hover` | Reference at moderate opacity | Medium |
-| `--color-segment-group-current` | Reference at light opacity | Light |
-| `--color-segment-group-hover` | Reference at light opacity | Light |
+| `--color-segment-highlight` | Hue at `--color-segment-strength` | Strongest |
+| `--color-segment-hover` | Hue at 60% of the strength | Medium |
+| `--color-segment-group-current` | Hue at 25% of the strength | Light |
+| `--color-segment-group-hover` | Hue at 25% of the strength | Light |
 
-The no-audio hover states do **not** use the reference color. They use the
-theme's dimmest text tone (`--color-text-dimmer`) as their base, signaling
-"inert text" rather than "playable text":
+The no-audio hover states do **not** use the highlight hue. They premix the
+theme's text tone (`--color-text`) instead, signaling "inert text" rather
+than "playable text", at the effective coverage the previous translucent
+dim-base mixes produced:
 
 | Variable | Derivation | Character |
 |---|---|---|
-| `--color-segment-noaudio-hover` | Dim tone at moderate opacity | Neutral, cool |
-| `--color-segment-group-noaudio-hover` | Dim tone at light opacity | Neutral, faint |
+| `--color-segment-noaudio-hover` | Text tone at 13% (12% in dark) | Neutral, cool |
+| `--color-segment-group-noaudio-hover` | Text tone at 7% | Neutral, faint |
+
+The percentages in `base.css` are the effective coverages of the previous
+translucent definitions (e.g. the light-theme highlight was `#ffaa4488`:
+0x88/255 = 53%; the dim bases carried 0x48/255 = 28% and 0x44/255 = 27%), so
+rendered colors match what the old alphas produced over the content
+background. `--color-segment-highlight` is also used outside the text area
+(focus outlines, the drag overlay, the color-button icon), where the premix
+differs from the old composite by roughly 1% or less.
+
+## Line-gap contiguity
+
+Segment and group spans carry vertical padding that extends each line
+fragment's painted band into the leading above and below the text
+(`box-decoration-break: clone` in `main.css` gives every fragment the padding
+and the rounding; the default `slice` would only pad and round the box's two
+ends). Vertical padding on inline boxes does not affect line layout: the band
+grows into the line's existing leading, the same extension applies above a
+span's first line and below its last, and inter-paragraph margins (1lh/2lh)
+are much larger than any of it, so paragraphs never merge.
+
+The amount that fills a line box exactly is the half-leading —
+(line-height − content area) / 2 — and the content area (a font's
+ascent + descent) is resolved differently by each engine and font, so a
+fixed `em` value overshoots on some (Firefox) and undershoots on others.
+`band-metrics.js` measures the half-leading from the running engine's own
+layout geometry — the border-box height of a probe inline element, which is
+the content area the line box is computed from (canvas font-bounding-box
+metrics are not guaranteed to match an engine's layout metrics) — and
+publishes it as `--band-pad-y`, in `em` — font metrics scale with text size,
+so one measurement is valid at every `--book-text-size` and for the scaled
+heading text — and re-measures once fonts are ready. The values in the table
+are the CSS fallbacks for when the script is unavailable. The half-leading
+varies per engine (Chromium with Noto Serif measures ~0.24em, Gecko with the
+same font ~0.1em), which is exactly why it is measured rather than fixed.
+
+Three elements, each answering a different scale of highlight:
+
+| Element | Padding | Why |
+|---|---|---|
+| `.textSegment` (standalone) | `var(--band-pad-y, 0.25em) 0` | The measured line-box band: a multi-line highlight reads as one contiguous block across the line gaps instead of separate per-line strips, and the band fills its line box rather than overshooting into neighboring lines' space. |
+| `.segmentGroup > .textSegment` (inner) | inherits `.textSegment`'s `var(--band-pad-y, 0.25em) 0` | Inner segments use the same line-box band as the standalone segments, so inner and outer highlights share one height; the group's lighter tint shows in the separator gaps between them. |
+| `.segmentGroup` | `var(--band-pad-y, 0.25em) 0` | Same band height as the segments, with no horizontal padding or margins: the group tint fills the gaps the segments' bands don't cover, and nothing extends into the surrounding whitespace — no rewrap risk, no matte frame. |
+
+Because a multi-line highlight paints every fragment at once and neighboring
+fragments' bands can overlap, the tints must be opaque: painting an opaque
+color twice is indistinguishable from painting it once, whereas translucent
+colors would double-darken the overlap into strips. This is what the premixing
+above buys.
+
+Hit contiguity follows the padding in browsers that include an inline box's
+vertical padding in hit-testing; where they do not, a dead band between lines
+remains for pointer hits. That residual is accepted: it is no worse than the
+behavior before any padding existed — every line gap was dead then — and a
+caret-snapped JS hit-test (`caretRangeFromPoint`) remains the unimplemented
+fallback if it ever starts to matter.
 
 ## Dimensions
 
@@ -75,38 +134,39 @@ attributes on the root element:
 
 ### Colorway (`data-segment-colors`)
 
-Selects the *hue* of the reference color (e.g. the default orange, or blue,
-or red). Colorway only redefines the reference color; every derived
-variable automatically follows because they are `color-mix()` formulas
-over it.
+Selects the *hue* of the highlight family (e.g. the default orange, or blue,
+or red; blue also carries a per-theme strength). Colorway only redefines
+`--color-segment-hue` / `--color-segment-strength`; every derived variable
+automatically follows because they are `color-mix()` formulas over them.
 
 ### Light / dark theme (`data-theme`)
 
-Selects light or dark rendering. The theme redefines the reference color
-(and the text tones used by the no-audio hovers) with values suited to the
-background; the derived variables follow automatically.
+Selects light or dark rendering. The theme redefines the highlight strength
+and the no-audio coverage (the text tone comes from `--color-text`, which the
+theme already redefines) with values suited to the background; the derived
+variables follow automatically.
 
 | Dimension | What it changes | Where overridden |
 |---|---|---|
-| Colorway | Reference color hue | `data-segment-colors` blocks, per theme |
-| Theme | Reference color value + text tone bases | `data-theme` blocks |
+| Colorway | Hue (+ dark-theme strength) | `data-segment-colors` blocks, per theme |
+| Theme | Highlight strength + no-audio coverage | `data-theme` blocks |
 
-In short: **colorway and theme only define base colors; every highlight
+In short: **colorway and theme only define base values; every highlight
 state is a formula over those bases.** Adding a new colorway requires
-exactly one new reference-color definition per theme, nothing else.
+exactly one new hue/strength definition per theme, nothing else.
 
 ## Behavioral rules in CSS
 
 | Rule (abridged) | Effect |
 |---|---|
-| `span.highlight` | Active segment gets the reference color |
+| `span.highlight` | Active segment gets the highlight color |
 | `[data-player-status="pause"] span.highlight` | Active segment drops to the hover color while paused |
 | `.segmentGroup.groupHighlight` | Active group gets the group-current color |
 | `.segmentGroup.hasAudio:hover` | Group hover color (pointer devices only) |
 | `.segmentGroup.noAudio:hover` | Group no-audio hover color |
 | `.textSegment.hasAudio:hover` | Segment hover color |
 | `.textSegment.noAudio:hover` | Segment no-audio hover color |
-| `.segmentGroup > .textSegment.highlight:hover` | Active segment keeps the reference color even when hovered |
+| `.segmentGroup > .textSegment.highlight:hover` | Active segment keeps the highlight color even when hovered |
 
 Hover rules are wrapped in `@media (pointer: fine)` so touch devices never
 produce a "stuck hover" appearance.
@@ -120,7 +180,7 @@ produce a "stuck hover" appearance.
              group: group-current tint surrounds the
              active segment's stronger tint
                            │
-              segment active? ── yes ──> reference color
+              segment active? ── yes ──> highlight color
               (playing)          paused ─> hover color
                            │ no
                            ▼

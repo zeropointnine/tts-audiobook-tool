@@ -20,15 +20,27 @@
        source per theme. 0x66/255 */
     --scrim-alpha: 0.4;
 
-    /* Highlight colors (orange) */
-    --color-segment-highlight: #ffaa4488;
-    --color-segment-hover: color-mix(in srgb, var(--color-segment-highlight) 60%, transparent);
-    --color-segment-group-current: color-mix(in srgb, var(--color-segment-highlight) 25%, transparent);
-    --color-segment-group-hover: color-mix(in srgb, var(--color-segment-highlight) 25%, transparent);
-    /* Dim bases carry their own alpha, so mix percentages are boosted to
-       compensate: effective alphas land around 28% / 14% in light mode. */
-    --color-segment-noaudio-hover: color-mix(in srgb, var(--color-text-dimmer) 45%, transparent);
-    --color-segment-group-noaudio-hover: color-mix(in srgb, var(--color-text-dimmer) 25%, transparent);
+    /* Highlight colors (orange).
+       Tints are premixed against the content background to be fully opaque
+       (never transparent): segment and group spans carry vertical padding so
+       their painted bands meet across line gaps, and two translucent bands
+       overlapping would double-darken into strips (see
+       docs-dev/player-highlight-color-taxonomy.md). The strengths are the
+       effective coverages of the previous translucent definitions
+       (#ffaa4488: 0x88/255 = 53%), so colors match what the old alphas
+       produced over the content background. Outside the text area — focus
+       outlines, the drag overlay, the color-button icon — the premix differs
+       from the old composite by ~1% or less. */
+    --color-segment-hue: #ffaa44;
+    --color-segment-strength: 53%;
+    --color-segment-highlight: color-mix(in srgb, var(--color-segment-hue) var(--color-segment-strength), var(--color-content-bg));
+    --color-segment-hover: color-mix(in srgb, var(--color-segment-hue) calc(var(--color-segment-strength) * 0.6), var(--color-content-bg));
+    --color-segment-group-current: color-mix(in srgb, var(--color-segment-hue) calc(var(--color-segment-strength) * 0.25), var(--color-content-bg));
+    --color-segment-group-hover: color-mix(in srgb, var(--color-segment-hue) calc(var(--color-segment-strength) * 0.25), var(--color-content-bg));
+    /* No-audio tints premix the text tone instead of the highlight hue (the
+       old dim base carried its own alpha: 0x48/255 = 28% at 45% / 25%). */
+    --color-segment-noaudio-hover: color-mix(in srgb, var(--color-text) 13%, var(--color-content-bg));
+    --color-segment-group-noaudio-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-content-bg));
 }
 :root {
     @media (max-width: 600px) {
@@ -66,19 +78,30 @@
     /* 0x88/255 */
     --scrim-alpha: 0.5333;
 
-    --color-segment-highlight: #ffaa4466;
+    /* Was #ffaa4466: 0x66/255 = 40% highlight coverage. No-audio hover: the
+       dim base is 0x44/255 = 27% here (28% in light), so 12% vs 13%. */
+    --color-segment-strength: 40%;
+    --color-segment-noaudio-hover: color-mix(in srgb, var(--color-text) 12%, var(--color-content-bg));
 }
 
 [data-segment-colors="blue"] {
-    --color-segment-highlight: #4444ff55;
+    /* Was #4444ff55: 0x55/255 = 33% */
+    --color-segment-hue: #4444ff;
+    --color-segment-strength: 33%;
 }
 [data-segment-colors="blue"][data-theme="dark"] {
-    --color-segment-highlight: #8888ff80;
+    /* Was #8888ff80: 0x80/255 = 50% */
+    --color-segment-hue: #8888ff;
+    --color-segment-strength: 50%;
 }
 
 [data-segment-colors="red"] {
-    --color-segment-highlight: #ffbbff;
+    /* Was an opaque hex already: full-strength hue */
+    --color-segment-hue: #ffbbff;
+    --color-segment-strength: 100%;
 }
 [data-segment-colors="red"][data-theme="dark"] {
-    --color-segment-highlight: #603060ff;
+    /* Was an opaque hex already: full-strength hue */
+    --color-segment-hue: #603060;
+    --color-segment-strength: 100%;
 }
