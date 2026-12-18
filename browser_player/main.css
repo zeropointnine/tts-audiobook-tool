@@ -61,6 +61,23 @@ h1, h2 {
     }
 }
 
+/* Generic hover tint: 5% of --color-text-dim layered over whatever the
+   element already paints, so the same rule works for card buttons (tint over
+   --color-content-bg) and transparent ones. Opt in per element via this
+   class; pointer: fine keeps touch devices from getting sticky hovers. */
+@media (pointer: fine) {
+    .hoverable:hover {
+        --hover-tint: color-mix(in srgb, var(--color-text-dim) 5%, transparent);
+        background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    }
+    /* Stronger variant of the same layering, for controls that want a
+       more pronounced hover (eg the player's own buttons). */
+    .hoverable-more:hover {
+        --hover-tint: color-mix(in srgb, var(--color-text-dim) 15%, transparent);
+        background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    }
+}
+
 .iconButton {
     width: 42px;
     height: 42px;
@@ -506,7 +523,9 @@ html, body {
     display: flex;
     align-items: stretch;
     width: calc(100% + 36px);
-    margin: -18px -18px 18px -18px;
+    /* Full-bleed over the panel's 18px padding; no gap below the bar —
+       the list content sits directly against it. */
+    margin: -18px -18px 0 -18px;
 }
 
 .navigationPanelTab {
@@ -555,6 +574,9 @@ html, body {
     flex: 0 0 auto;
     margin-bottom:16px;
     padding-right:12px;
+    /* --color-text-dim at 5% opacity: the variable carries its own alpha
+       per theme, so color-mix scales hue and alpha together. */
+    background: color-mix(in srgb, var(--color-text-dim) 5%, transparent);
 }
 #bookmarksAddDescLine,
 #desktopBookmarksAddDescLine {
@@ -584,6 +606,7 @@ html, body {
     width: 100%;
     min-height: 0;
     overflow-y: auto;
+    padding-bottom: 18px;
     scrollbar-width: none;
     -ms-overflow-style: none;
 }
@@ -687,6 +710,14 @@ html, body {
 
 #navigationPanelMobile {
     display: contents;
+}
+
+/* The mobile views bleed through the panel's 18px bottom padding (kept
+   inline by NavigationPanel._applyPanelPadding), so the scrolling content
+   reaches the viewport bottom — mirroring the full-bleed tab strip at the
+   top. The desktop regions live outside this wrapper and keep their inset. */
+#navigationPanelMobile .navigationPanelView {
+    margin-bottom: -18px;
 }
 
 #navigationPanelDesktop {

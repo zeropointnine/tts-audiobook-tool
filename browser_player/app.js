@@ -412,6 +412,10 @@ class App {
         const time = this.storageController.loadPosition();
         if (time) {
             this.audio.currentTime = time;
+            // The first follow-along scroll should jump straight to the
+            // restored position instead of animating from the top of the
+            // document.
+            this.bookText.setInstantNextScroll();
         }
 
         clearInterval(this.pollIntervalId);

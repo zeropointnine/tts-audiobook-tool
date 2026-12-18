@@ -60,7 +60,7 @@ class AudioPlayer {
         this.playerElement.className = 'audio-player';
 
         this.playPauseBtn = document.createElement('button');
-        this.playPauseBtn.className = 'play-pause-btn';
+        this.playPauseBtn.className = 'play-pause-btn hoverable-more';
 
         this.progressBar = document.createElement('div');
         this.progressBar.className = 'progress-bar';
@@ -80,7 +80,7 @@ class AudioPlayer {
         this.volumeControls.className = 'volume-controls';
 
         this.volumeBtn = document.createElement('button');
-        this.volumeBtn.className = 'volume-btn';
+        this.volumeBtn.className = 'volume-btn hoverable-more';
 
         this.volumeSlider = document.createElement('div');
         this.volumeSlider.className = 'volume-slider';
@@ -92,7 +92,7 @@ class AudioPlayer {
         this.volumeControls.appendChild(this.volumeSlider);
 
         this.pinBtn = document.createElement('button');
-        this.pinBtn.className = 'pin-btn';
+        this.pinBtn.className = 'pin-btn hoverable-more';
 
         this.playerElement.appendChild(this.playPauseBtn);
         this.playerElement.appendChild(this.progressBar);

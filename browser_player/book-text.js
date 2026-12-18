@@ -73,6 +73,7 @@ class BookText {
         this.directSelections = [];
         this.hasAdvancedOnce = false;
         this.lastSeekTime = 0.0; // used for debouncing
+        this._instantScrollPending = false; // see setInstantNextScroll()
     }
 
     /**
@@ -92,6 +93,9 @@ class BookText {
         this.currentIndex = -1;
         this.directSelections = [];
         this.hasAdvancedOnce = false;
+        // A stale instant-scroll request from a previous session must not
+        // leak into this book's first scroll.
+        this._instantScrollPending = false;
 
         // Init 'derived' data structures
         this.audioIndices = [];
@@ -357,6 +361,18 @@ class BookText {
             }
         }
         this._scrollSpanIntoView(span);
+    }
+
+    /**
+     * Make the next scroll-into-view jump instead of animating.
+     *
+     * Used when a saved position is restored on load: the first
+     * follow-along scroll should land at the restored segment
+     * immediately, rather than smoothly sweeping from the top of the
+     * document. Consumed by the first scroll that actually happens.
+     */
+    setInstantNextScroll() {
+        this._instantScrollPending = true;
     }
 
     /**
@@ -1234,14 +1250,17 @@ class BookText {
     }
 
     /**
-     * Smoothly scroll a span element into view
+     * Scroll a span element into view, animating by default. A pending
+     * setInstantNextScroll() request makes this one scroll jump instead.
      * @param {HTMLElement|null} span - The span element, or null
      * @private
      */
     _scrollSpanIntoView(span, block = 'center') {
         if (span && !(document.activeElement instanceof HTMLInputElement)) {
+            const instant = this._instantScrollPending;
+            this._instantScrollPending = false;
             span.scrollIntoView({
-                behavior: 'smooth',
+                behavior: instant ? 'auto' : 'smooth',
                 block,
                 inline: 'nearest'
             });

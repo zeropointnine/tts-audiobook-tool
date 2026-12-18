@@ -5,7 +5,13 @@ import vm from "node:vm";
 import test from "node:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const context = vm.createContext({ console });
+const context = vm.createContext({
+    console,
+    // _scrollSpanIntoView checks `document.activeElement instanceof
+    // HTMLInputElement`; a null activeElement passes the guard so scrolls run.
+    document: { activeElement: null },
+    HTMLInputElement: class {},
+});
 const utilSource = readFileSync(`${repoRoot}/browser_player/util.js`, "utf8");
 vm.runInContext(`${utilSource}\nglobalThis.Util = Util;`, context);
 const bookTextSource = readFileSync(`${repoRoot}/browser_player/book-text.js`, "utf8");
@@ -114,4 +120,27 @@ test("ordered lookup remains fast and correct for a large leaf sequence", () => 
 
     assert.equal(bookText.isAudioTimelineOrdered, true);
     assert.equal(bookText.getSegmentIndexBySeconds(leafCount - 0.5), leafCount - 1);
+});
+
+// Restoring a saved position requests one instant jump so the document lands
+// at the restored segment without a smooth sweep from the top; ordinary
+// follow-along scrolling stays animated, and a fresh init() drops any stale
+// request from a previous session.
+test("instant-scroll request jumps one scroll, then smooth scrolling resumes", () => {
+    const behaviors = [];
+    const span = { scrollIntoView: (options) => behaviors.push(options.behavior) };
+    const segments = [segment("One.", 0, 1), segment("Two.", 2, 3)];
+    const bookText = makeLookupBook(segments);
+    bookText.spans = [span, span];
+
+    bookText.scrollToIndex(0); // ordinary load: animated
+    bookText.setInstantNextScroll();
+    bookText.scrollToIndex(1); // restored position: jumps
+    bookText.scrollToIndex(1); // follow-along: animated again
+
+    assert.deepEqual(behaviors, ["smooth", "auto", "smooth"]);
+
+    bookText.setInstantNextScroll();
+    bookText.init(segments);
+    assert.equal(bookText._instantScrollPending, false);
 });

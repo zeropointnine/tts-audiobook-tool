@@ -400,7 +400,7 @@ class NavigationPanel {
     _makeBookmarkItemEl(index) {
 
         // Item
-        const itemEl = this._makeElement(`<div class="navigationItem">`);
+        const itemEl = this._makeElement(`<div class="navigationItem hoverable">`);
 
         // Description text
         const text = this.textSegments[index].text;
@@ -428,7 +428,8 @@ class NavigationPanel {
         const isPlayable = targetIndex >= 0;
         const title = section.title || `Section ${sectionIndex + 1}`;
         const escapedTitle = Util.escapeHtml(title);
-        const itemClasses = isPlayable ? "navigationItem" : "navigationItem navigationItemDisabled";
+        // Disabled sections get no hover tint (nothing to navigate to).
+        const itemClasses = isPlayable ? "navigationItem hoverable" : "navigationItem navigationItemDisabled";
         const location = isPlayable ? `${targetIndex + 1}` : "—";
         const textAttrs = isPlayable
             ? `data-index="${targetIndex}" data-section-index="${sectionIndex}" tabindex="-1" title="${escapedTitle}"`
