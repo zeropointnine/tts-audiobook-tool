@@ -4,6 +4,13 @@
     /* Text size (large) */
     --book-text-size: 32px;
 
+    /* Highlight-band overlap epsilon: extra vertical padding added to each
+       band fragment on top of the measured line-box gap (band-metrics.js),
+       so neighboring fragments overlap by 2 * this amount. 0px fills the
+       line box exactly (the measured gaps make fragment edges coincide);
+       raise it only if hairlines open up at some font size or DPR. */
+    --band-epsilon: 0px;
+
     /* Color theme (light mode) */
     --color-bg: #f0f0f0;
     --color-content-bg: #ffffff;

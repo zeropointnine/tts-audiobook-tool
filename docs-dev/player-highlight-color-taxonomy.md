@@ -91,28 +91,36 @@ grows into the line's existing leading, the same extension applies above a
 span's first line and below its last, and inter-paragraph margins (1lh/2lh)
 are much larger than any of it, so paragraphs never merge.
 
-The amount that fills a line box exactly is the half-leading —
-(line-height − content area) / 2 — and the content area (a font's
-ascent + descent) is resolved differently by each engine and font, so a
-fixed `em` value overshoots on some (Firefox) and undershoots on others.
-`band-metrics.js` measures the half-leading from the running engine's own
-layout geometry — the border-box height of a probe inline element, which is
-the content area the line box is computed from (canvas font-bounding-box
-metrics are not guaranteed to match an engine's layout metrics) — and
-publishes it as `--band-pad-y`, in `em` — font metrics scale with text size,
-so one measurement is valid at every `--book-text-size` and for the scaled
-heading text — and re-measures once fonts are ready. The values in the table
-are the CSS fallbacks for when the script is unavailable. The half-leading
-varies per engine (Chromium with Noto Serif measures ~0.24em, Gecko with the
-same font ~0.1em), which is exactly why it is measured rather than fixed.
+The amount that fills a line box exactly is the leading above and below
+the inline box. That is not a symmetric half-leading, and it is not a
+font-metric constant in `em`: Chromium places the inline box
+`floor(half-leading)` below the line-box top and gives the fractional
+remainder to the bottom gap (32px: 7.0px above, 8.19px below), and
+Firefox quantizes the inline box height to whole pixels (45px at 32px,
+26px at 18px), so its gap varies with the text size (0.097em at 32px,
+0.078em at 18px). `band-metrics.js` therefore measures the two gaps
+directly from a wrapped probe block in the running engine — the first
+line's offset from the block top, and the pitch between the first two
+lines — and publishes them as `--band-pad-top` / `--band-pad-bottom`, in
+`em`, re-measured on every text-size change and viewport resize.
+Headings are measured separately at their own 1.2em bold size
+(`--band-pad-top-heading` / `--band-pad-bottom-heading`, overridden on
+`h2`): the whole-pixel quantization means the body value in `em` does
+not carry into the heading size either. A single `--band-epsilon`
+constant in `base.css` adds a further overlap on each side (currently
+`0px`: the measured gaps already make neighboring fragments' edges
+coincide). Canvas font-bounding-box metrics are not a substitute: they
+match neither engine's layout metrics nor its gap distribution. The
+values in the table are the CSS fallbacks for when the script is
+unavailable.
 
 Three elements, each answering a different scale of highlight:
 
 | Element | Padding | Why |
 |---|---|---|
-| `.textSegment` (standalone) | `var(--band-pad-y, 0.25em) 0` | The measured line-box band: a multi-line highlight reads as one contiguous block across the line gaps instead of separate per-line strips, and the band fills its line box rather than overshooting into neighboring lines' space. |
-| `.segmentGroup > .textSegment` (inner) | inherits `.textSegment`'s `var(--band-pad-y, 0.25em) 0` | Inner segments use the same line-box band as the standalone segments, so inner and outer highlights share one height; the group's lighter tint shows in the separator gaps between them. |
-| `.segmentGroup` | `var(--band-pad-y, 0.25em) 0` | Same band height as the segments, with no horizontal padding or margins: the group tint fills the gaps the segments' bands don't cover, and nothing extends into the surrounding whitespace — no rewrap risk, no matte frame. |
+| `.textSegment` (standalone) | `calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px))` | The measured line-box band: a multi-line highlight reads as one contiguous block across the line gaps instead of separate per-line strips, and the band fills its line box rather than overshooting into neighboring lines' space. |
+| `.segmentGroup > .textSegment` (inner) | inherits `.textSegment`'s `calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px))` | Inner segments use the same line-box band as the standalone segments, so inner and outer highlights share one height; the group's lighter tint shows in the separator gaps between them. |
+| `.segmentGroup` | `calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px))` | Same band height as the segments, with no horizontal padding or margins: the group tint fills the gaps the segments' bands don't cover, and nothing extends into the surrounding whitespace — no rewrap risk, no matte frame. |
 
 Because a multi-line highlight paints every fragment at once and neighboring
 fragments' bands can overlap, the tints must be opaque: painting an opaque

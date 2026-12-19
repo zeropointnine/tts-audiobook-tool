@@ -1137,6 +1137,15 @@ body {
     --heading-scale: 1.2;
     font-size: calc(var(--heading-scale) * 1em);
     font-weight: bold;
+    /* Headings use their own measured gaps (band-metrics.js measures at
+       1.2em bold): the whole-pixel quantization of the inline box means
+       the body value in em does not carry into the heading size. The
+       fallback is the hardcoded 0.25em, not the inherited body value: a
+       custom property cannot reference its own inherited value from its
+       own override (the inner var(--band-pad-top, ...) would be a cycle
+       and the property would become guaranteed-invalid). */
+    --band-pad-top: var(--band-pad-top-heading, 0.25em);
+    --band-pad-bottom: var(--band-pad-bottom-heading, 0.25em);
 }
 .textHolder > * + h2 {
     margin-top: calc(1.6em / var(--heading-scale));
@@ -1264,16 +1273,16 @@ body {
        gaps instead of separate per-line strips (opaque premixed tints in
        base.css keep the fragments' overlap invisible). It does not affect
        line layout: inline boxes' vertical padding leaves the line box and
-       the glyph positions untouched. --band-pad-y is the measured
-       half-leading (band-metrics.js), so the band fills its line box exactly
-       per engine and font; the em fallback approximates the serif stack's
-       half-leading. The +1px overlaps neighboring bands by a device pixel
-       instead of leaving them exactly touching: engines rasterize each band
-       edge independently, and when a line boundary falls on a half device
-       pixel the floor/ceil disagreement would otherwise open a 1px hairline
-       at some font sizes. The overlap is invisible because the tints are
-       opaque. */
-    padding: calc(var(--band-pad-y, 0.25em) + 1px) 0;
+       the glyph positions untouched. --band-pad-top / --band-pad-bottom are
+       the measured leading above and below the inline box (band-metrics.js),
+       measured separately because engines do not split the leading evenly
+       and the gaps are not constant in em across text sizes; the em
+       fallbacks approximate the serif stack's leading. --band-epsilon
+       (base.css) adds a further overlap on each side, currently 0px: the
+       measured gaps make neighboring fragments' edges coincide, so the
+       overlap is not needed to keep the band contiguous; raise it only if
+       a hairline opens up at some font size or DPR. */
+    padding: calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px));
     /* Lives on the base class (not span.highlight) so the transition also
        applies when the highlight class is removed, fading out smoothly. */
     transition: background-color 0.3s ease, color 0.3s ease;
@@ -1306,15 +1315,14 @@ body {
 .segmentGroup {
     display: inline;
     /* The group's vertical padding matches .textSegment's measured
-       line-box band (band-metrics.js), so the group tint and the segment
-       bands share one height and the separator gaps between inner segments
-       read as continuous tint. The +1px matches .textSegment's overlap
-       epsilon (see its comment) so group bands meet their neighbors' bands
-       the same way. No horizontal padding: the group tint shows only where
-       the segments' own bands don't cover it, and nothing extends into the
-       whitespace around the group — the text never rewraps and no matte
-       frame is involved. */
-    padding: calc(var(--band-pad-y, 0.25em) + 1px) 0;
+       line-box band (band-metrics.js, --band-pad-top / --band-pad-bottom,
+       plus --band-epsilon — see .textSegment), so the group tint and the
+       segment bands share one height and the separator gaps between inner
+       segments read as continuous tint. No horizontal padding: the group
+       tint shows only where the segments' own bands don't cover it, and
+       nothing extends into the whitespace around the group — the text
+       never rewraps and no matte frame is involved. */
+    padding: calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px));
     border-radius: 3px;
     transition: background-color 0.3s ease-out;
 }
