@@ -248,7 +248,7 @@ class TextMenu:
             revert()
             ask.ask_error(error)
             return
-        images_error = replace_project_images(project.dir_path, result.images)
+        images_error = replace_project_images(project.dir_path, result.images, keep=result.external_image_names)
         if images_error:
             printt(f"{COL_ERROR}{images_error}")
 
@@ -272,6 +272,11 @@ class TextMenu:
             f"Images placed: {COL_ACCENT}{result.num_images}{COL_DEFAULT} "
             f"({result.num_image_files} {make_noun('file', 'files', result.num_image_files)})"
         )
+        if result.num_external_images:
+            printt(
+                f"{COL_DIM}External images kept (not from the EPUB): {result.num_external_images} "
+                f"{make_noun('reference', 'references', result.num_external_images)}"
+            )
         printt()
         printt("Re-export the audiobook to include the formatting and images in the browser player.")
         printt()
@@ -752,6 +757,7 @@ REAPPLY_FORMATTING_DESC = \
 """Sets the text's display formatting (bold, italics, underline, headings)
 and display images (cover, color inserts, illustrations) from the EPUB, for
 use by the browser player. Project text, generated audio, markers and dialog
-assignments are not changed. Lines whose text was edited since import lose
-formatting where their words no longer match the EPUB."""
+assignments are not changed, and images added by other tools are kept. Lines
+whose text was edited since import lose formatting where their words no longer
+match the EPUB."""
 

@@ -554,10 +554,30 @@ held. The library is empty when the EPUB can't be opened (eg in tests that stub
 
 Text menu → **Re-apply formatting and images from EPUB**
 ([epub_format_reapply.py](../tts_audiobook_tool/text_ops/epub_format_reapply.py))
-re-extracts `project_text.epub`, pairs sections as for formatting, reassigns all image
-references, and replaces the images directory. Groups of unpaired sections end up with
-no images. Only display data changes, so generated audio is untouched. This is also the
+re-extracts `project_text.epub`, pairs sections as for formatting, reassigns all EPUB
+image references, and replaces the EPUB images in the images directory. Groups of
+unpaired sections end up with no EPUB images. [External images](#external-images) are
+kept. Only display data changes, so generated audio is untouched. This is also the
 backfill path for projects imported before images were supported.
+
+### External images
+
+Other tools may add their own images to a project, eg the manga pipeline
+(`/d/p/manga`, `experiments/manga_apply.py`) places manga panels as `manga-*.png`. The
+contract is the file name: `img-NNNN.*` (`is_epub_image_file_name`, the names
+`make_image_file_name` produces) belongs to EPUB import; any other name is external.
+
+- Re-apply keeps every group's external references (`ExternalImageRefs` in
+  `epub_format_reapply.py`) next to the text: after the EPUB images in
+  `images_before`, before them in `images_after`. Their page ordinals go with them;
+  all-zero ordinal lists are dropped as usual.
+- `replace_project_images(..., keep=...)` leaves the still-referenced external files in
+  place; external files no longer referenced are deleted like stale EPUB files.
+- EPUB import (new or re-import) and plain-text import still clear all references and
+  files, since the phrase groups are rebuilt and old positions are meaningless. The tool
+  that added the images re-applies its own placements.
+- Everything else (the editor, project transfer, ABR export, the browser player) treats
+  references alike, whatever their origin.
 
 ## ABR export
 

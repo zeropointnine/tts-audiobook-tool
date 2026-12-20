@@ -18,7 +18,7 @@ import os
 import posixpath
 import re
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
@@ -496,6 +496,17 @@ def make_image_file_name(index: int, media_type: str) -> str:
     return f"img-{index:04d}{SUPPORTED_MEDIA_TYPES.get(media_type, '')}"
 
 
+# File names make_image_file_name produces. Project images with any other name
+# are external (added by another tool, eg manga panels named "manga-*.png"):
+# re-applying from the EPUB keeps their references and files.
+# See docs-dev/epub-images.md ("External images")
+EPUB_IMAGE_FILE_NAME_PATTERN = re.compile(r"img-\d{4,}(\.[A-Za-z0-9]+)?")
+
+
+def is_epub_image_file_name(name: str) -> bool:
+    return bool(EPUB_IMAGE_FILE_NAME_PATTERN.fullmatch(name))
+
+
 def assign_epub_images(
         sections: list[tuple[list[PhraseGroup], EpubTextChapter | None]],
         library: EpubImageLibrary,
@@ -644,10 +655,16 @@ def get_project_images_dir(project_dir: str) -> str:
     return os.path.join(project_dir, PROJECT_IMAGES_SUBDIR)
 
 
-def replace_project_images(project_dir: str, files: dict[str, bytes]) -> str:
+def replace_project_images(
+        project_dir: str,
+        files: dict[str, bytes],
+        keep: Collection[str] = (),
+) -> str:
     """
-    Replaces the contents of the project's images subdirectory with `files`.
-    Returns an error string on failure.
+    Replaces the contents of the project's images subdirectory with `files`,
+    except that existing files named in `keep` stay (re-apply passes the
+    external images that are still referenced). Returns an error string on
+    failure.
     """
     if not project_dir:
         return "" if not files else "Project directory is not set"
@@ -656,7 +673,7 @@ def replace_project_images(project_dir: str, files: dict[str, bytes]) -> str:
         if os.path.isdir(images_dir):
             for name in os.listdir(images_dir):
                 path = os.path.join(images_dir, name)
-                if os.path.isfile(path) and name not in files:
+                if os.path.isfile(path) and name not in files and name not in keep:
                     os.remove(path)
         if files:
             os.makedirs(images_dir, exist_ok=True)

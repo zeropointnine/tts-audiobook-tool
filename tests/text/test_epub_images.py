@@ -26,6 +26,7 @@ from tts_audiobook_tool.text_ops.epub_images import (
     EpubImageLibrary,
     EpubImageReferences,
     assign_epub_images,
+    is_epub_image_file_name,
     place_anchors,
     replace_project_images,
     scan_image_references,
@@ -914,6 +915,60 @@ def test_reapply_replaces_image_references_without_touching_text(tmp_path: Path)
     assert result.num_images == 4 and result.num_image_files == 4
 
 
+def test_reapply_keeps_external_image_references(tmp_path: Path) -> None:
+    # References another tool added (eg manga panels) survive re-apply next to
+    # the text; stale EPUB references are replaced as before
+    path = str(tmp_path / "book.epub")
+    write_image_epub(path)
+    imported = EpubExtractor.import_epub(path, 40, SegmentationStrategy.SENTENCE_PLUS, "en")
+    sections_groups = [list(imported.phrase_groups[:3]), list(imported.phrase_groups[3:])]
+    book = Book(sections=[
+        BookSection(groups, title=title) for groups, title in zip(sections_groups, ["Chapter One", "Chapter Two"])
+    ])
+    groups = book.phrase_groups
+    expected_epub_before = list(groups[0].images_before)
+    expected_epub_pages = groups[0].image_pages("before")
+    expected_after = list(groups[4].images_after)
+    expected_after_pages = groups[4].image_pages("after")
+    for group_ in groups:
+        group_.images_before, group_.images_before_pages = [], []
+        group_.images_after, group_.images_after_pages = [], []
+    groups[0].images_before = ["img-0009.jpg", "manga-c001-p003-01.png"]
+    groups[0].images_before_pages = [1, 0]
+    groups[1].images_before = ["manga-c001-p003-02.png", "manga-c001-p004-01.png"]
+    groups[4].images_after = ["manga-c002-p001-full.png", "img-0004.jpg"]
+
+    result = reapply_epub_formatting(book, path)
+
+    assert not isinstance(result, str)
+    assert groups[0].images_before == [*expected_epub_before, "manga-c001-p003-01.png"]
+    assert groups[0].image_pages("before") == [*expected_epub_pages, 0]
+    assert groups[1].images_before == ["manga-c001-p003-02.png", "manga-c001-p004-01.png"]
+    assert groups[1].images_before_pages == []
+    assert expected_after == ["img-0004.jpg"]
+    assert groups[4].images_after == ["manga-c002-p001-full.png", *expected_after]
+    assert groups[4].image_pages("after") == [0, *expected_after_pages]
+    assert result.num_images == 4
+    assert result.num_external_images == 4
+    assert result.external_image_names == {
+        "manga-c001-p003-01.png", "manga-c001-p003-02.png", "manga-c001-p004-01.png", "manga-c002-p001-full.png",
+    }
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("img-0001.jpg", True),
+    ("img-0042.webp", True),
+    ("img-12345.png", True),
+    ("img-0001", True),
+    ("img-001.jpg", False),
+    ("manga-c001-p003-01.png", False),
+    ("cover.jpg", False),
+    ("my-img-0001.jpg", False),
+])
+def test_is_epub_image_file_name(name: str, expected: bool) -> None:
+    assert is_epub_image_file_name(name) == expected
+
+
 def test_library_load_reads_only_the_manifest(tmp_path: Path) -> None:
     # Loading records where each image is; bytes are read only when asked for,
     # so unused and decorative images never sit in memory
@@ -1030,6 +1085,17 @@ def test_library_load_unresolvable_cover_reference_warns(tmp_path: Path, monkeyp
     assert library.cover_path == ""
     assert "Images/my cover.jpg" in library.zip_members
     assert len(warnings) == 1 and "missing.jpg" in warnings[0]
+
+
+def test_replace_project_images_keeps_listed_files(tmp_path: Path) -> None:
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    (images_dir / "img-0009.jpg").write_bytes(b"old")
+    (images_dir / "manga-a.png").write_bytes(b"kept")
+    (images_dir / "manga-b.png").write_bytes(b"unreferenced")
+    assert replace_project_images(str(tmp_path), {"img-0001.jpg": b"new"}, keep={"manga-a.png"}) == ""
+    assert sorted(os.listdir(images_dir)) == ["img-0001.jpg", "manga-a.png"]
+    assert (images_dir / "manga-a.png").read_bytes() == b"kept"
 
 
 def test_replace_project_images_removes_stale_files(tmp_path: Path) -> None:
