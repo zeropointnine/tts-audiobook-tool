@@ -1,52 +1,14 @@
-import math
 import os
-import struct
-import wave
 
 import pytest
 
 pytest.importorskip("torchaudio")
 
-import torch
-
-from tts_audiobook_tool.app_types import DeviceType, Sound
+from tts_audiobook_tool.app_types import DeviceType
 from tts_audiobook_tool.project import Project
 from project_settings_test_support import set_setting
 from tts_audiobook_tool.tts_models.fish_s1_model import FishS1Model
-from voice_cache_test_support import cache_key_prefix
-
-
-def make_wav(path, seconds=0.2, sr=16000) -> None:
-    """Write a small 16-bit PCM mono wav readable by torchaudio."""
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        frames = bytearray()
-        for i in range(int(sr * seconds)):
-            frames += struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / sr)))
-        w.writeframes(bytes(frames))
-
-
-class FakeDac:
-    sample_rate = 24000
-
-    def __init__(self):
-        self.encode_calls: list[tuple] = []
-        self.last_tokens: torch.Tensor | None = None
-
-    def parameters(self):
-        # Fake the sliver of the nn.Module API FishS1Model touches: it reads
-        # the first parameter's dtype to move reference audio.
-        return iter([torch.zeros(2)])
-
-    def encode(self, audios, audio_lengths):
-        # audios arrives as (1, 1, T)
-        self.encode_calls.append(tuple(audios.shape))
-        self.last_tokens = torch.randint(
-            0, 1000, (1, max(1, audios.shape[2] // 5)), dtype=torch.int64
-        )
-        return self.last_tokens, None
+from voice_cache_test_support import FakeDac, cache_key_prefix, make_wav, stub_generate
 
 
 def make_model() -> FishS1Model:
@@ -62,14 +24,6 @@ def make_project(tmp_path, voice_file_name: str, transcript: str = "") -> Projec
     set_setting(project, "fish_s1_voice_file_name", [voice_file_name] if voice_file_name else [])
     set_setting(project, "fish_s1_voice_transcript", [transcript] if transcript else [])
     return project
-
-
-def stub_generate(model, monkeypatch, generated: list) -> None:
-    monkeypatch.setattr(
-        model,
-        "generate",
-        lambda **kwargs: (generated.append(kwargs), Sound([0.0] * 10, 24000))[1],
-    )
 
 
 def test_fish_s1_reuses_prompt_tokens_for_a_b_a(tmp_path, monkeypatch):
