@@ -5,9 +5,12 @@ import posixpath
 import re
 import shutil
 import importlib
+import tempfile
+import zipfile
 from dataclasses import dataclass, field, replace
 from html import unescape
 from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -1617,6 +1620,99 @@ class EpubExtractor:
         last_phrase.reason = Reason.SECTION_BREAK
 
     @staticmethod
+    def _epub_local_name(tag: object) -> str:
+        """An XML tag without its namespace."""
+        return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+    @staticmethod
+    def _write_epub_without_dangling_manifest_items(
+            epub_path: str,
+    ) -> tuple[str | None, list[str]]:
+        """
+        A temp copy of `epub_path` with manifest `<item>` entries dropped
+        when the file they name is not in the archive, and the dropped hrefs.
+
+        EbookLib reads every manifest item's bytes unconditionally, so one
+        dangling entry (eg the `../js/kobo.js` left by a Kobo/Calibre pass
+        over a Kodansha EPUB) raises `KeyError` and aborts the whole import,
+        even though the reading content is intact. Dropping only such
+        entries — never a spine document that is present — keeps that
+        content readable; a dropped spine entry degrades to the existing
+        "spine item not found" warning instead.
+
+        Returns `(None, [])` when nothing is dangling or the package
+        cannot be inspected, so the caller falls back to reading the
+        original file and its existing error handling. The caller owns
+        deleting the temp path.
+        """
+        try:
+            with zipfile.ZipFile(epub_path) as archive:
+                member_names = set(archive.namelist())
+                container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+                opf_path = next(
+                    (
+                        element.get("full-path") or ""
+                        for element in container.iter()
+                        if EpubExtractor._epub_local_name(element.tag) == "rootfile"
+                        and element.get("full-path")
+                    ),
+                    "",
+                )
+                if not opf_path:
+                    return None, []
+                opf_path = posixpath.normpath(opf_path)
+                opf_bytes = archive.read(opf_path)
+                opf_root = ElementTree.fromstring(opf_bytes)
+                opf_dir = posixpath.dirname(opf_path)
+                manifest = next(
+                    (
+                        element
+                        for element in opf_root
+                        if EpubExtractor._epub_local_name(element.tag) == "manifest"
+                    ),
+                    None,
+                )
+                if manifest is None:
+                    return None, []
+                dropped_hrefs: list[str] = []
+                for item in list(manifest):
+                    if EpubExtractor._epub_local_name(item.tag) != "item":
+                        continue
+                    href = item.get("href") or ""
+                    target = unquote(urlsplit(href).path)
+                    if not target or urlsplit(href).scheme:
+                        continue
+                    if posixpath.normpath(posixpath.join(opf_dir, target)) in member_names:
+                        continue
+                    dropped_hrefs.append(href)
+                    manifest.remove(item)
+                if not dropped_hrefs:
+                    return None, []
+                # Keep the prefixes the source used (dc, epub, ...) instead
+                # of ElementTree's generated ns0: names.
+                for match in re.finditer(
+                        rb'xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*"([^"]+)"', opf_bytes
+                ):
+                    ElementTree.register_namespace(
+                        match.group(1).decode("ascii") if match.group(1) else "",
+                        match.group(2).decode("utf-8"),
+                    )
+                sanitized_opf = ElementTree.tostring(opf_root, encoding="UTF-8", xml_declaration=True)
+                with tempfile.NamedTemporaryFile(
+                        suffix=".epub", prefix="epub-sanitized-", delete=False
+                ) as temp_file:
+                    temp_path = temp_file.name
+                with zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED) as sanitized:
+                    for info in archive.infolist():
+                        data = sanitized_opf if info.filename == opf_path else archive.read(info.filename)
+                        sanitized.writestr(info, data)
+            return temp_path, dropped_hrefs
+        except Exception:
+            # Uninspectable package: leave the original file to EbookLib,
+            # whose failure the caller already reports as a warning.
+            return None, []
+
+    @staticmethod
     def load_source_chapters(epub_path: str) -> tuple[list[EpubSourceChapter], str, list[str], list[str]]:
         if not os.path.exists(epub_path):
             return [], "", [], [f"EPUB file does not exist: {epub_path}"]
@@ -1628,19 +1724,28 @@ class EpubExtractor:
         except Exception as e:
             raise ImportError("Missing dependency EbookLib. Reinstall requirements for EPUB import support.") from e
 
+        sanitized_path, dropped_hrefs = EpubExtractor._write_epub_without_dangling_manifest_items(epub_path)
         try:
-            book = epub.read_epub(epub_path, options={"ignore_ncx": True})
+            book = epub.read_epub(sanitized_path or epub_path, options={"ignore_ncx": True})
         except Exception as e:
             message = f"Error reading EPUB: {e}"
             L.e(message)
             return [], "", [], [message]
+        finally:
+            if sanitized_path:
+                try:
+                    os.unlink(sanitized_path)
+                except OSError:
+                    pass
 
         book_title = EpubExtractor.extract_book_title(book)
         navigation_targets = EpubExtractor.extract_navigation_targets(book)
         navigation_targets_by_path: dict[str, list[EpubNavigationTarget]] = {}
         for navigation_target in navigation_targets:
             navigation_targets_by_path.setdefault(navigation_target.path, []).append(navigation_target)
-        warnings: list[str] = []
+        warnings: list[str] = [
+            f"Skipped missing EPUB manifest item: {href}" for href in dropped_hrefs
+        ]
         significant_warnings: list[str] = []
         source_chapter_candidates: list[EpubSourceChapter] = []
         source_chapters: list[EpubSourceChapter] = []

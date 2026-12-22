@@ -4,6 +4,7 @@ from typing import cast
 
 import pytest
 
+import tts_audiobook_tool.menus.epub_menu_util as epub_menu_util_module
 import tts_audiobook_tool.menus.text_menu as text_menu_module
 from tts_audiobook_tool.app_types import SegmentationStrategy
 from tts_audiobook_tool.constants import COL_DIM, PROJECT_TEXT_EPUB_FILE_NAME, PROJECT_TEXT_RAW_FILE_NAME
@@ -326,6 +327,38 @@ def test_epub_import_reports_raw_text_copy_after_summary(monkeypatch) -> None:
     assert note_index > summary_index
     assert printed[note_index] == f"{COL_DIM}A plain-text conversion of the EPUB file was also saved here:"
     assert printed[note_index + 1] == f"{COL_DIM}raw.txt"
+
+
+def test_epub_import_with_no_segments_shows_significant_warnings(monkeypatch) -> None:
+    # A failed extraction must not hide its cause behind the generic
+    # "No text segments." message: the import report is printed first.
+    printed: list[str] = []
+    prompts: list[str] = []
+    state = cast(State, SimpleNamespace(project=make_import_project(), prefs=object()))
+    epub_result = EpubImportResult(
+        phrase_groups=[],
+        raw_text="",
+        section_start_indices=[],
+        chapters=[],
+        book_title="Title",
+        significant_warnings=["Error reading EPUB: There is no item named 'js/kobo.js' in the archive"],
+    )
+    # print_import_info lives in epub_menu_util, so patch its printt too.
+    monkeypatch.setattr(text_menu_module, "printt", lambda *args, **kwargs: printed.extend(str(a) for a in args))
+    monkeypatch.setattr(epub_menu_util_module, "printt", lambda *args, **kwargs: printed.extend(str(a) for a in args))
+    monkeypatch.setattr(text_menu_module.MenuUtil, "print_screen_heading", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        text_menu_module.ask, "ask_enter_to_continue",
+        lambda *args, **kwargs: prompts.extend(str(a) for a in args),
+    )
+    monkeypatch.setattr(text_menu_module.EpubMenuUtil, "ask_epub_path", lambda *args: "/tmp/book.epub")
+    monkeypatch.setattr(text_menu_module.EpubMenuUtil, "import_epub", lambda **kwargs: epub_result)
+
+    result = on_select_import(state, MenuItem("Import", lambda *_: None, data="epub"))
+
+    assert result is False
+    assert prompts == ["No text segments."]
+    assert any("js/kobo.js" in strip_ansi_codes(line) for line in printed)
 
 
 @pytest.mark.parametrize("dialog_segmentation", [False, True])

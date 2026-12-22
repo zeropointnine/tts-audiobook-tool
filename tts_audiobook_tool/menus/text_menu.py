@@ -614,13 +614,16 @@ def on_select_import(state: State, item: MenuItem) -> bool:
             phrase_groups = epub_import_result.phrase_groups
             raw_text = epub_import_result.raw_text
             title = epub_import_result.book_title
+
+            # Print info/warnings before the empty check, so a failed
+            # extraction (eg an unreadable EPUB) shows its significant
+            # warnings instead of only the generic "No text segments."
+            EpubMenuUtil.print_import_info(epub_import_result)
+
             if not phrase_groups:
                 printt()
                 ask.ask_enter_to_continue("No text segments.")
                 return False
-
-            # Print info/warnings
-            EpubMenuUtil.print_import_info(epub_import_result)
 
         case _:
             raise ValueError(f"Bad value: {item.data!r}")

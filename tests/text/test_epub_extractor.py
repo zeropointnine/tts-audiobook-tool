@@ -1094,6 +1094,87 @@ class TestEpubExtractor(unittest.TestCase):
         self.assertEqual([chapter.title for chapter in source_chapters], ["Visible Heading", "part0006"])
         self.assertEqual(book_title, "Example Book")
 
+    def test_import_epub_tolerates_dangling_manifest_item(self):
+        # Kodansha/Kobo EPUBs list `../js/kobo.js` in the manifest but ship
+        # no such file; EbookLib reads every manifest item, so that one
+        # dangling entry used to abort the whole import ("No text segments").
+        import zipfile
+
+        opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="uid">test</dc:identifier><dc:title>Test Book</dc:title>'
+            "<dc:language>en</dc:language></metadata>"
+            "<manifest>"
+            '<item id="chapter1" href="Text/chapter1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="nav" href="Text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+            '<item id="js-kobo.js" href="../js/kobo.js" media-type="application/javascript"/>'
+            "</manifest>"
+            '<spine><itemref idref="chapter1"/></spine></package>'
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "book.epub")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("mimetype", "application/epub+zip")
+                archive.writestr(
+                    "META-INF/container.xml",
+                    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                    "</rootfiles></container>",
+                )
+                archive.writestr("OEBPS/content.opf", opf)
+                archive.writestr(
+                    "OEBPS/Text/chapter1.xhtml",
+                    '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                    "<p>Chapter one opens here. It continues for a while.</p>"
+                    "</body></html>",
+                )
+                archive.writestr(
+                    "OEBPS/Text/nav.xhtml",
+                    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                    '<body><nav epub:type="toc"><ol>'
+                    '<li><a href="chapter1.xhtml">Chapter One</a></li>'
+                    "</ol></nav></body></html>",
+                )
+            result = EpubExtractor.import_epub(
+                epub_path=path,
+                max_words=40,
+                segmentation_strategy=SegmentationStrategy.SENTENCE_PLUS,
+                language_code="en",
+            )
+
+        assert result.phrase_groups
+        assert "Chapter one opens here." in result.raw_text
+        assert any("kobo.js" in warning for warning in result.warnings)
+        assert not any("Error reading EPUB" in warning for warning in result.significant_warnings)
+
+    def test_write_epub_without_dangling_manifest_items_leaves_clean_epub_alone(self):
+        # No dangling entries: no temp copy is made, so callers read the
+        # original file (and mocked read_epub tests keep working).
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "clean.epub")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("mimetype", "application/epub+zip")
+                archive.writestr(
+                    "META-INF/container.xml",
+                    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                    "</rootfiles></container>",
+                )
+                archive.writestr(
+                    "OEBPS/content.opf",
+                    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+                    "<manifest>"
+                    '<item id="c1" href="Text/c1.xhtml" media-type="application/xhtml+xml"/>'
+                    "</manifest></package>",
+                )
+                archive.writestr("OEBPS/Text/c1.xhtml", "<html><body><p>Text.</p></body></html>")
+
+            assert EpubExtractor._write_epub_without_dangling_manifest_items(path) == (None, [])
+
     def test_mark_last_phrase_as_section_handles_empty_groups(self):
         phrase_groups = [PhraseGroup()]
 
