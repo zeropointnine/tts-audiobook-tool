@@ -305,46 +305,38 @@ class TestAppMetadata(unittest.TestCase):
         self.assertIn("sections", result)
 
     def test_make_app_metadata_sections_preserves_all_sections_for_split_exports(self):
-        project = Project.model_validate({
-            "book": Book(
-                sections=[
-                    BookSection(title="A", phrase_groups=[self.make_phrase_group("A1")]),
-                    BookSection(title="B", phrase_groups=[self.make_phrase_group("B1")]),
-                    BookSection(title="C", phrase_groups=[self.make_phrase_group("C1")]),
-                ]
-            )
-        })
+        book = Book(
+            sections=[
+                BookSection(title="A", phrase_groups=[self.make_phrase_group("A1")]),
+                BookSection(title="B", phrase_groups=[self.make_phrase_group("B1")]),
+                BookSection(title="C", phrase_groups=[self.make_phrase_group("C1")]),
+            ]
+        )
 
-        with patch("tts_audiobook_tool.concat_util.ProjectBookUtil.get_section_ranges", return_value=[(0, 2), (2, 5), (5, 7)]):
-            result = make_app_metadata_sections(
-                project=project,
-                index_start=1,
-                index_end=4,
-                phrase_to_text_segment_start_indices=[0, 1, 2, 3, 4, 5, 6],
-                text_segment_count=7,
-            )
+        result = make_app_metadata_sections(
+            book=book,
+            markers=set(),
+            phrase_to_text_segment_start_indices=[0, 1, 2],
+            text_segment_count=3,
+        )
 
         self.assertEqual(result, [
-            AppMetadataSection(title="A", start_index=0, end_index=2),
-            AppMetadataSection(title="B", start_index=2, end_index=5),
-            AppMetadataSection(title="C", start_index=5, end_index=7),
+            AppMetadataSection(title="A", start_index=0, end_index=1),
+            AppMetadataSection(title="B", start_index=1, end_index=2),
+            AppMetadataSection(title="C", start_index=2, end_index=3),
         ])
 
     def test_make_app_metadata_sections_uses_subdivided_indices(self):
-        project = Project.model_validate({
-            "book": Book(sections=[BookSection(title="Chapter 1", phrase_groups=[
-                self.make_phrase_group("One."),
-                self.make_phrase_group("Two."),
-            ])]),
-        })
-        with patch("tts_audiobook_tool.concat_util.ProjectBookUtil.get_section_ranges", return_value=[(0, 2)]):
-            result = make_app_metadata_sections(
-                project=project,
-                index_start=0,
-                index_end=1,
-                phrase_to_text_segment_start_indices=[0, 3],
-                text_segment_count=5,
-            )
+        book = Book(sections=[BookSection(title="Chapter 1", phrase_groups=[
+            self.make_phrase_group("One."),
+            self.make_phrase_group("Two."),
+        ])])
+        result = make_app_metadata_sections(
+            book=book,
+            markers=set(),
+            phrase_to_text_segment_start_indices=[0, 3],
+            text_segment_count=5,
+        )
 
         self.assertEqual(result, [
             AppMetadataSection(title="Chapter 1", start_index=0, end_index=5),

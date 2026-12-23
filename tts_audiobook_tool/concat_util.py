@@ -17,7 +17,7 @@ from tts_audiobook_tool.app_types import SectionMarkerMode, ExportType, HighShel
 from tts_audiobook_tool import ask
 from tts_audiobook_tool.model_worker import ModelWorker
 from tts_audiobook_tool.project_support.abr_images_util import AbrImageCache, AbrImages, make_abr_images
-from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil
+from tts_audiobook_tool.project_support.project_book_util import ProjectBookUtil, make_app_metadata_sections
 from tts_audiobook_tool.project_support.voice_spatial_policy import VoiceSpatialPolicy
 from tts_audiobook_tool.project_support.project_serialization_util import ProjectSerializationUtil
 from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
@@ -38,7 +38,6 @@ from tts_audiobook_tool.app_support.interrupts import Interrupts
 from tts_audiobook_tool.app_support.system_sleep import prevent_system_sleep
 from tts_audiobook_tool.app_types.app_metadata import (
     AppMetadata,
-    AppMetadataSection,
     AppMetadataTextSegment,
     count_app_metadata_text_segment_leaves,
 )
@@ -449,9 +448,8 @@ class ConcatUtil:
             )
         text_segment_count = count_app_metadata_text_segment_leaves(timed_phrases)
         sections = make_app_metadata_sections(
-            project=state.project,
-            index_start=index_start,
-            index_end=index_end,
+            book=state.project.book,
+            markers=state.project.markers,
             phrase_to_text_segment_start_indices=phrase_to_text_segment_start_indices,
             text_segment_count=text_segment_count,
         )
@@ -1220,31 +1218,4 @@ def make_subdivided_timed_phrases(
     return new_timed_phrases, new_bookmark_indices, phrase_to_text_segment_start_indices
 
 
-def make_app_metadata_sections(
-    project: Project,
-    index_start: int,
-    index_end: int,
-    phrase_to_text_segment_start_indices: list[int],
-    text_segment_count: int,
-) -> list[AppMetadataSection]:
-    sections: list[AppMetadataSection] = []
-    book_sections = project.book.sections
-    section_ranges = ProjectBookUtil.get_section_ranges(project)
 
-    if len(book_sections) != len(section_ranges):
-        return sections
-
-    for section, (section_start, section_end) in zip(book_sections, section_ranges):
-        start_index = phrase_to_text_segment_start_indices[section_start]
-        if section_end < len(phrase_to_text_segment_start_indices):
-            end_index = phrase_to_text_segment_start_indices[section_end]
-        else:
-            end_index = text_segment_count
-
-        sections.append(AppMetadataSection(
-            title=section.title,
-            start_index=start_index,
-            end_index=end_index,
-        ))
-
-    return sections

@@ -4,7 +4,6 @@ import string
 import re
 import unicodedata
 from typing import Protocol, cast
-import pysbd
 
 from tts_audiobook_tool.app_types.phrase import Phrase, Reason
 from tts_audiobook_tool.app_support import app_text
@@ -183,6 +182,10 @@ class PhraseSegmenter:
         """
         if not source:
             return []
+        # Lazy: importing pysbd here keeps it out of importers that only use
+        # Phrase/PhraseGroup or the EPUB image helpers.
+        import pysbd
+
         segmenter = pysbd.Segmenter(
             language=pysbd_lang,
             clean=False,

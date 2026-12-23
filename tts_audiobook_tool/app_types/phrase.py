@@ -3,7 +3,7 @@ from enum import Enum
 from functools import total_ordering
 
 from tts_audiobook_tool.app_support import app_text
-from tts_audiobook_tool.text_ops import roman_heading, text_format
+from tts_audiobook_tool.text_ops import text_format
 from tts_audiobook_tool.util import *
 from tts_audiobook_tool.constants import *
 
@@ -227,6 +227,9 @@ class PhraseGroup:
         text = self.text
         if len(self.phrases) != 1 or self.last_reason < Reason.PARAGRAPH:
             return text
+        # Lazy: roman_heading pulls in num2words, which nothing else here needs.
+        from tts_audiobook_tool.text_ops import roman_heading
+
         expanded = roman_heading.expand_bare_roman_numeral(text, language_code)
         return text if expanded is None else expanded
 

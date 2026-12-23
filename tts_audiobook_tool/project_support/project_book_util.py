@@ -4,6 +4,7 @@ import os
 from typing import TYPE_CHECKING
 
 from tts_audiobook_tool.app_types import Book, BookSection, BookSegmentationSettings
+from tts_audiobook_tool.app_types.app_metadata import AppMetadataSection
 from tts_audiobook_tool.app_types.book_serialization import book_to_project_text_json_dict
 from tts_audiobook_tool.app_types.phrase import PhraseGroup
 from tts_audiobook_tool.constants import PROJECT_TEXT_EPUB_FILE_NAME
@@ -88,3 +89,41 @@ class ProjectBookUtil:
     @staticmethod
     def phrase_groups_to_dict(project: Project) -> dict:
         return book_to_project_text_json_dict(project.book)
+
+
+def make_app_metadata_sections(
+    book: Book,
+    markers: set[int],
+    phrase_to_text_segment_start_indices: list[int],
+    text_segment_count: int,
+) -> list[AppMetadataSection]:
+    """Section overlay for ABR metadata, over the whole book.
+
+    Mirrors ProjectBookUtil.get_section_ranges, without needing a Project:
+    book sections when present, else marker-derived line ranges.
+    """
+    sections: list[AppMetadataSection] = []
+    book_sections = book.sections
+    section_ranges = (
+        book.section_ranges()
+        if book.sections
+        else make_file_line_ranges(markers, len(book.phrase_groups))
+    )
+
+    if len(book_sections) != len(section_ranges):
+        return sections
+
+    for section, (section_start, section_end) in zip(book_sections, section_ranges):
+        start_index = phrase_to_text_segment_start_indices[section_start]
+        if section_end < len(phrase_to_text_segment_start_indices):
+            end_index = phrase_to_text_segment_start_indices[section_end]
+        else:
+            end_index = text_segment_count
+
+        sections.append(AppMetadataSection(
+            title=section.title,
+            start_index=start_index,
+            end_index=end_index,
+        ))
+
+    return sections
