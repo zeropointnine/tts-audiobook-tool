@@ -362,6 +362,19 @@ def ellipsize(s: str, length: int, from_start:bool = False) -> str:
             s = s[:length - 3].rstrip() + "..."
     return s
 
+def ellipsize_middle(s: str, length: int) -> str:
+    """Ellipsizes the middle, retaining the beginning and end of the string."""
+    if len(s) <= length:
+        return s
+    if length <= 3:
+        return "." * max(length, 0)
+    width = length - 3
+    a_len = math.ceil(width / 2)
+    b_len = math.floor(width / 2)
+    a = s[:a_len].rstrip()
+    b = s[-b_len:].lstrip() if b_len else ""
+    return f"{a}...{b}"
+
 def get_package_dir() -> str | None:
     # Get the current package's root directory
     if not __package__:

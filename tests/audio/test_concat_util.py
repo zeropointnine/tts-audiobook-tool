@@ -293,6 +293,25 @@ def test_concatenate_applies_rule1_per_section_and_missing_leading_audio() -> No
     assert decisions == [None, None, None]
 
 
+def test_concat_progress_ellipsizes_filename_and_shows_eta(capsys) -> None:
+    # The progress line keeps both filename ends and estimates the remaining segments.
+    sound = Sound(np.zeros(48000, dtype=np.float32), 48000)  # 1.0s
+    long_stem = "a" * 40 + "MIDDLE" + "z" * 40
+    phrases_and_paths = [
+        (Phrase("One", Reason.SENTENCE), f"{long_stem}.flac"),
+        (Phrase("Two", Reason.SENTENCE), "short.flac"),
+    ]
+
+    # A 12-second estimate rounds to 10 seconds; the final ETA is zero.
+    with patch("tts_audiobook_tool.concat_util.time.monotonic", side_effect=[100.0, 112.0, 124.0]):
+        concatenate(phrases_and_paths, render=sound, print_progress=True)
+
+    output = capsys.readouterr().out
+    assert "a" * 31 + "..." + "z" * 31 in output
+    assert "(eta 10s)" in output
+    assert "(eta 0s)" in output
+
+
 class TestMakeStemMissingCount:
     """
     Regression tests: out-of-range phrase groups must NOT be counted as

@@ -814,6 +814,11 @@ body {
 .navigationItemNone {
     padding-top:12px;
 }
+/* Match the horizontal inset of bookmark rows in the desktop sidebar. */
+#desktopBookmarksList .navigationItemNone {
+    padding-left: 18px;
+    padding-right: 18px;
+}
 
 /* ------------------- */
 /* Desktop alternate sidebar layout */

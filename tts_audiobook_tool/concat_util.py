@@ -661,6 +661,9 @@ class ConcatUtil:
         )
 
         duration_sum = 0.0
+        progress_started_at = time.monotonic() if print_progress else 0.0
+        num_segments_total = sum(1 for _, path in phrases_and_paths if path)
+        num_segments_done = 0
         # Pre-allocate so durations stays aligned with phrases_and_paths indices
         # even though each segment is flushed one iteration late (the look-ahead
         # buffer holds a segment until the next one is rendered).
@@ -719,7 +722,7 @@ class ConcatUtil:
             segment's rendered sound (without pause), or None for the final
             segment (no compensation applied).
             """
-            nonlocal duration_sum, noise_bed
+            nonlocal duration_sum, noise_bed, num_segments_done
             assert pending is not None
             sound, phrase, idx, path = pending
             narration_end = len(sound.data)
@@ -789,7 +792,13 @@ class ConcatUtil:
             writer.write(sound.data)
 
             if print_progress:
-                s = f"{time_stamp(duration_sum, with_tenth=False)} {Path(path).stem[:80]} ... "
+                num_segments_done += 1
+                elapsed = time.monotonic() - progress_started_at
+                eta = elapsed / num_segments_done * (num_segments_total - num_segments_done)
+                eta = int(round(eta / 5)) * 5
+                filename = ellipsize_middle(Path(path).stem, 65)
+                s = f"{time_stamp(duration_sum, with_tenth=False)} {filename} ... "
+                s += f"{COL_DIM}(eta {duration_string(eta)}){COL_DEFAULT}"
                 print("\x1b[1G" + s, end="\033[K", flush=True)
 
         try:
