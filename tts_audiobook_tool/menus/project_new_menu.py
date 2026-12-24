@@ -153,12 +153,20 @@ class ProjectNewMenu:
         Asks user for directory and creates new project.
         Returns True on success.
         """
+        old_project = state.project
+        preserve_text = False
+        if migrate_current_settings and old_project.dir_path and old_project.phrase_groups:
+            preserve_text = ask.ask_confirm(
+                f"Press {make_hotkey_string('Y')} to also preserve book text from {old_project.dir_path}: ",
+                echo_yes=True,
+            )
+
         console_message = "Enter the path to an empty directory:"
         if migrate_current_settings:
             console_message = (
                 "This will create a new project directory, copying over the\n"
-                " current project's settings including voice-clone data, text,\n"
-                " and speaker assignment data.\n\n"
+                " current project's settings including voice-clone data and\n"
+                " speaker assignment data.\n\n"
                 + console_message
             )
         ui_title = "Select empty directory"
@@ -174,8 +182,6 @@ class ProjectNewMenu:
             return False
         state.prefs.remember_picker_directory("last_project_dir", Path(dir).parent)
 
-        old_project = state.project
-
         err = state.make_and_set_new_project(dir)
         if err:
             ask.ask_error(err)
@@ -183,7 +189,16 @@ class ProjectNewMenu:
 
         if migrate_current_settings and old_project.dir_path:
             ProjectTransferUtil.apply_project_settings(state.project, old_project)
+            if not preserve_text:
+                # The new project gets no text, so clear the text-indexed
+                # state copied with the settings; otherwise save() would
+                # persist markers and ranges pointing into the old book.
+                state.project.markers = set()
+                state.project.generate_range_string = ""
+                state.project.realtime_line_range = None
             text_file_names, voice_file_names = ProjectTransferUtil.collect_supporting_project_file_names(old_project)
+            if not preserve_text:
+                text_file_names = []
             optional_file_names = set(ProjectTransferUtil.OPTIONAL_SUPPORTING_FILE_NAMES)
             if not old_project.phrase_groups:
                 # A project with no text yet has no text file to miss.

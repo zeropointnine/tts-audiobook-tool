@@ -25,6 +25,9 @@ from tts_audiobook_tool.constants import (
     PROJECT_JSON_FILE_NAME,
     PROJECT_SOUND_SEGMENTS_SUBDIR,
     PROJECT_SPEC_VERSION,
+    PROJECT_TEXT_EPUB_FILE_NAME,
+    PROJECT_TEXT_FILE_NAME,
+    PROJECT_TEXT_RAW_FILE_NAME,
     PROJECT_VOICE_SUBDIR,
 )
 from tts_audiobook_tool.menus.project_new_menu import ProjectNewMenu
@@ -60,6 +63,16 @@ def _stub_prompt(monkeypatch, path: str) -> None:
 
 def _stub_abr_prompt(monkeypatch, path: str) -> None:
     monkeypatch.setattr(ProjectNewMenu, "ask_abr_file_path", staticmethod(lambda *_args, **_kwargs: path))
+
+
+def _stub_preserve_text_prompt(monkeypatch, answer: bool, prompts: list[str] | None = None) -> None:
+    """Stubs the "preserve book text from the current project?" confirmation."""
+    def confirm(message: str = "", *, echo_yes: bool = False) -> bool:
+        if prompts is not None:
+            prompts.append(message)
+        return answer
+
+    monkeypatch.setattr(ask, "ask_confirm", confirm)
 
 
 def _collect_exits(monkeypatch) -> tuple[list[str], list[int]]:
@@ -364,6 +377,7 @@ def test_new_project_from_current_project_copies_its_images(monkeypatch, tmp_pat
         state.set_existing_project(str(source_dir))
     dest_dir = tmp_path / "dest"
     _stub_prompt(monkeypatch, str(dest_dir))
+    _stub_preserve_text_prompt(monkeypatch, True)
     errors, _ = _collect_exits(monkeypatch)
 
     with _quiet_project_setter():
@@ -373,6 +387,103 @@ def test_new_project_from_current_project_copies_its_images(monkeypatch, tmp_pat
     assert state.project.dir_path == str(dest_dir)
     assert state.project.phrase_groups[0].images_before == ["img-0001.jpg"]
     _assert_images_transferred(source_dir, dest_dir, capsys.readouterr().out)
+
+
+def test_new_project_from_current_project_preserves_text_when_confirmed(monkeypatch, tmp_path):
+    # Answering Y to the preserve prompt carries the segmented book over.
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    _make_source_project_with_images(source_dir)
+    state = _make_state()
+    with _quiet_project_setter():
+        state.set_existing_project(str(source_dir))
+    dest_dir = tmp_path / "dest"
+    _stub_prompt(monkeypatch, str(dest_dir))
+    _stub_preserve_text_prompt(monkeypatch, True)
+    errors, _ = _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project(state, migrate_current_settings=True) is True
+
+    assert not errors
+    assert (dest_dir / PROJECT_TEXT_FILE_NAME).exists()
+    assert len(state.project.phrase_groups) == 2
+
+
+def test_new_project_from_current_project_skips_text_when_declined(monkeypatch, tmp_path, capsys):
+    # Answering anything but Y clones settings/voices only: no text files, no
+    # images from the text, and no text-indexed markers/ranges in the saved
+    # project (they would otherwise point into the old book).
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    _make_source_project_with_images(source_dir)
+    state = _make_state()
+    with _quiet_project_setter():
+        state.set_existing_project(str(source_dir))
+    state.project.markers = {1}
+    state.project.generate_range_string = "1-2"
+    state.project.realtime_line_range = (0, 1)
+    prompts: list[str] = []
+    _stub_preserve_text_prompt(monkeypatch, False, prompts)
+    dest_dir = tmp_path / "dest"
+    _stub_prompt(monkeypatch, str(dest_dir))
+    errors, _ = _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project(state, migrate_current_settings=True) is True
+
+    assert not errors
+    assert len(prompts) == 1
+    assert "also preserve book text" in prompts[0]
+    assert str(source_dir) in prompts[0]
+    assert state.project.phrase_groups == []
+    assert state.project.markers == set()
+    assert state.project.generate_range_string == ""
+    assert state.project.realtime_line_range is None
+    assert json.loads((dest_dir / PROJECT_JSON_FILE_NAME).read_text(encoding="utf-8"))["markers"] == []
+    assert not (dest_dir / PROJECT_TEXT_FILE_NAME).exists()
+    assert not (dest_dir / PROJECT_TEXT_RAW_FILE_NAME).exists()
+    assert not (dest_dir / PROJECT_TEXT_EPUB_FILE_NAME).exists()
+    assert not (dest_dir / PROJECT_IMAGES_SUBDIR).exists()
+    assert "Import the book text" not in capsys.readouterr().out
+
+
+def test_new_project_from_current_project_does_not_prompt_without_text(monkeypatch, tmp_path):
+    # A current project with no text gets no preserve prompt at all.
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    state = _make_state()
+    with _quiet_project_setter():
+        state.set_existing_project(str(source_dir))
+    monkeypatch.setattr(
+        ask, "ask_confirm",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not prompt")),
+    )
+    _stub_prompt(monkeypatch, str(tmp_path / "dest"))
+    _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project(state, migrate_current_settings=True) is True
+
+
+def test_plain_new_project_does_not_prompt_about_preserving_text(monkeypatch, tmp_path):
+    # Only the "using current project's settings" variant asks; a plain new
+    # project never prompts about text.
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    _make_source_project_with_images(source_dir)
+    state = _make_state()
+    with _quiet_project_setter():
+        state.set_existing_project(str(source_dir))
+    monkeypatch.setattr(
+        ask, "ask_confirm",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not prompt")),
+    )
+    _stub_prompt(monkeypatch, str(tmp_path / "dest"))
+    _collect_exits(monkeypatch)
+
+    with _quiet_project_setter():
+        assert ProjectNewMenu.make_new_project(state) is True
 
 
 def test_abr_import_copies_the_images_its_text_refers_to(monkeypatch, tmp_path, capsys):
