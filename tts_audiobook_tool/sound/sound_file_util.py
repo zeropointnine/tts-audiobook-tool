@@ -116,14 +116,22 @@ class SoundFileUtil:
             source_file_path: str,
             dest_file_path: str,
             bitrate: str=AAC_BITRATE_DEFAULT,
+            cancel_check=None,
+            on_progress=None,
     ) -> str:
         """
         Re-encodes the default audio track (the one enhance transcription uses)
         to AAC at `dest_file_path`, keeping container tags and chapters.
+        `cancel_check`, when given, is polled per decoded packet; returning
+        True aborts the encode (reported as "Interrupted"). `on_progress`,
+        when given, is called with (seconds written, total seconds or None).
         Returns error string on fail.
         """
         try:
-            transcode_to_aac(source_file_path, dest_file_path, bitrate)
+            transcode_to_aac(
+                source_file_path, dest_file_path, bitrate,
+                cancel_check=cancel_check, on_progress=on_progress,
+            )
         except Exception as e:
             return describe_error(e)
         return ""

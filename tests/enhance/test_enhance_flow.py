@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -581,7 +582,7 @@ def test_staged_output_copies_m4a_without_reencoding(tmp_path: Path, monkeypatch
     transcode.assert_not_called()
 
 
-def test_staged_output_transcodes_mp3_with_bitrate_and_strips_via_helper(tmp_path: Path, monkeypatch) -> None:
+def test_staged_output_transcodes_mp3_with_bitrate_and_strips_via_helper(tmp_path: Path, monkeypatch, capsys) -> None:
     source = tmp_path / "book.mp3"
     source.write_bytes(b"source")
     artifacts = EnhanceArtifacts.from_audio_path(source)
@@ -589,9 +590,12 @@ def test_staged_output_transcodes_mp3_with_bitrate_and_strips_via_helper(tmp_pat
     state = make_state(source)
     calls: list[tuple[str, str, str]] = []
 
-    def transcode(src, dest, bitrate):
+    def transcode(src, dest, bitrate, cancel_check=None, on_progress=None):
         calls.append((src, dest, bitrate))
         Path(dest).write_bytes(b"aac")
+        if on_progress is not None:
+            on_progress(1.5, 3.0)
+            on_progress(3.0, 3.0)
         return ""
 
     monkeypatch.setattr(enhance_flow.SoundFileUtil, "transcode_to_aac_at", transcode)
@@ -602,6 +606,151 @@ def test_staged_output_transcodes_mp3_with_bitrate_and_strips_via_helper(tmp_pat
     assert destination.read_bytes() == b"aac"
     assert calls[0][0] == str(source)
     assert calls[0][2] == state.prefs.aac_bitrate
+    # The encode progress line and the phase labels are user-visible feedback
+    output = enhance_flow.text_util.strip_ansi_codes(capsys.readouterr().out)
+    assert "Encoding" in output
+    assert "100%" in output
+    assert "Adding metadata..." in output
+    assert "Verifying metadata..." in output
+
+
+def test_staged_output_terminates_progress_line_when_transcode_fails(tmp_path: Path, monkeypatch, capsys) -> None:
+    # The in-place progress line must be newline-terminated even on failure,
+    # or the error feedback would garble onto it
+    source = tmp_path / "book.mp3"
+    source.write_bytes(b"source")
+    artifacts = EnhanceArtifacts.from_audio_path(source)
+    destination = artifacts.epub_output_path
+
+    def transcode(src, dest, bitrate, cancel_check=None, on_progress=None):
+        if on_progress is not None:
+            on_progress(1.0, 3.0)
+        return "encode failed"
+
+    monkeypatch.setattr(enhance_flow.SoundFileUtil, "transcode_to_aac_at", transcode)
+
+    assert enhance_flow._write_staged_output(make_state(source), artifacts, destination, metadata()) == "encode failed"
+    raw = capsys.readouterr().out
+    assert "Encoding" in enhance_flow.text_util.strip_ansi_codes(raw)
+    assert raw.endswith("\n")
+
+
+def test_encode_progress_caps_percent_and_omits_eta_when_done_exceeds_total(monkeypatch, capsys) -> None:
+    # Decoded audio can overshoot the container's nominal duration; the
+    # readout must cap at 100% and must not show a negative ETA
+    clock = [1000.0]
+    monkeypatch.setattr(enhance_flow, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    show_progress, _finish, _escape_requested = enhance_flow._make_encode_progress()
+    clock[0] += 20.0  # past the ETA gate
+    show_progress(10.0, 3.0)
+    output = enhance_flow.text_util.strip_ansi_codes(capsys.readouterr().out)
+    assert "(100%)" in output
+    assert "eta:" not in output
+
+
+def _install_fake_stdin(monkeypatch, byte_stream: list[bytes], *, tty: bool = True):
+    """A stdin whose scripted bytes become readable one at a time, so the
+    ESC poll sees exactly the keypresses under test."""
+    stdin = SimpleNamespace(
+        queue=list(byte_stream),
+        isatty=lambda: tty,
+        fileno=lambda: 0,
+    )
+    monkeypatch.setattr(enhance_flow.sys, "stdin", stdin)
+
+    class FakeSelect:
+        @staticmethod
+        def select(rlist, wlist, elist, timeout=None):
+            return ([stdin] if stdin.queue else [], [], [])
+
+    monkeypatch.setattr(enhance_flow, "select", FakeSelect)
+    monkeypatch.setattr("os.read", lambda _fd, n: stdin.queue.pop(0)[:n] if stdin.queue else b"")
+    return stdin
+
+
+@pytest.mark.parametrize("byte_stream,expected", [
+    ([], False),                        # no keypress waiting
+    ([b"\x1b"], True),                  # lone ESC
+    ([b"\x1b", b"[", b"A"], False),    # arrow key: ESC is the head of a sequence
+    ([b"x"], False),                    # stray keystroke, discarded
+])
+def test_poll_escape_key_posix(monkeypatch, byte_stream, expected) -> None:
+    monkeypatch.setattr(enhance_flow.sys, "platform", "posix")
+    stdin = _install_fake_stdin(monkeypatch, byte_stream)
+    assert enhance_flow._poll_escape_key() is expected
+    if byte_stream and byte_stream[0] == b"\x1b" and len(byte_stream) > 1:
+        assert stdin.queue == []  # the whole sequence is consumed
+
+
+def test_poll_escape_key_posix_stray_key_then_esc(monkeypatch) -> None:
+    monkeypatch.setattr(enhance_flow.sys, "platform", "posix")
+    _install_fake_stdin(monkeypatch, [b"x", b"\x1b"])
+    assert enhance_flow._poll_escape_key() is False
+    assert enhance_flow._poll_escape_key() is True
+
+
+def test_poll_escape_key_posix_non_tty_is_ignored(monkeypatch) -> None:
+    monkeypatch.setattr(enhance_flow.sys, "platform", "posix")
+    stdin = _install_fake_stdin(monkeypatch, [b"\x1b"], tty=False)
+    assert enhance_flow._poll_escape_key() is False
+    assert stdin.queue == [b"\x1b"]  # untouched
+
+
+def test_poll_escape_key_windows(monkeypatch) -> None:
+    monkeypatch.setattr(enhance_flow.sys, "platform", "win32")
+    queue = ["\x1b"]
+    fake_msvcrt = SimpleNamespace(
+        kbhit=lambda: bool(queue),
+        getwch=lambda: queue.pop(0),
+    )
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+    assert enhance_flow._poll_escape_key() is True
+    queue.append("\x00")  # special-key prefix, eg an arrow key
+    assert enhance_flow._poll_escape_key() is False
+    assert enhance_flow._poll_escape_key() is False  # nothing waiting
+
+
+def test_staged_output_esc_interrupt_preserves_existing_output(tmp_path: Path, monkeypatch) -> None:
+    # A lone ESC seen by the progress callback must trip the cancel check,
+    # abort the encode, and leave any existing output untouched
+    source = tmp_path / "book.mp3"
+    source.write_bytes(b"source")
+    artifacts = EnhanceArtifacts.from_audio_path(source)
+    destination = artifacts.epub_output_path
+    destination.write_bytes(b"known-good")
+    monkeypatch.setattr(enhance_flow.sys, "platform", "posix")
+    _install_fake_stdin(monkeypatch, [b"\x1b"])
+
+    def transcode(src, dest, bitrate, cancel_check=None, on_progress=None):
+        Path(dest).write_bytes(b"partial")
+        if on_progress is not None:
+            on_progress(1.0, 3.0)
+        assert cancel_check is not None and cancel_check()
+        return "Interrupted"
+
+    monkeypatch.setattr(enhance_flow.SoundFileUtil, "transcode_to_aac_at", transcode)
+
+    assert enhance_flow._write_staged_output(make_state(source), artifacts, destination, metadata()) == "Interrupted"
+    assert destination.read_bytes() == b"known-good"
+    assert list(tmp_path.glob(".book.abr.*.m4b")) == []
+    assert not enhance_flow.Interrupts().did_interrupt  # cleared after the encode
+
+
+def test_create_output_reports_interruption_as_feedback(tmp_path: Path, monkeypatch) -> None:
+    state, artifacts = prepare(tmp_path, "plain_text")
+    assert save_timed_phrases(artifacts, [TimedPhrase("Hello.", 0.0, 0.5)]) == ""
+    monkeypatch.setattr(enhance_flow, "_validate_audio", lambda _path: "")
+    monkeypatch.setattr(enhance_flow, "_write_staged_output", lambda *_args: "Interrupted")
+    silence_ui(monkeypatch)
+    feedback: list[str] = []
+    errors: list[str] = []
+    monkeypatch.setattr(enhance_flow, "print_feedback", lambda message, **_kwargs: feedback.append(message))
+    monkeypatch.setattr(enhance_flow.ask, "ask_error", lambda message: errors.append(message))
+
+    enhance_flow.create_output(state)
+
+    assert feedback == ["Interrupted"]
+    assert errors == []
 
 
 def test_failed_staging_preserves_existing_output(tmp_path: Path, monkeypatch) -> None:
@@ -614,7 +763,7 @@ def test_failed_staging_preserves_existing_output(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(
         enhance_flow.SoundFileUtil,
         "transcode_to_aac_at",
-        lambda *_args: "ffmpeg failed",
+        lambda *_args, **_kwargs: "ffmpeg failed",
     )
 
     assert "ffmpeg failed" in enhance_flow._write_staged_output(state, artifacts, destination, metadata())

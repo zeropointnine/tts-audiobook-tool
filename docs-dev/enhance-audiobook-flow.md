@@ -77,8 +77,14 @@ soundfile; see [audio I/O](<audio-io.md>)), never an FFmpeg executable:
   `SoundFileUtil.load_range`, which seeks instead of decoding from the start.
 - **Create** copies M4A/M4B sources and adds the ABR tag; other formats are
   re-encoded to AAC (`SoundFileUtil.transcode_to_aac_at` → `transcode_to_aac`),
-  keeping container tags and chapters. Every decoder is closed before the
-  staged file replaces the destination.
+  keeping container tags and chapters. The re-encode reports in-place
+  progress (encoded/total, percent, elapsed, ETA when known) via an
+  `on_progress` callback, followed by "Adding metadata…" and
+  "Verifying metadata…" phase labels, and can be cancelled with ESC (polled
+  from the progress callback under a temporary cbreak stdin mode) or Ctrl-C
+  (`Interrupts`); cancellation discards the staged file and leaves any
+  existing output untouched. Every decoder is closed before the staged file
+  replaces the destination.
 
 ## Forced alignment
 

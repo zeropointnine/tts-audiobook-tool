@@ -4,15 +4,21 @@ from tts_audiobook_tool.app_types import FileDialogType, Hint
 
 """Business operations for the resumable enhance-audiobook submenu."""
 
+from collections.abc import Callable
+import contextlib
 import os
 from pathlib import Path
+import select
+import sys
 import tempfile
+import time
 
 from tts_audiobook_tool import ask, text_util
 from tts_audiobook_tool.app_support import app_hint_util, hints, path_norm
+from tts_audiobook_tool.app_support.interrupts import Interrupts
 from tts_audiobook_tool.app_support.system_sleep import prevent_system_sleep
 from tts_audiobook_tool.app_types.app_metadata import AppMetadata, AppMetadataTextSegment
-from tts_audiobook_tool.constants import ABR_VERSION, ALL_FILES_LABEL, COL_ACCENT, COL_DEFAULT, COL_DIM_ITALICS
+from tts_audiobook_tool.constants import ABR_VERSION, ALL_FILES_LABEL, COL_ACCENT, COL_DEFAULT, COL_DIM, COL_DIM_ITALICS
 from tts_audiobook_tool.constants_hints import HINT_ENHANCE_ORPHANS, HINT_STT_ENHANCE, HINT_STT_ENHANCE_CACHED
 from tts_audiobook_tool.enhance import enhance_alignment, enhance_text
 from tts_audiobook_tool.enhance.enhance_artifacts import (
@@ -35,8 +41,15 @@ from tts_audiobook_tool.state import State
 from tts_audiobook_tool.textual.content_textual_app import ContentAppCompleted, run_content_textual_app
 from tts_audiobook_tool.textual.fspicker import Filters, PickerScreen, PickSpec
 from tts_audiobook_tool.textual.picker_app import run_picker
+from tts_audiobook_tool.system_support.ansi import Ansi
 from tts_audiobook_tool.textual.sound_picker_screen import SoundPickerScreen
-from tts_audiobook_tool.util import make_error_string, print_accent_separator, print_feedback, printt
+from tts_audiobook_tool.util import (
+    duration_string,
+    make_error_string,
+    print_accent_separator,
+    print_feedback,
+    printt,
+)
 
 
 SUPPORTED_AUDIO_SUFFIXES = {".mp3", ".flac", ".mp4", ".m4a", ".m4b"}
@@ -395,6 +408,160 @@ def _make_staging_path(destination: Path) -> Path:
     return path
 
 
+# Minimum wall-clock gap between redraws of the in-place encode progress
+# line; the decoder yields far more blocks per second than a terminal can usefully
+# repaint. The final (100%) report is always drawn, throttling or not.
+_ENCODE_PROGRESS_MIN_INTERVAL = 0.25
+# Show an ETA only once enough of the encode has run for the average rate to
+# be meaningful, mirroring transcription's sample gate.
+_ENCODE_PROGRESS_ETA_MIN_ELAPSED = 10.0
+_ENCODE_PROGRESS_ETA_ROUNDING_SECONDS = 5
+
+
+def _padded_encode_time(seconds: float) -> str:
+    """Left-pads duration_string() output so successive progress readouts stay right-aligned (eg, "  3m5s", " 33m5s")."""
+    s = duration_string(seconds)
+    hours = int(round(seconds) // 3600)
+    width = (len(f"{hours}h") if hours else 0) + len("00m00s")
+    return s.rjust(width)
+
+
+# ESC is a keypress, not a signal, and the console path has no background
+# key listener: poll stdin from the progress callback (invoked per decoded
+# block) with a zero timeout, mirroring ask._read_hotkey_posix's lone-ESC
+# discrimination. The only blocking wait is the short follow-up that tells a
+# lone ESC apart from an arrow-key sequence. POSIX polling needs per-byte
+# reads, so _cbreak_terminal() puts stdin in cbreak mode for the transcode.
+_ESCAPE_FOLLOW_UP_TIMEOUT = 0.05
+_ESCAPE_SEQUENCE_MAX_BYTES = 8
+
+
+@contextlib.contextmanager
+def _cbreak_terminal():
+    """Per-byte stdin reads (no canonical-mode line buffering, no echo) for
+    the duration of the transcode, restoring the previous mode afterwards.
+
+    Unlike tty.setcbreak, ISIG is kept so Ctrl-C still raises SIGINT for the
+    Interrupts handler. Windows needs no mode change (kbhit/getwch), and a
+    non-TTY stdin (tests, pipes) is left alone.
+    """
+    if sys.platform == "win32" or not sys.stdin.isatty():
+        yield
+        return
+    import termios
+
+    fd = sys.stdin.fileno()
+    try:
+        old_settings = termios.tcgetattr(fd)
+    except Exception:
+        yield
+        return
+    new_settings = list(old_settings)
+    new_settings[3] &= ~(termios.ICANON | termios.ECHO | termios.IEXTEN)
+    new_settings[6][termios.VMIN] = 1
+    new_settings[6][termios.VTIME] = 0
+    termios.tcsetattr(fd, termios.TCSANOW, new_settings)
+    try:
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, old_settings)
+
+
+def _poll_escape_key() -> bool:
+    """Consume one pending keypress if any; True only for a lone ESC.
+
+    Polling must never break the encode, so any failure (non-TTY stdin,
+    closed pipe, platform quirk) reads as "no key".
+    """
+    try:
+        if sys.platform == "win32":
+            return _poll_escape_key_windows()
+        return _poll_escape_key_posix()
+    except Exception:
+        return False
+
+
+def _poll_escape_key_posix() -> bool:
+    if not sys.stdin.isatty():
+        return False
+    fd = sys.stdin.fileno()
+    if not select.select([sys.stdin], [], [], 0)[0]:
+        return False
+    first = os.read(fd, 1)
+    if first != b"\x1b":
+        return False  # stray keystroke: discard it
+    if not select.select([sys.stdin], [], [], _ESCAPE_FOLLOW_UP_TIMEOUT)[0]:
+        return True
+    # A longer sequence (eg, an arrow key): consume its remaining bytes so
+    # they do not linger in the input buffer for the next prompt
+    for _ in range(_ESCAPE_SEQUENCE_MAX_BYTES - 1):
+        if not select.select([sys.stdin], [], [], 0)[0]:
+            break
+        if not os.read(fd, 1):
+            break
+    return False
+
+
+def _poll_escape_key_windows() -> bool:
+    import msvcrt
+
+    if not msvcrt.kbhit():  # type: ignore
+        return False
+    # Arrow keys and other special keys arrive as \x00/\xe0 prefixes, so a
+    # bare \x1b is a lone ESC (mirrors ask._read_hotkey_windows)
+    return msvcrt.getwch() == "\x1b"  # type: ignore
+
+
+def _make_encode_progress() -> tuple[
+    Callable[[float, float | None], None], Callable[[], None], Callable[[], bool]
+]:
+    """Returns (on_progress, finish, escape_requested) for the encode.
+
+    `on_progress(done_seconds, total_seconds_or_None)` redraws the progress
+    line in place and polls stdin for ESC; `finish()` terminates the line
+    with a newline and must be called unconditionally after the transcode,
+    success or failure; `escape_requested()` reports whether a lone ESC was
+    seen, for use as part of the encode's cancel check.
+    """
+    started_at = time.monotonic()
+    last_print_at = 0.0
+    finished = False
+    escape_seen = False
+
+    def show_progress(done_seconds: float, total_seconds: float | None) -> None:
+        nonlocal last_print_at, escape_seen
+        if not escape_seen and _poll_escape_key():
+            escape_seen = True
+        now = time.monotonic()
+        at_total = total_seconds is not None and done_seconds >= total_seconds
+        if now - last_print_at < _ENCODE_PROGRESS_MIN_INTERVAL and not at_total:
+            return
+        last_print_at = now
+        elapsed = now - started_at
+        line = f"{Ansi.LINE_HOME}{COL_DIM_ITALICS}Encoding {_padded_encode_time(done_seconds)}"
+        if total_seconds:
+            line += f" / {duration_string(total_seconds)}"
+            line += f" ({min(done_seconds / total_seconds, 1.0):.0%})"
+            if elapsed >= _ENCODE_PROGRESS_ETA_MIN_ELAPSED and 0 < done_seconds < total_seconds:
+                eta = elapsed / done_seconds * (total_seconds - done_seconds)
+                eta = int(round(eta / _ENCODE_PROGRESS_ETA_ROUNDING_SECONDS)) * _ENCODE_PROGRESS_ETA_ROUNDING_SECONDS
+                line += f" {COL_DIM}(eta: {duration_string(max(eta, 0))}){COL_DEFAULT}"
+        else:
+            line += f" {COL_DIM}(elapsed: {duration_string(elapsed)}){COL_DEFAULT}"
+        print(f"{line}{Ansi.RESET}{Ansi.ERASE_REST_OF_LINE}", end="", flush=True)
+
+    def finish() -> None:
+        nonlocal finished
+        if not finished:
+            finished = True
+            print()
+
+    def escape_requested() -> bool:
+        return escape_seen
+
+    return show_progress, finish, escape_requested
+
+
 def _write_staged_output(
     state: State,
     artifacts: EnhanceArtifacts,
@@ -406,21 +573,33 @@ def _write_staged_output(
         staging = _make_staging_path(destination)
         source_suffix = artifacts.audio_path.suffix.lower()
         if source_suffix in COPY_AUDIO_SUFFIXES:
+            printt("Adding metadata...")
             error = AppMetadata.save_to_mp4(
                 metadata,
                 str(artifacts.audio_path),
                 str(staging),
             )
         else:
-            error = SoundFileUtil.transcode_to_aac_at(
-                str(artifacts.audio_path),
-                str(staging),
-                state.prefs.aac_bitrate,
-            )
+            show_progress, finish_progress, escape_requested = _make_encode_progress()
+            with _cbreak_terminal():
+                Interrupts().set("enhancing")
+                try:
+                    error = SoundFileUtil.transcode_to_aac_at(
+                        str(artifacts.audio_path),
+                        str(staging),
+                        state.prefs.aac_bitrate,
+                        cancel_check=lambda: escape_requested() or Interrupts().did_interrupt,
+                        on_progress=show_progress,
+                    )
+                finally:
+                    finish_progress()
+                    Interrupts().clear()
             if not error:
+                printt("Adding metadata...")
                 error = AppMetadata.save_to_mp4(metadata, str(staging))
         if error:
             return error
+        printt("Verifying metadata...")
         try:
             readback = AppMetadata.load_from_file(str(staging))
         except Exception as exception:
@@ -491,9 +670,17 @@ def create_output(state: State, overwrite: bool = False) -> None:
         ),
         type="conversion",
     )
-    saving_line = "Creating audio file with added custom metadata"
+    saving_line = (
+        "Creating audio file with added custom metadata "
+        f"{COL_DIM_ITALICS}(ESC to cancel){COL_DEFAULT}"
+    )
     print_accent_separator(saving_line)
     output_error = _write_staged_output(state, artifacts, destination, metadata)
+    if output_error == "Interrupted":
+        # A user cancellation (ESC or Ctrl-C) is reported by the transcode
+        # path as exactly "Interrupted"; show it as feedback, not an error
+        print_feedback("Interrupted")
+        return
     if output_error:
         ask.ask_error(output_error)
         return
