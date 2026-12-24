@@ -39,9 +39,11 @@ from tts_audiobook_tool.textual.multi_select_dialog import (
     CUT_POINTS,
     DIALOG_LINES,
     MANUAL_ENTRY,
+    VOICE_SELECTION,
     MultiSelectDialog,
     MultiSelectResult,
 )
+from tts_audiobook_tool.textual.voice_selection_dialog import VoiceSelectionDialog
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
 from tts_audiobook_tool.project_support.segment_staging_util import (
     accept_staged_segment,
@@ -757,9 +759,25 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
             if phrase_group.voice_index == voice_index
         }
 
+    def voice_line_counts(self) -> tuple[list[int], list[int] | None]:
+        """Per-voice line counts, plus visible-only counts while filtered."""
+        voice_phrase_indices = [
+            self.voice_phrase_indices(voice_index)
+            for voice_index in range(self.voice_sample_count)
+        ]
+        visible_voice_line_counts: list[int] | None = None
+        if self.filter_type != FilterType.ALL:
+            visible_phrase_indices = set(self.visible_content_line_indices())
+            visible_voice_line_counts = [
+                len(indices & visible_phrase_indices)
+                for indices in voice_phrase_indices
+            ]
+        return [len(indices) for indices in voice_phrase_indices], visible_voice_line_counts
+
     def action_show_multi_select(self) -> None:
-        """Show the multi-select dialog: select by voice, all dialog lines
-        (only with dialog detection), cut-point ranges, or manual entry.
+        """Show the multi-select dialog: "Select by voice" (opening the
+        voice-selection subdialog), all dialog lines (only with dialog
+        detection), cut-point ranges, or manual entry.
 
         Choices select only visible lines; while a filter is active, each item
         shows its visible count alongside its total.
@@ -771,37 +789,27 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
             or self.manual_selection_line_count() <= 0
         ):
             return
-        voice_phrase_indices = [
-            self.voice_phrase_indices(voice_index)
-            for voice_index in range(self.voice_sample_count)
-        ]
+        voice_line_counts, visible_voice_line_counts = self.voice_line_counts()
         dialog_phrase_indices = (
             self.dialog_phrase_indices() if self.has_dialog_detection() else None
         )
-        visible_voice_line_counts: list[int] | None = None
         visible_dialog_line_count: int | None = None
-        if self.filter_type != FilterType.ALL:
-            visible_phrase_indices = set(self.visible_content_line_indices())
-            visible_voice_line_counts = [
-                len(indices & visible_phrase_indices)
-                for indices in voice_phrase_indices
-            ]
-            if dialog_phrase_indices is not None:
-                visible_dialog_line_count = len(
-                    dialog_phrase_indices & visible_phrase_indices
-                )
+        if dialog_phrase_indices is not None and self.filter_type != FilterType.ALL:
+            visible_dialog_line_count = len(
+                dialog_phrase_indices & set(self.visible_content_line_indices())
+            )
         self.push_screen(
             MultiSelectDialog(
-                [len(indices) for indices in voice_phrase_indices],
+                voice_line_counts,
                 self.voice_names,
                 len(dialog_phrase_indices) if dialog_phrase_indices is not None else None,
                 visible_voice_line_counts=visible_voice_line_counts,
                 visible_dialog_line_count=visible_dialog_line_count,
-                voices_subheading="Select lines currently assigned to...",
                 has_split_points=bool(self.project.markers),
                 marker_label=get_section_marker_label(
                     self.project, is_title_case=False, is_singular=True
                 ),
+                collapse_voices=True,
             ),
             self.handle_multi_select,
         )
@@ -815,8 +823,24 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
         ]
 
     def handle_multi_select(self, result: MultiSelectResult) -> None:
-        """Select the chosen voice's or dialog lines, or open manual selection."""
+        """Select the chosen voice's or dialog lines, or open manual selection.
+
+        VOICE_SELECTION opens the voice-selection subdialog; the parent
+        dialog has already dismissed, so choosing a voice there selects
+        directly and closes both dialogs (as with cut points).
+        """
         if result is None:
+            return
+        if result == VOICE_SELECTION:
+            voice_line_counts, visible_voice_line_counts = self.voice_line_counts()
+            self.push_screen(
+                VoiceSelectionDialog(
+                    voice_line_counts,
+                    self.voice_names,
+                    visible_voice_line_counts=visible_voice_line_counts,
+                ),
+                self.handle_voice_selection,
+            )
             return
         if result == CUT_POINTS:
             self.push_screen(
@@ -837,6 +861,11 @@ class GenerateEditor(ContentTextualApp[GenerateEditorResult]):
             self.handle_manual_selection(self.dialog_phrase_indices())
             return
         self.handle_manual_selection(self.voice_phrase_indices(result))
+
+    def handle_voice_selection(self, voice_index: int | None) -> None:
+        """Select the chosen voice's lines from the voice subdialog."""
+        if voice_index is not None:
+            self.handle_manual_selection(self.voice_phrase_indices(voice_index))
 
     def get_filtered_phrase_indices(
         self, filter_type: FilterType | None = None

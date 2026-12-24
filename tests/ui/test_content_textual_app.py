@@ -298,7 +298,6 @@ def test_base_formats_section_list_items_with_shared_style() -> None:
         "line_input",
         "expected_selected_indices",
         "expected_highlighted",
-        "expected_toast",
     ),
     [
         # An existing multi-selection is replaced by the manual choice.
@@ -307,17 +306,15 @@ def test_base_formats_section_list_items_with_shared_style() -> None:
             "1, 3",
             {0, 1},
             0,
-            "Selected 2 lines",
             id="mixed-lines",
         ),
-        pytest.param([2, 0], "1", {1}, 1, "Selected 1 line", id="single-line"),
+        pytest.param([2, 0], "1", {1}, 1, id="single-line"),
         # A later single line after a range becomes the highlight
         pytest.param(
             list(range(10)),
             "2-3, 7",
             {1, 2, 6},
             6,
-            "Selected 3 lines",
             id="range-then-later-single-line",
         ),
         # A range end past the last line is clamped without a warning.
@@ -326,7 +323,6 @@ def test_base_formats_section_list_items_with_shared_style() -> None:
             "1-99",
             {0, 1},
             0,
-            "Selected 2 lines",
             id="range-clamps-past-last-line",
         ),
         # Out-of-range single values and negative ranges are dropped.
@@ -335,7 +331,6 @@ def test_base_formats_section_list_items_with_shared_style() -> None:
             "6-120, 20, 100-120, -20, 2-5",
             set(range(1, 8)),
             7,
-            "Selected 7 lines",
             id="range-clamps-and-drops-out-of-range-values",
         ),
     ],
@@ -345,7 +340,6 @@ def test_base_manual_selection_replaces_selection_and_highlights_highest_line(
     line_input: str,
     expected_selected_indices: set[int],
     expected_highlighted: int,
-    expected_toast: str,
 ) -> None:
     phrase_count = max(phrase_indices) + 1
     project = StubProject(
@@ -369,7 +363,9 @@ def test_base_manual_selection_replaces_selection_and_highlights_highest_line(
             assert app.query_one("#line-list", OptionList).highlighted == (
                 expected_highlighted
             )
-            assert app.toast_status.left == expected_toast
+            # The persistent selection status covers the count, so no toast fires
+            assert app.toast_timer is None
+            assert app.toast_status.left == ""
 
     run(exercise())
 

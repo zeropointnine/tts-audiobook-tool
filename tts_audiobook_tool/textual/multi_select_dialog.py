@@ -18,11 +18,14 @@ DIALOG_LINES: Literal["dialog"] = "dialog"
 # Dialog result requesting the manual line-selection dialog
 MANUAL_ENTRY: Literal["manual"] = "manual"
 CUT_POINTS: Literal["cut_points"] = "cut_points"
+# Dialog result requesting the voice-selection subdialog (collapsed mode only)
+VOICE_SELECTION: Literal["voices"] = "voices"
 
-MultiSelectResult = int | Literal["dialog", "manual", "cut_points"] | None
+MultiSelectResult = int | Literal["dialog", "manual", "cut_points", "voices"] | None
 
 LABEL_DIALOG_LINES = "Any lines tagged as dialog"
 LABEL_MANUAL_ENTRY = "Enter lines manually"
+LABEL_VOICE_SELECTION = "Select by voice"
 
 # Rows the dialog uses around its list: border (2), padding (2), and the
 # title plus its trailing blank line (2)
@@ -44,8 +47,13 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
     disabled option, which the list's keyboard navigation and selection skip
     over.
 
+    With collapse_voices, the per-voice items are replaced by a single
+    "Select by voice" item (all rows in default colour, no number keys,
+    and no blank separator row); choosing it dismisses with
+    VOICE_SELECTION for the host to open the voice-selection subdialog.
+
     Dismisses with the chosen zero-based voice index, DIALOG_LINES,
-    CUT_POINTS, MANUAL_ENTRY, or None when cancelled.
+    CUT_POINTS, VOICE_SELECTION, MANUAL_ENTRY, or None when cancelled.
     """
 
     AUTO_FOCUS = "#multi-select-list"
@@ -118,6 +126,7 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         voices_subheading: str = "",
         has_split_points: bool = False,
         marker_label: str = "section marker",
+        collapse_voices: bool = False,
     ) -> None:
         """dialog_line_count of None omits the dialog-lines item (eg when the
         text was segmented without dialog detection).
@@ -126,13 +135,18 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         each item then shows "(visible/total lines)" instead of "(total lines)".
 
         voices_subheading is shown above the voice items. It applies only
-        when there are voice items.
+        when there are voice items, and not in collapsed mode.
+
+        collapse_voices replaces the per-voice items with a single
+        "Select by voice" item dismissing with VOICE_SELECTION, and disables
+        the number-key bindings (see action_choose_voice).
         """
         super().__init__()
         self.voice_line_counts = list(voice_line_counts)
         self.voice_names = list(voice_names)
         self.dialog_line_count = dialog_line_count
         self.has_split_points = has_split_points
+        self.collapse_voices = collapse_voices
         self.cut_points_label = f"Select lines using {marker_label}s"
         self.visible_voice_line_counts = (
             list(visible_voice_line_counts)
@@ -141,7 +155,9 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         )
         self.visible_dialog_line_count = visible_dialog_line_count
         has_voices = bool(self.voice_line_counts)
-        self.voices_subheading = voices_subheading if has_voices else ""
+        self.voices_subheading = (
+            voices_subheading if has_voices and not collapse_voices else ""
+        )
         # The result of each list option, in display order; None marks the
         # (disabled, never chosen) blank separator row
         self.option_results: list[MultiSelectResult] = []
@@ -193,13 +209,28 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
     def compose(self) -> ComposeResult:
         options: list[Option] = []
         self.option_results = []
-        for voice_index in range(len(self.voice_line_counts)):
-            options.append(Option(self.voice_option_text(voice_index)))
-            self.option_results.append(voice_index)
+        if self.collapse_voices:
+            if self.voice_line_counts:
+                voice_noun = "voice" if len(self.voice_line_counts) == 1 else "voices"
+                options.append(
+                    Option(
+                        Text.from_ansi(
+                            f"{LABEL_VOICE_SELECTION} "
+                            f"{COL_DIM}({len(self.voice_line_counts)} {voice_noun})"
+                        )
+                    )
+                )
+                self.option_results.append(VOICE_SELECTION)
+        else:
+            for voice_index in range(len(self.voice_line_counts)):
+                options.append(Option(self.voice_option_text(voice_index)))
+                self.option_results.append(voice_index)
         if self.dialog_line_count is not None:
             options.append(Option(self.trailing_option_text(DIALOG_LINES)))
             self.option_results.append(DIALOG_LINES)
-        if self.voice_line_counts or self.dialog_line_count is not None:
+        if not self.collapse_voices and (
+            self.voice_line_counts or self.dialog_line_count is not None
+        ):
             options.append(Option("", disabled=True))
             self.option_results.append(None)
         for result in self.trailing_results():
@@ -227,6 +258,12 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
     def trailing_option_text(self, result: MultiSelectResult) -> Text:
         if result == DIALOG_LINES:
             assert self.dialog_line_count is not None
+            if self.collapse_voices:
+                # Collapsed mode has no hotkey gutter or accent colour
+                return Text.from_ansi(
+                    f"{LABEL_DIALOG_LINES} {DIALOG_MARKER}  "
+                    f"{self.line_count_text(self.dialog_line_count, self.visible_dialog_line_count)}"
+                )
             return Text.from_ansi(
                 f"{' ' * VOICE_HOTKEY_LABEL_WIDTH}"
                 f"{COL_ACCENT}{LABEL_DIALOG_LINES} {DIALOG_MARKER}  "
@@ -275,7 +312,9 @@ class MultiSelectDialog(ModalScreen[MultiSelectResult]):
         self.choose(self.query_one("#multi-select-list", OptionList).highlighted)
 
     def action_choose_voice(self, voice_index: int) -> None:
-        if voice_index < len(self.voice_line_counts):
+        # Collapsed mode has no number keys: the voice choice lives in the
+        # subdialog, which is opened by highlighting/selecting its item
+        if not self.collapse_voices and voice_index < len(self.voice_line_counts):
             self.choose(voice_index)
 
     def action_cancel(self) -> None:

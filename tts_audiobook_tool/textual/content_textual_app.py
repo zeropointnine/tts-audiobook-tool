@@ -990,9 +990,6 @@ class ContentTextualApp(App[EditorClosed | EditorResultT], Generic[EditorResultT
             {visible_index for visible_index, _ in matching_rows},
             highest_visible_index,
         )
-        count = len(matching_rows)
-        line_noun = "line" if count == 1 else "lines"
-        self.show_status_toast(left=f"Selected {count} {line_noun}")
 
     def apply_selection(self, selected_indices: set[int], highlighted_index: int) -> None:
         """Replace the selection with rows chosen by an operation (not by

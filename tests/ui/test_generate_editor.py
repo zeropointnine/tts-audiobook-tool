@@ -35,6 +35,7 @@ from tts_audiobook_tool.textual.generate_editor import (
 )
 from tts_audiobook_tool.textual.manual_selection_dialog import ManualSelectionDialog
 from tts_audiobook_tool.textual.multi_select_dialog import MultiSelectDialog
+from tts_audiobook_tool.textual.voice_selection_dialog import VoiceSelectionDialog
 from tts_audiobook_tool.textual.save_changes_dialog import SaveChangesDialog
 from tts_audiobook_tool.textual.segment_info_dialog import SegmentInfoDialog
 from tts_audiobook_tool.textual.textual_shared import NonWrappingOptionList
@@ -1197,11 +1198,10 @@ def multi_select_option_texts(dialog: MultiSelectDialog) -> list[str]:
     ]
 
 
-def test_multi_select_lists_voice_editor_items_with_total_counts() -> None:
-    # Unfiltered, the dialog lists the voice editor's items (voices, dialog
-    # lines, manual entry) with plain total counts. A subheading introduces
-    # the voices, and a blank row (skipped by the cursor) separates the
-    # dialog-lines item from the remaining trailing items.
+def test_multi_select_lists_collapsed_voice_item_with_total_counts() -> None:
+    # Unfiltered, the dialog lists only "Select by voice" (the per-voice
+    # rows live in the subdialog), dialog lines, and manual entry, all in
+    # default colour with plain total counts and no blank separator row.
     app = make_voiced_app()
     assert Text.from_ansi(app.header_lines[2]).plain.endswith("[M] Multi-select dialog")
 
@@ -1210,13 +1210,10 @@ def test_multi_select_lists_voice_editor_items_with_total_counts() -> None:
             await pilot.press("m")
             dialog = app.screen
             assert isinstance(dialog, MultiSelectDialog)
-            subheading = dialog.query_one("#multi-select-subheading", Static)
-            assert str(subheading.render()) == "Select lines currently assigned to..."
+            assert not dialog.query("#multi-select-subheading")
             assert multi_select_option_texts(dialog) == [
-                "[1] Voice 1 Alice (3 lines)",
-                "[2] Voice 2 (1 line)",
-                "    Any lines tagged as dialog 💬  (2 lines)",
-                "",
+                "Select by voice (2 voices)",
+                "Any lines tagged as dialog 💬  (2 lines)",
                 "Enter lines manually",
             ]
             option_list = dialog.query_one("#multi-select-list", OptionList)
@@ -1224,8 +1221,44 @@ def test_multi_select_lists_voice_editor_items_with_total_counts() -> None:
             assert option_list.highlighted == 2
             await pilot.press("up")
             assert option_list.highlighted == 1
-            await pilot.press("up", "1")
-            assert app.selected_indices == {0, 1, 3}
+            await pilot.press("enter")
+            assert app.selected_indices == {1, 2}
+
+    run(exercise())
+
+
+def test_voice_subdialog_selects_voice_without_hotkeys() -> None:
+    # "Select by voice" opens the subdialog, which lists every voice with
+    # its count but no [n] hotkeys: number keys do nothing there or in the
+    # parent; arrow keys plus Enter select the voice and close both dialogs.
+    app = make_voiced_app()
+
+    async def exercise() -> None:
+        async with app.run_test() as pilot:
+            await pilot.press("m")
+            assert isinstance(app.screen, MultiSelectDialog)
+            await pilot.press("1")
+            assert isinstance(app.screen, MultiSelectDialog)
+            await pilot.press("enter")
+            subdialog = app.screen
+            assert isinstance(subdialog, VoiceSelectionDialog)
+            assert subdialog.heading == "Select lines by voice"
+            assert multi_select_option_texts(subdialog) == [
+                "Voice 1 Alice (3 lines)",
+                "Voice 2 (1 line)",
+            ]
+            await pilot.press("1", "2")
+            assert app.screen is subdialog
+            await pilot.press("down", "space")
+            assert len(app.screen_stack) == 1
+            assert app.selected_indices == {2}
+
+            # Escape in the subdialog returns to the editor, selection untouched
+            await pilot.press("m", "enter")
+            assert isinstance(app.screen, VoiceSelectionDialog)
+            await pilot.press("escape")
+            assert len(app.screen_stack) == 1
+            assert app.selected_indices == {2}
 
     run(exercise())
 
@@ -1243,17 +1276,22 @@ def test_multi_select_under_filter_shows_visible_counts_and_selects_visible_line
             dialog = app.screen
             assert isinstance(dialog, MultiSelectDialog)
             assert multi_select_option_texts(dialog) == [
-                "[1] Voice 1 Alice (2/3 lines)",
-                "[2] Voice 2 (0/1 line)",
-                "    Any lines tagged as dialog 💬  (1/2 lines)",
-                "",
+                "Select by voice (2 voices)",
+                "Any lines tagged as dialog 💬  (1/2 lines)",
                 "Enter lines manually",
             ]
-            await pilot.press("1")
+            await pilot.press("enter")
+            subdialog = app.screen
+            assert isinstance(subdialog, VoiceSelectionDialog)
+            assert multi_select_option_texts(subdialog) == [
+                "Voice 1 Alice (2/3 lines)",
+                "Voice 2 (0/1 line)",
+            ]
+            await pilot.press("enter")
             assert len(app.screen_stack) == 1
             assert app.selected_indices == {0, 1}
 
-            await pilot.press("m", "down", "down", "enter")
+            await pilot.press("m", "down", "enter")
             assert app.selected_indices == {0}
 
     run(exercise())
@@ -1287,6 +1325,35 @@ def test_cut_point_selection_under_filter_selects_only_visible_lines(multiple_se
             assert app.selected_content_line_indices() == {1}
 
     run(exercise())
+
+
+def test_collapsed_voice_item_counts_voices_singular_and_plural() -> None:
+    # The collapsed "Select by voice" row shows a dim voice count,
+    # singular only for exactly one voice.
+    from textual.app import App
+
+    async def exercise() -> None:
+        app = App()
+        async with app.run_test() as pilot:
+            app.push_screen(
+                MultiSelectDialog([1], ["Alice"], collapse_voices=True)
+            )
+            await pilot.pause()
+            assert multi_select_option_texts(app.screen) == [
+                "Select by voice (1 voice)",
+                "Enter lines manually",
+            ]
+            await pilot.press("escape")
+            app.push_screen(
+                MultiSelectDialog([1, 2], ["Alice", "Bob"], collapse_voices=True)
+            )
+            await pilot.pause()
+            assert multi_select_option_texts(app.screen) == [
+                "Select by voice (2 voices)",
+                "Enter lines manually",
+            ]
+
+    asyncio.run(exercise())
 
 
 def test_multi_select_labels_only_voices_reachable_by_number_key() -> None:
