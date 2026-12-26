@@ -28,6 +28,7 @@ class Menu {
         this.mainEl = config.mainEl;
 
         this.scrollTopButton = this.mainEl.querySelector("#scrollTopButton");
+        this.marginButton = this.mainEl.querySelector("#marginButton");
         this.textSizeButton = this.mainEl.querySelector("#textSizeButton");
         this.themeButton = this.mainEl.querySelector("#themeButton");
         this.colorsButton = this.mainEl.querySelector("#segmentColorsButton");
@@ -36,7 +37,7 @@ class Menu {
         this.rootAttributer = config.rootAttributer;
         this.storageController = config.storageController;
 
-        const els = [this.scrollTopButton, this.textSizeButton, this.themeButton, this.colorsButton, this.sleepButton];
+        const els = [this.scrollTopButton, this.themeButton, this.marginButton, this.textSizeButton, this.colorsButton, this.sleepButton];
         for (const el of els) {
             if (!el) {
                 throw new Error("Missing html element")
@@ -81,6 +82,7 @@ class Menu {
      * Update menu button state based on current settings
      */
     update() {
+        this.setButtonChildVisible(this.marginButton, this.rootAttributer.get("data-no-margin"));
         this.setButtonChildVisible(this.textSizeButton, this.rootAttributer.get("data-book-text-size"));
         this.setButtonChildVisible(this.themeButton, this.rootAttributer.get("data-theme"));
         this.setButtonChildVisible(this.sleepButton, this.rootAttributer.get("data-sleep"));
@@ -162,6 +164,7 @@ class Menu {
     _initClickListeners() {
         this.mainEl.addEventListener("click", (e) => { e.stopPropagation(); });
         this.scrollTopButton.addEventListener('click', this._onScrollTopClick.bind(this));
+        this.marginButton.addEventListener('click', this._onMarginButtonClick.bind(this));
         this.textSizeButton.addEventListener('click', this._onTextSizeButtonClick.bind(this));
         this.themeButton.addEventListener('click', this._onThemeButtonClick.bind(this));
         this.colorsButton.addEventListener('click', this._onSegmentColorsButtonClick.bind(this));
@@ -177,6 +180,17 @@ class Menu {
         e.stopPropagation();
         this.onHidePanels();
         this.onScrollTop();
+    }
+
+    /**
+     * Handle margin button click
+     * @param {Event} e
+     * @private
+     */
+    _onMarginButtonClick(e) {
+        e.stopPropagation();
+        this.rootAttributer.cycle("data-no-margin", ["true"]);
+        this.update();
     }
 
     /**

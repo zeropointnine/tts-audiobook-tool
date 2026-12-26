@@ -1054,6 +1054,18 @@ body {
     margin-left: auto;
     margin-right: auto;
 }
+@media (min-width: 601px) {
+    /* Full-bleed outer holder and square, shadowless section cards. */
+    :root[data-no-margin="true"] #outerTextHolder {
+        width: 100%;
+        max-width: none;
+        padding: 0;
+    }
+    :root[data-no-margin="true"] #outerTextHolder .textHolder {
+        border-radius: 0;
+        box-shadow: none;
+    }
+}
 @media (max-width: 600px) {
     #outerTextHolder {
         width: 100%;
@@ -1401,6 +1413,23 @@ span.bookmark.highlight::before {
    opacity is equivalent to (and lighter than) mixing the variable. */
 span.bookmark.noAudio::before {
     opacity: 0.5;
+}
+
+/* Full-bleed layouts have no outside gutter. Fit the marker into the
+   section's existing left padding instead of positioning it off-screen. */
+@media (max-width: 600px) {
+    span.bookmark::before {
+        left: 0;
+        width: min(calc(var(--book-text-size) * 1.5), var(--holder-pad-x));
+        height: min(calc(var(--book-text-size) * 1.5), var(--holder-pad-x));
+    }
+}
+@media (min-width: 601px) {
+    :root[data-no-margin="true"] #outerTextHolder span.bookmark::before {
+        left: 0;
+        width: min(calc(var(--book-text-size) * 1.5), var(--holder-pad-x));
+        height: min(calc(var(--book-text-size) * 1.5), var(--holder-pad-x));
+    }
 }
 
 @media (pointer: fine) {
