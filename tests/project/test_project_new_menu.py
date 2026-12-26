@@ -10,6 +10,7 @@ message.
 
 from contextlib import contextmanager
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,6 +36,7 @@ from tts_audiobook_tool.menus import project_new_menu as project_new_menu_module
 from tts_audiobook_tool.project_support.project_text_io_util import ProjectTextIOUtil
 from tts_audiobook_tool.project_support.project_transfer_util import ProjectTransferUtil
 from tts_audiobook_tool.project_support.project_voice_util import ProjectVoiceUtil
+from tts_audiobook_tool.speaker_assign.speaker_assign_file_util import SpeakerAssignFileUtil
 from tts_audiobook_tool.tts_models.tts_model_type import TtsModelType
 from tts_audiobook_tool.prefs import Prefs
 from tts_audiobook_tool.project import Project
@@ -66,7 +68,7 @@ def _stub_abr_prompt(monkeypatch, path: str) -> None:
 
 
 def _stub_preserve_text_prompt(monkeypatch, answer: bool, prompts: list[str] | None = None) -> None:
-    """Stubs the "preserve book text from the current project?" confirmation."""
+    """Stubs the confirmation to preserve book text and assignments."""
     def confirm(message: str = "", *, echo_yes: bool = False) -> bool:
         if prompts is not None:
             prompts.append(message)
@@ -389,11 +391,26 @@ def test_new_project_from_current_project_copies_its_images(monkeypatch, tmp_pat
     _assert_images_transferred(source_dir, dest_dir, capsys.readouterr().out)
 
 
-def test_new_project_from_current_project_preserves_text_when_confirmed(monkeypatch, tmp_path):
-    # Answering Y to the preserve prompt carries the segmented book over.
+def _write_speaker_assignment_files(source_dir: Path) -> list[Path]:
+    project_dir = str(source_dir)
+    paths = [
+        Path(SpeakerAssignFileUtil.roster_path(project_dir)),
+        Path(SpeakerAssignFileUtil.attributions_path(project_dir)),
+        Path(SpeakerAssignFileUtil.voices_path(project_dir)),
+    ]
+    paths[0].parent.mkdir()
+    for path in paths:
+        # The clone treats these artifacts as opaque files.
+        path.write_bytes(b"{}")
+    return [path.relative_to(source_dir) for path in paths]
+
+
+def test_new_project_from_current_project_preserves_text_and_assignments_when_confirmed(monkeypatch, tmp_path):
+    # Answering Y carries the segmented book and its speaker assignments over.
     source_dir = tmp_path / "source"
     source_dir.mkdir()
     _make_source_project_with_images(source_dir)
+    assignment_files = _write_speaker_assignment_files(source_dir)
     state = _make_state()
     with _quiet_project_setter():
         state.set_existing_project(str(source_dir))
@@ -408,18 +425,25 @@ def test_new_project_from_current_project_preserves_text_when_confirmed(monkeypa
     assert not errors
     assert (dest_dir / PROJECT_TEXT_FILE_NAME).exists()
     assert len(state.project.phrase_groups) == 2
+    for path in assignment_files:
+        assert (dest_dir / path).read_bytes() == (source_dir / path).read_bytes()
 
 
-def test_new_project_from_current_project_skips_text_when_declined(monkeypatch, tmp_path, capsys):
+def test_new_project_from_current_project_skips_text_and_assignments_when_declined(monkeypatch, tmp_path, capsys):
     # Answering anything but Y clones settings/voices only: no text files, no
-    # images from the text, and no text-indexed markers/ranges in the saved
-    # project (they would otherwise point into the old book).
+    # images, and no speaker assignments or markers/ranges from the old book.
     source_dir = tmp_path / "source"
     source_dir.mkdir()
     _make_source_project_with_images(source_dir)
+    _write_speaker_assignment_files(source_dir)
     state = _make_state()
     with _quiet_project_setter():
         state.set_existing_project(str(source_dir))
+    voice = Voice("narrator.flac", "Narrator sample")
+    state.project.voice_references = [voice]
+    voice_dir = source_dir / PROJECT_VOICE_SUBDIR
+    voice_dir.mkdir(exist_ok=True)
+    (voice_dir / voice.file_name).write_bytes(b"voice")
     state.project.markers = {1}
     state.project.generate_range_string = "1-2"
     state.project.realtime_line_range = (0, 1)
@@ -435,6 +459,7 @@ def test_new_project_from_current_project_skips_text_when_declined(monkeypatch, 
     assert not errors
     assert len(prompts) == 1
     assert "also preserve book text" in prompts[0]
+    assert "speaker assignments" in prompts[0]
     assert str(source_dir) in prompts[0]
     assert state.project.phrase_groups == []
     assert state.project.markers == set()
@@ -445,6 +470,9 @@ def test_new_project_from_current_project_skips_text_when_declined(monkeypatch, 
     assert not (dest_dir / PROJECT_TEXT_RAW_FILE_NAME).exists()
     assert not (dest_dir / PROJECT_TEXT_EPUB_FILE_NAME).exists()
     assert not (dest_dir / PROJECT_IMAGES_SUBDIR).exists()
+    assert not Path(SpeakerAssignFileUtil.dir_path(str(dest_dir))).exists()
+    assert state.project.voice_references == [voice]
+    assert (dest_dir / PROJECT_VOICE_SUBDIR / voice.file_name).read_bytes() == b"voice"
     assert "Import the book text" not in capsys.readouterr().out
 
 

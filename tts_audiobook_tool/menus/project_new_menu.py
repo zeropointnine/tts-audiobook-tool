@@ -157,7 +157,8 @@ class ProjectNewMenu:
         preserve_text = False
         if migrate_current_settings and old_project.dir_path and old_project.phrase_groups:
             preserve_text = ask.ask_confirm(
-                f"Press {make_hotkey_string('Y')} to also preserve book text from {old_project.dir_path}: ",
+                f"Press {make_hotkey_string('Y')} to also preserve book text and speaker assignments "
+                f"from {old_project.dir_path}: ",
                 echo_yes=True,
             )
 
@@ -165,8 +166,7 @@ class ProjectNewMenu:
         if migrate_current_settings:
             console_message = (
                 "This will create a new project directory, copying over the\n"
-                " current project's settings including voice-clone data and\n"
-                " speaker assignment data.\n\n"
+                " current project's settings including voice-clone data.\n\n"
                 + console_message
             )
         ui_title = "Select empty directory"
@@ -210,7 +210,9 @@ class ProjectNewMenu:
                 voice_file_names,
                 optional_file_names=optional_file_names,
             )
-            speaker_assign_errors = SpeakerAssignFileUtil.copy_files(old_project.dir_path, state.project.dir_path)
+            speaker_assign_errors = (
+                SpeakerAssignFileUtil.copy_files(old_project.dir_path, state.project.dir_path) if preserve_text else []
+            )
             state.project.save()
             state.set_existing_project(state.project.dir_path)
             # Image references live in the copied text, so copy the files the
