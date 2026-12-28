@@ -20,12 +20,19 @@
     --color-shadow: rgba(0,0,0, 0.1);
     --color-button-bg: #888888;
 
-    /* Scrim dim strength as its own variable: the scroll-lock state repaints
-       the canvas (html background, which owns the reserved scrollbar gutter)
-       in the scrim's composite color so the gutter strip disappears under the
-       scrim (see main.css). Keeping alpha here lets both derive from one
-       source per theme. 0x66/255 */
+    /* Dim strength for the scrim. The document scrollbar gutter is
+       repainted in the same composite color while locked (html:has rule
+       in main.css), so the alpha stays the single source for both.
+       0x66/255 */
     --scrim-alpha: 0.4;
+    /* Scrim backdrop. */
+    --overlay-backdrop: rgb(0 0 0 / var(--scrim-alpha));
+
+    /* Dim strength for the image lightbox. Deliberately darker than the
+       scrim: the underlying content matters less than the image, so it
+       should be obscured more thoroughly. */
+    --image-overlay-alpha: 0.8;
+    --image-overlay-backdrop: rgb(0 0 0 / var(--image-overlay-alpha));
 
     /* Highlight colors (orange).
        Tints are premixed against the content background to be fully opaque
@@ -84,6 +91,9 @@
 
     /* 0x88/255 */
     --scrim-alpha: 0.5333;
+
+    /* Image lightbox, set independently of the light theme's value. */
+    --image-overlay-alpha: 0.8;
 
     /* Was #ffaa4466: 0x66/255 = 40% highlight coverage. No-audio hover: the
        dim base is 0x44/255 = 27% here (28% in light), so 12% vs 13%. */

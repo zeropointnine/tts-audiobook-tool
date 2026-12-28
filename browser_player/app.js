@@ -1,6 +1,6 @@
 "use strict";
 
-/* global ImageLoader, RemoteFileLike */
+/* global ImageLoader, ImageOverlay, RemoteFileLike */
 
 // Developer toggle: when true, segment-group highlight/hover tints are
 // suppressed at init by setting a root attribute the CSS reacts to.
@@ -42,6 +42,7 @@ class App {
     rootAttributer;
     playerVisibility;
     imageLoader;
+    imageOverlay;
 
     // State variables
     file = null;
@@ -61,6 +62,10 @@ class App {
     pollIntervalId = -1;
     lastStorePositionTime = 0;
     appMetadata = null;
+    // Track overlay ownership separately from DOM classes because overlay
+    // callbacks can run before OverlayManager finishes hiding its elements.
+    scrimOverlayActive = false;
+    imageOverlayActive = false;
 
     constructor() {
 
@@ -105,6 +110,12 @@ class App {
             onPlay: () => this.playerPlay()
         });
         this.imageLoader = new ImageLoader();
+        this.imageOverlay = new ImageOverlay({
+            overlay: document.getElementById("imageOverlay"),
+            img: document.getElementById("imageOverlayImg"),
+            onShow: () => this.onImageOverlayStart(),
+            onHide: () => this.onImageOverlayEnd(),
+        });
         this.navigationPanel = new NavigationPanel({
             mainEl: document.getElementById("navigationPanel"),
             onSelected: (index, isSection) => this.onNavigationItemSelected(index, isSection),
@@ -120,7 +131,8 @@ class App {
             onIsPaused: () => this.audio.paused,
             onIsEnded: () => this.audio.ended,
             onPause: () => this.audio.pause(),
-            imageLoader: this.imageLoader
+            imageLoader: this.imageLoader,
+            onImageClick: (src) => this.imageOverlay.show(src),
         });
         this.header = new Header({
             mainEl: document.getElementById("loadHolder"),
@@ -228,6 +240,8 @@ class App {
 
         this.header.setHeaderTitle(null);
         this.bookText.clear();
+        // The overlay duplicates an object URL ImageLoader is about to revoke.
+        this.imageOverlay?.hide();
         // Revokes the previous file's image object URLs
         this.imageLoader.reset();
 
@@ -445,12 +459,29 @@ class App {
     // ========================================
 
     onKeyDown(event) {
+        const imageOverlayShowing = this.imageOverlay?.isShowing() ?? false;
+        // The lightbox owns keyboard focus while open. In particular, Tab
+        // must not move focus into the page behind it (including from an
+        // input, which would otherwise return early below).
+        if (imageOverlayShowing && event.key == "Tab") {
+            event.preventDefault();
+            document.activeElement?.blur?.();
+            return;
+        }
         if (event.target.tagName == "INPUT") {
             return;
         }
 
         if (event.key == "Escape") {
-            const scrimWasShowing = this.overlayManager.isScrimShowing();
+            // An open image lightbox takes Escape first: hide it and consume
+            // the key (no play/pause fall-through), like an open panel below.
+            // The focus-baseline cleanup still runs.
+            if (imageOverlayShowing) {
+                this.imageOverlay.hide();
+            }
+            // If the lightbox was open, Escape belongs to it alone. Don't
+            // also dismiss a scrim/panel underneath it.
+            const scrimWasShowing = !imageOverlayShowing && this.overlayManager.isScrimShowing();
             if (scrimWasShowing) {
                 this.overlayManager.hideAll();
             }
@@ -466,7 +497,7 @@ class App {
                 focused.blur();
                 return;
             }
-            if (scrimWasShowing) {
+            if (scrimWasShowing || imageOverlayShowing) {
                 // Closing an open overlay consumes the key: no play/pause.
                 return;
             }
@@ -488,12 +519,22 @@ class App {
         }.bind(this);
 
         if (event.key == "o") {
+            // A handled key acts normally, but dismisses the lightbox first.
+            this.imageOverlay?.hide();
             doLoadLocal();
             return;
         }
 
         if (!this.isStarted) {
             return;
+        }
+
+        // Handled keys (, . [ ] b) act normally but dismiss the lightbox;
+        // unhandled keys leave it open. hide() is a no-op when closed;
+        // Escape while the lightbox is open never reaches here (consumed
+        // above).
+        if ([",", ".", "[", "]", "b"].includes(event.key)) {
+            this.imageOverlay?.hide();
         }
 
         switch (event.key) {
@@ -786,19 +827,43 @@ class App {
     }
 
     onOverlayStart() {
-        document.body.classList.add("bodyNoScroll");
-        // Everything under the scrim leaves the tab order: the scrim already
-        // blocks pointer interaction with it, inert blocks keyboard focus.
-        // (.main covers the load controls and book text; the custom player
-        // sits outside it and is handled by makeButtonsInert.)
-        document.getElementById("main").setAttribute("inert", "");
-        this.player.makeButtonsInert(true);
+        this.scrimOverlayActive = true;
+        this._syncOverlayState();
     }
 
     onOverlayEnd() {
-        document.body.classList.remove("bodyNoScroll");
-        document.getElementById("main").removeAttribute("inert");
-        this.player.makeButtonsInert(false);
+        this.scrimOverlayActive = false;
+        this._syncOverlayState();
+    }
+
+    onImageOverlayStart() {
+        this.imageOverlayActive = true;
+        // Don't leave keyboard focus on a control behind the lightbox.
+        document.activeElement?.blur?.();
+        this._syncOverlayState();
+    }
+
+    onImageOverlayEnd() {
+        this.imageOverlayActive = false;
+        this._syncOverlayState();
+    }
+
+    _syncOverlayState() {
+        const overlayOpen = this.scrimOverlayActive || this.imageOverlayActive;
+        if (overlayOpen) {
+            document.body.classList.add("bodyNoScroll");
+        } else {
+            document.body.classList.remove("bodyNoScroll");
+        }
+        // Match the existing scrim behavior for the main content and custom
+        // player while either kind of overlay is open.
+        if (overlayOpen) {
+            document.getElementById("main").setAttribute("inert", "");
+            this.player.makeButtonsInert(true);
+        } else {
+            document.getElementById("main").removeAttribute("inert");
+            this.player.makeButtonsInert(false);
+        }
     }
 }
 

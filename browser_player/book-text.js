@@ -31,10 +31,12 @@ class BookText {
      * @param {Function} config.onIsEnded - Callback to check if audio has ended () => boolean
      * @param {Function} config.onPause - Callback to pause audio () => void
      * @param {ImageLoader} [config.imageLoader] - Optional lazy loader for embedded images
+     * @param {Function} [config.onImageClick] - Callback when a loaded embedded
+     *     image is clicked on a pointing device: (src) => void
      */
     constructor(config) {
         const requiredKeys = ["textHolder", "fileNameLabel", "onSeek", "onPlay", "onStorePosition", "onAdvancedOnce", "onIsPaused", "onIsEnded", "onPause"]
-        const err = Util.validateObject(config, requiredKeys, ["imageLoader"]);
+        const err = Util.validateObject(config, requiredKeys, ["imageLoader", "onImageClick"]);
         if (err) {
             throw new Error(err)
         }
@@ -54,6 +56,7 @@ class BookText {
         this.onIsEnded = config.onIsEnded;
         this.onPause = config.onPause;
         this.imageLoader = config.imageLoader || null;
+        this.onImageClick = config.onImageClick || null;
 
         // Internal state
         this.textSegments = [];
@@ -1275,8 +1278,33 @@ class BookText {
         img.draggable = false;
         holder.appendChild(img);
 
+        if (typeof img.addEventListener === "function") {
+            img.addEventListener("click", (event) => this._onImageClick(event, holder, img));
+        }
+
         this.imageHolders.push({ holder, img, image });
         return holder;
+    }
+
+    /**
+     * Clicking a loaded image on a pointing device (not a touch device)
+     * opens the lightbox with the image's already-loaded URL. Clicks on
+     * placeholders still loading (or failed) do nothing, as do clicks on
+     * touch devices. Stop propagation so the text-holder click handler
+     * never sees the click.
+     */
+    _onImageClick(event, holder, img) {
+        event.stopPropagation();
+        if (!this.onImageClick || Util.isTouchDevice()) {
+            return;
+        }
+        if (!holder.classList.contains("bookImageLoaded")) {
+            return;
+        }
+        const src = img.currentSrc || img.src;
+        if (src) {
+            this.onImageClick(src);
+        }
     }
 
     _observeImages() {

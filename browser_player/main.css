@@ -183,20 +183,29 @@ html {
 
     /* The reserved gutter is outside the initial containing block: Chrome
        paints no page content into it (fixed overlays can't reach it either),
-       so it shows the canvas background. While the overlay is open that would
-       be an undimmed strip beside the scrim; repainting the canvas in the
-       scrim's composite color (html:has rule below) hides the seam. The
-       transition tracks the scrim's own 0.3s opacity fade so the strip fades
-       in step with the rest of the dim. */
+       so it shows the canvas background. While an overlay is open that would
+       be an undimmed strip beside the overlay; repainting the canvas in the
+       overlay's composite color (html:has rule below) hides the seam. The
+       transition tracks the overlays' own 0.3s opacity fade so the strip
+       fades in step with the rest of the dim. */
     transition: background-color 0.3s ease-out;
 }
 
-/* Scroll-lock state: canvas becomes the scrim's composite color over the
-   page background, matching what the scrim paints over that same background
-   elsewhere. Alpha comes from --scrim-alpha so both themes stay in sync with
-   #scrim's own background. */
+/* Scroll-lock state: canvas becomes the scrim backdrop's composite color
+   over the page background, matching what --overlay-backdrop paints over
+   that same background elsewhere. Alpha comes from --scrim-alpha so both
+   themes stay in sync. App._syncOverlayState adds .bodyNoScroll for
+   either overlay kind. */
 html:has(body.bodyNoScroll) {
     background-color: color-mix(in srgb, #000 calc(var(--scrim-alpha) * 100%), var(--color-bg));
+}
+
+/* Lightbox on top: the gutter follows the topmost overlay, so it uses the
+   lightbox's darker composite instead of the scrim's. The ID inside :has
+   gives this rule higher specificity than the one above, so it wins
+   whenever #imageOverlay.showing is present. */
+html:has(#imageOverlay.showing) {
+    background-color: color-mix(in srgb, #000 calc(var(--image-overlay-alpha) * 100%), var(--color-bg));
 }
 
 html {
@@ -209,10 +218,10 @@ html, body {
     background-color: var(--color-bg);
 }
 
-/* The body box must always reach the viewport bottom: while the overlay is
-   open the canvas (html background) is repainted in the scrim's composite
+/* The body box must always reach the viewport bottom: while an overlay is
+   open the canvas (html background) is repainted in the overlay's composite
    color, and on a page shorter than the viewport the uncovered canvas below
-   the body would then show through the scrim as a darker band. Stretching
+   the body would then show through the overlay as a darker band. Stretching
    the body keeps the canvas visible only in the scrollbar gutter. No visual
    change otherwise: the body paints the same background color. dvh re: mobile
    URL bars, with the vh fallback for browsers without dvh. */
@@ -456,7 +465,8 @@ body {
        resolve differently per browser under scrollbar-gutter: stable (Chrome
        excludes the reserved gutter from vw units) and could extend the scrim
        past the ICB into that gutter, where the canvas is repainted in the
-       scrim's composite color while locked — double-dimming it into a seam. */
+       overlay's composite color while locked — double-dimming it into a seam.
+       The gutter is handled by the html:has rule instead. */
 
     /* Dynamic viewport height re: mobile */
     height: calc(100dvh);
@@ -465,7 +475,7 @@ body {
         height: 100vh; /* Back compat */
     }
 
-    background: rgb(0 0 0 / var(--scrim-alpha));
+    background: var(--overlay-backdrop);
     opacity: 0;
     transition: opacity 0.3s ease-out;
 }
@@ -1045,6 +1055,50 @@ body {
     pointer-events: none;
 }
 
+/* Full-viewport lightbox for a clicked embedded image (image-overlay.js).
+   Above every other layer, including the player and panels. The backdrop
+    is deliberately darker than #scrim's (--image-overlay-alpha 0.8
+    vs --scrim-alpha 0.4/0.5333) to obscure the underlying content; only
+   the backdrop is translucent. No width, like #scrim:
+   the four insets pin the fixed box to the initial containing block, with
+   the scrollbar gutter handled by the html:has rule, not by extending
+   the overlay into it. */
+#imageOverlay {
+    display: none; /* flex */
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(100dvh);
+    /* The markup nests this inside .fixedHolder (pointer-events: none, so
+       the floating controls pass clicks through); re-enable hit-testing
+       here or backdrop clicks fall through to the page underneath. */
+    pointer-events: auto;
+
+    @supports not (height: 100dvh) {
+        height: 100vh; /* Back compat */
+    }
+
+    background: var(--image-overlay-backdrop);
+    opacity: 0;
+    transition: opacity 0.3s ease-out;
+
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+}
+#imageOverlay.showing {
+    opacity: 1;
+}
+/* Natural size, capped to the viewport: a small image stays at its native
+   size, a large one shrinks to fit. The aspect ratio is always preserved. */
+#imageOverlay img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
 /* ------------------- */
 
 #outerTextHolder {
@@ -1255,6 +1309,13 @@ body {
 /* Transparent images (eg line art) are drawn for a white page. */
 .textHolder .bookImage.bookImageLoaded img {
     background-color: #ffffff;
+}
+/* Pointing devices only: loaded images are clickable (see
+   BookText._onImageClick). */
+@media (pointer: fine) {
+    .textHolder .bookImage.bookImageLoaded {
+        cursor: zoom-in;
+    }
 }
 /* Only the loader for a URL adds this state. Fast loads remove it before the
    tint has a chance to appear; there is no delay on the image itself. */

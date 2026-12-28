@@ -8,8 +8,8 @@
 
     <title>tts-audiobook-tool player</title>
 
-    <link rel="stylesheet" href="base.css?version=1218d">
-    <link rel="stylesheet" href="main.css?version=1226c">
+        <link rel="stylesheet" href="base.css?version=1218f">
+        <link rel="stylesheet" href="main.css?version=1226g">
     <link rel="stylesheet" href="audio-player.css?version=1209b">
 
     <script src="pako.min.js"></script>
@@ -25,15 +25,16 @@
     <script src="navigation-panel.js?version=1217n"></script>
     <script src="text-format.js?version=1209a"></script>
     <script src="image-loader.js?version=1209a"></script>
-    <script src="book-text.js?version=1218b"></script>
+    <script src="book-text.js?version=1218c"></script>
     <script src="menu.js?version=1226b"></script>
     <script src="sleep-timer.js?version=1209a"></script>
     <script src="header.js?version=1209c"></script>
     <script src="toast.js?version=1209a"></script>
     <script src="overlay-manager.js?version=1209c"></script>
+    <script src="image-overlay.js?version=1226d"></script>
     <script src="player-visibility-controller.js?version=1209c"></script>
     <script src="app-util.js?version=1209b"></script>
-    <script src="app.js?version=1217j"></script>
+    <script src="app.js?version=1217k"></script>
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -223,6 +224,12 @@
     </div>
 
     <div id="dragOverlay"></div>
+
+    <!-- Full-viewport lightbox for a clicked embedded image (see
+         image-overlay.js). Above every other layer; hidden by default. -->
+    <div id="imageOverlay">
+        <img id="imageOverlayImg" alt="" draggable="false">
+    </div>
 
 
     <!-- ======================================================= -->

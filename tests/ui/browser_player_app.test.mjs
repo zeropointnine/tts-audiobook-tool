@@ -223,17 +223,26 @@ test("backgrounding flag lifecycle", () => {
 // nowhere"): it blurs a focused tabbable control so the global hotkeys work
 // again, closes an open panel first when one is showing, and — with focus
 // already on the page and no panel — stays the play/pause hotkey.
-function makeKeyApp(scrimShowing) {
+function makeKeyApp(scrimShowing, imageOverlayShowing = false) {
     const calls = [];
     const app = Object.create(context.App.prototype);
     app.overlayManager = {
         isScrimShowing: () => scrimShowing,
         hideAll: () => calls.push(["hideAll"]),
+        toggleNavigationPanel: () => calls.push(["toggleNavigationPanel"]),
     };
-    app.audio = { paused: true, pause: () => calls.push(["pause"]) };
+    // Lightbox stub: hide() records and closes it; isShowing() reflects the
+    // state the test set up (or a hide() since then).
+    let overlayOpen = imageOverlayShowing;
+    app.imageOverlay = {
+        isShowing: () => overlayOpen,
+        hide: () => { if (overlayOpen) { calls.push(["hideImageOverlay"]); overlayOpen = false; } },
+    };
+    app.audio = { paused: true, currentTime: 12.5, pause: () => calls.push(["pause"]) };
     app.playerPlay = () => calls.push(["play"]);
     app.isStarted = true;
     app.header = { doFileButtonClick: () => calls.push(["fileDialog"]) };
+    app.bookText = { seekAdjacent: (time, next) => calls.push(["seekAdjacent", time, next]) };
     // Fake player holder: contains() reports whether a (fake) focused
     // element belongs to the player widget.
     const playerHolder = {
@@ -241,7 +250,7 @@ function makeKeyApp(scrimShowing) {
         contains(el) { return this.children.includes(el); },
     };
     app.playerHolder = playerHolder;
-    return { app, calls, playerHolder };
+    return { app, calls, playerHolder, setImageOverlayShowing: (value) => { overlayOpen = value; } };
 }
 
 function focusTabbableControl() {
@@ -304,4 +313,74 @@ test("hotkeys stay muted while a tabbable control is focused", () => {
     assert.deepEqual(calls, []);
     assert.notEqual(context.document.activeElement, null); // focus untouched
     context.document.activeElement = null;
+});
+
+// The image lightbox takes Escape first: it hides (and, like an open panel,
+// the key is consumed — no play/pause), while the focus-baseline cleanup
+// still runs for a focused control.
+test("Escape with the image lightbox open hides it without playing", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["hideImageOverlay"]]);
+});
+
+test("Escape with the lightbox open and a control focused blurs it too", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    focusTabbableControl();
+    app.onKeyDown(escapeEvent);
+    assert.equal(context.document.activeElement, null);
+    assert.deepEqual(calls, [["hideImageOverlay"]]);
+});
+
+// With two overlays open, the first Escape dismisses only the lightbox; the
+// next Escape can dismiss the scrim/panel underneath it.
+test("Escape dismisses the lightbox before the scrim", () => {
+    const { app, calls } = makeKeyApp(true, true);
+    context.document.activeElement = null;
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["hideImageOverlay"]]);
+    app.onKeyDown(escapeEvent);
+    assert.deepEqual(calls, [["hideImageOverlay"], ["hideAll"]]);
+});
+
+// Any other handled key acts normally and dismisses the lightbox.
+test("handled keys hide the lightbox and act normally", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    app.onKeyDown({ key: ",", target: { tagName: "DIV" }, preventDefault: () => {} });
+    assert.deepEqual(calls, [["hideImageOverlay"], ["seekAdjacent", 12.5, false]]);
+
+    const nav = makeKeyApp(false, true);
+    nav.app.onKeyDown({ key: "b", target: { tagName: "DIV" }, preventDefault: () => {} });
+    assert.deepEqual(nav.calls, [["hideImageOverlay"], ["toggleNavigationPanel"]]);
+
+    const load = makeKeyApp(false, true);
+    load.app.onKeyDown({ key: "o", target: { tagName: "DIV" }, preventDefault: () => {} });
+    assert.deepEqual(load.calls, [["hideImageOverlay"], ["fileDialog"]]);
+});
+
+// Unhandled keys leave the lightbox open.
+test("unhandled keys do not hide the image lightbox", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    app.onKeyDown({ key: "x", target: { tagName: "DIV" }, preventDefault: () => {} });
+    assert.deepEqual(calls, []);
+    assert.equal(app.imageOverlay.isShowing(), true);
+});
+
+// Tab is consumed even from an input, and any focused control is blurred so
+// focus cannot remain on the page behind the lightbox.
+test("Tab is prevented and focus is cleared while the lightbox is open", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    let prevented = false;
+    context.document.activeElement = {
+        tagName: "INPUT",
+        blur: () => { context.document.activeElement = null; },
+    };
+    app.onKeyDown({
+        key: "Tab",
+        target: { tagName: "INPUT" },
+        preventDefault: () => { prevented = true; },
+    });
+    assert.equal(prevented, true);
+    assert.equal(context.document.activeElement, null);
+    assert.deepEqual(calls, []);
 });
