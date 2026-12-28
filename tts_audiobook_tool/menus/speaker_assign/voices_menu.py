@@ -57,15 +57,16 @@ def voices_menu(state: State) -> None:
     # The saved choices, kept current as they're changed here
     voice_map: VoiceMapFile = loaded_voice_map
 
-    def save(new_voice_map: VoiceMapFile) -> None:
+    def save(new_voice_map: VoiceMapFile) -> bool:
         nonlocal voice_map
         if new_voice_map == voice_map:
-            return
+            return True
         error = SpeakerAssignFileUtil.save_voices_file(project_dir, new_voice_map)
         if error:
             ask.ask_error(error)
-            return
+            return False
         voice_map = new_voice_map
+        return True
 
     # Counts walk the whole book: computed once on entry (neither the roster
     # nor the attributions can change while in this menu)
@@ -73,9 +74,8 @@ def voices_menu(state: State) -> None:
     roster_characters = roster_file.roster.characters
     # Before step 2 has run, every count is zero, so the whole roster is listed
     characters = sort_characters(roster_characters, counts, omit_unused=bool(attributions.ranges))
-    save(preselect_matching_voices(state, characters, voice_map))
-
-    subheading = VOICES_DESC
+    matched, new_matches = preselect_matching_voices(state, characters, voice_map)
+    subheading = make_voices_desc(new_matches if save(matched) else 0)
     if not roster_characters:
         subheading += f"\n\n{COL_ERROR}The roster has no characters"
     elif not attributions.ranges:
@@ -184,7 +184,7 @@ def characters_page_menu(
 def make_apply_label(
         book: Book, characters: Sequence[RosterCharacter], attributions: AttributionsFile, voice_map: VoiceMapFile,
 ) -> str:
-    """Eg "Apply (changes voice for 12 of 40 selected lines)": the lines whose voice
+    """Eg "Apply (changes voice assignments for 12 of 40 selected lines)": the lines whose voice
     would change, of all the lines in the chosen characters' passages. Just
     "Apply" while no chosen voice covers any line."""
     roster_ids = {character.id for character in characters}
@@ -193,7 +193,7 @@ def make_apply_label(
     if not total:
         return "Apply"
     changed = len(plan.changed_lines(book))
-    return (f"Apply {COL_DIM}(changes voice for {COL_ACCENT}{changed:,}{COL_DIM} "
+    return (f"Apply {COL_DIM}(changes voice assignments for {COL_ACCENT}{changed:,}{COL_DIM} "
             f"of {total:,} selected {make_noun('line', 'lines', total)})")
 
 
@@ -295,19 +295,30 @@ def voice_picker_page(
 
 def preselect_matching_voices(
         state: State, characters: Sequence[RosterCharacter], voice_map: VoiceMapFile,
-) -> VoiceMapFile:
-    """Fill unchosen characters by voice name (case-insensitive), keeping saved
-    choices. If names repeat, use the first project voice."""
+) -> tuple[VoiceMapFile, int]:
+    """Match characters to voices by name (case-insensitive), on every entry.
+
+    A current name match wins over a saved choice, so renaming, moving or
+    re-adding voices is picked up the next time the menu opens (the saved
+    map is index-based, so a reorder would otherwise leave it pointing at
+    the wrong voice). A saved choice with no name match (eg a manual pick)
+    is kept. If names repeat, use the first project voice. Returns the
+    matched map and how many assignments it added or changed, for the
+    menu's subheading."""
     by_name: dict[str, int] = {}
     for index, voice in enumerate(state.project.voice_references):
-        if voice.name:
-            by_name.setdefault(voice.name.casefold(), index)
+        name = voice.name.strip()
+        if name:
+            by_name.setdefault(name.casefold(), index)
     choices = dict(voice_map.voices)
+    new_matches = 0
     for character in characters:
         index = by_name.get(character.id.casefold())
-        if character.id not in choices and index is not None:
+        if index is not None:
+            if voice_map.voices.get(character.id) != index:
+                new_matches += 1
             choices[character.id] = index
-    return VoiceMapFile(choices)
+    return VoiceMapFile(choices), new_matches
 
 
 def sort_characters(
@@ -372,7 +383,19 @@ VOICES_DESC = \
 f"""Sets each character's dialog lines (as identified in step 2) to the voice
 chosen for that character.
 
-Choose voices below, then select \"Apply\".
+Choose voices below, then select \"Apply\"."""
 
-{COL_DIM}Tip: A Voice with the same name as a character id
-     will be pre-selected automatically"""
+
+def make_voices_desc(new_matches: int) -> str:
+    """`VOICES_DESC`, plus a report of what the matching pass did: the
+    pre-selected count when it added or changed assignments, otherwise
+    the tip explaining that name matches are pre-selected."""
+    if new_matches:
+        plural = "" if new_matches == 1 else "s"
+        verb = "matches" if new_matches == 1 else "match"
+        id_phrase = "a character id" if new_matches == 1 else "character ids"
+        return (f"{VOICES_DESC}\n\n{COL_DIM}Pre-selected {new_matches} "
+                f"{make_noun('voice', 'voices', new_matches)} whose name{plural} {verb} "
+                f"{id_phrase}.")
+    return (f"{VOICES_DESC}\n\n{COL_DIM}Tip: A Voice with the same name as a character id\n"
+            "     will be pre-selected automatically")

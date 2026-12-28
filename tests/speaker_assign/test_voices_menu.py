@@ -88,18 +88,42 @@ def test_voice_map_set_clear_and_set_all() -> None:
     assert VoiceMapFile.all_set_to(["ALICE", "BOB"], None) == VoiceMapFile()
 
 
-def test_preselect_matches_ids_case_insensitively_and_keeps_saved_choices() -> None:
-    # Names match ids, not display names; the first duplicate wins. Existing
-    # choices (even missing voices) and unmatched characters are left alone.
+def test_preselect_matches_ids_case_insensitively_and_rematches_saved_choices() -> None:
+    # Names match ids, not display names; the first duplicate wins. A current
+    # name match wins over a saved choice (so renames/reorders are picked up
+    # on re-entry), while saved choices with no name match (eg a manual
+    # pick) and unmatched characters are left alone.
     state = make_state("", "alice", "ALICE", "bob", "Carol", "Display Name")
     roster = characters("ALICE", "BOB", "CAROL", "DAVE", "UNMATCHED")
     roster[3] = RosterCharacter(id="DAVE", name="Display Name")
-    saved = VoiceMapFile({"BOB": 0, "CAROL": 99, "STALE": 2})
+    saved = VoiceMapFile({"BOB": 0, "CAROL": 99, "DAVE": 0, "STALE": 2})
 
-    selected = voices_menu.preselect_matching_voices(state, roster, saved)
+    selected, new_matches = voices_menu.preselect_matching_voices(state, roster, saved)
 
-    assert selected.voices == {"ALICE": 1, "BOB": 0, "CAROL": 99, "STALE": 2}
-    assert saved.voices == {"BOB": 0, "CAROL": 99, "STALE": 2}
+    assert selected.voices == {"ALICE": 1, "BOB": 3, "CAROL": 4, "DAVE": 0, "STALE": 2}
+    assert new_matches == 3  # ALICE added, BOB and CAROL changed; DAVE kept, STALE untouched
+    assert saved.voices == {"BOB": 0, "CAROL": 99, "DAVE": 0, "STALE": 2}
+
+
+def test_preselect_matches_voice_names_ignoring_surrounding_whitespace() -> None:
+    # A stored name with surrounding whitespace still matches its character id.
+    state = make_state("", " alice ", "BOB")
+    roster = characters("ALICE", "BOB")
+
+    selected, new_matches = voices_menu.preselect_matching_voices(state, roster, VoiceMapFile())
+    assert selected.voices == {"ALICE": 1, "BOB": 2}
+    assert new_matches == 2
+
+
+def test_make_voices_desc_reports_new_matches_or_shows_tip() -> None:
+    # The result line (singular/plural) replaces the tip when the matching
+    # pass added or changed assignments; the tip shows when it did nothing.
+    assert "Pre-selected 1 voice whose name matches a character id." in strip_ansi_codes(
+        voices_menu.make_voices_desc(1))
+    assert "Pre-selected 3 voices whose names match character ids." in strip_ansi_codes(
+        voices_menu.make_voices_desc(3))
+    assert "will be pre-selected automatically" in strip_ansi_codes(voices_menu.make_voices_desc(0))
+    assert "Pre-selected" not in strip_ansi_codes(voices_menu.make_voices_desc(0))
 
 
 def test_menu_saves_preselections_and_allows_clearing_before_apply(monkeypatch) -> None:
@@ -124,7 +148,9 @@ def test_menu_saves_preselections_and_allows_clearing_before_apply(monkeypatch) 
         labels = [strip_ansi_codes(get_string_from(state, item.label)) for item in items]
         bob = next(item for item in items if item.data and item.data.id == "BOB")
         assert any(label.startswith("BOB (") and label.endswith("-> Voice 3 (bob)") for label in labels)
-        assert "will be pre-selected automatically" in strip_ansi_codes(kwargs["subheading"])
+        # BOB's match is new, so the result line replaces the tip
+        assert "Pre-selected 1 voice whose name matches a character id." in strip_ansi_codes(kwargs["subheading"])
+        assert "will be pre-selected automatically" not in strip_ansi_codes(kwargs["subheading"])
         bob.handler(state, bob)
         items[-1].handler(state, items[-1])
     monkeypatch.setattr(MenuUtil, "menu", run_menu)
@@ -307,8 +333,8 @@ def test_apply_label_counts_changing_lines_of_those_covered() -> None:
         return strip_ansi_codes(voices_menu.make_apply_label(book, roster, attributions, voice_map))
 
     assert label(VoiceMapFile()) == "Apply"
-    assert label(VoiceMapFile({"ALICE": 2, "CAROL": 2})) == "Apply (changes voice for 2 of 3 selected lines)"
-    assert label(VoiceMapFile({"CAROL": 2})) == "Apply (changes voice for 0 of 1 selected line)"
+    assert label(VoiceMapFile({"ALICE": 2, "CAROL": 2})) == "Apply (changes voice assignments for 2 of 3 selected lines)"
+    assert label(VoiceMapFile({"CAROL": 2})) == "Apply (changes voice assignments for 0 of 1 selected line)"
 
 
 def test_run_apply_declined_changes_nothing(monkeypatch, quiet_apply) -> None:
