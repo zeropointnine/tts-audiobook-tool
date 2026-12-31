@@ -1345,31 +1345,20 @@ body {
 }
 
 .textSegment {
-    /* Vertical padding extends each line fragment's painted band into the
-       leading above and below the text, so a multi-line segment's hover tint
-       and playing highlight read as one contiguous block across the line
-       gaps instead of separate per-line strips (opaque premixed tints in
-       base.css keep the fragments' overlap invisible). It does not affect
-       line layout: inline boxes' vertical padding leaves the line box and
-       the glyph positions untouched. --band-pad-top / --band-pad-bottom are
-       the measured leading above and below the inline box (band-metrics.js),
-       measured separately because engines do not split the leading evenly
-       and the gaps are not constant in em across text sizes; the em
-       fallbacks approximate the serif stack's leading. --band-epsilon
-       (base.css) adds a further overlap on each side, currently 0px: the
-       measured gaps make neighboring fragments' edges coincide, so the
-       overlap is not needed to keep the band contiguous; raise it only if
-       a hairline opens up at some font size or DPR. */
-    padding: calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px));
     /* Lives on the base class (not span.highlight) so the transition also
        applies when the highlight class is removed, fading out smoothly. */
     transition: background-color 0.3s ease, color 0.3s ease;
-    /* The hover band's vertical extent (same value .segmentGroup and
-       span.highlight carry), applied always and transparent at rest so
-       hovering changes only the color. Adding it mid-hover changes the
-       inline box geometry, and the engine's pixel snapping can then move
-       the text on some lines. */
-    padding: 0.1em 0;
+    /* Vertical extent is the measured line-box band inset by 0.1em on
+       each side: band-pad-top/bottom - 0.1em, floored at 0px. A fixed
+       0.1em pad made the inner band the same height as the outer band
+       in Firefox, whose measured gaps are ~0.097em per side (vs
+       ~0.22-0.26em in Chromium), so the inner band appeared to fill
+       the line box there while staying clearly inset in Chromium.
+       Insetting from the measured band makes the inner/outer inset
+       0.1em in both engines (~0.097em in Firefox, where the floor
+       engages). Applied on the base class, always-on, so hovering /
+       highlighting changes only the color. */
+    padding: calc(max(var(--band-pad-top, 0.25em) - 0.1em, 0px)) 0 calc(max(var(--band-pad-bottom, 0.25em) - 0.1em, 0px));
 }
 
 
@@ -1392,15 +1381,20 @@ body {
 
 .segmentGroup {
     display: inline;
-    /* The group's vertical padding matches .textSegment's measured
-       line-box band (band-metrics.js, --band-pad-top / --band-pad-bottom,
-       plus --band-epsilon — see .textSegment), so the group tint and the
-       segment bands share one height and the separator gaps between inner
-       segments read as continuous tint. No horizontal padding: the group
-       tint shows only where the segments' own bands don't cover it, and
-       nothing extends into the whitespace around the group — the text
-       never rewraps and no matte frame is involved. */
-    padding: calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0 calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px));
+    /* The group's vertical padding is the measured line-box band
+       (band-metrics.js, --band-pad-top / --band-pad-bottom, plus
+       --band-epsilon); the inner .textSegment band is inset 0.1em
+       from it (see .textSegment). Its horizontal padding is hardcoded
+       to 0.15em, not derived from the measured band: the measured
+       gaps differ too much between engines (Chromium ~0.22-0.26em
+       per side, Firefox ~0.097em), so a delta against the inner
+       band gives a visible frame in Chromium but collapses to ~0px
+       in Firefox.
+       The outer band therefore extends sideways past the first/last
+       glyph of each line fragment by a fixed 0.15em in both engines.
+       Applied on the base class, always-on, so hover and active share
+       one geometry. */
+    padding: calc(var(--band-pad-top, 0.25em) + var(--band-epsilon, 0px)) 0.15em calc(var(--band-pad-bottom, 0.25em) + var(--band-epsilon, 0px));
     border-radius: 3px;
     transition: background-color 0.3s ease-out;
 }
