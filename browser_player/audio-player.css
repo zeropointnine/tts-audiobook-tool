@@ -8,13 +8,18 @@
 }
 
 .play-pause-btn {
-    width: 36px;
-    height: 36px;
-    margin-left: 6px;
+    /* Hit area flush with the playbar's top-left corner: 48px wide
+       (the old 6px margins + 36px box) and 42px tall (the full
+       playbar height). The icon stays centred in the box, so its
+       apparent position is unchanged, and the total footprint is
+       unchanged, so the progress bar does not shift. */
+    width: 48px;
+    height: 42px;
+    margin-left: 0;
     padding: 0 6px;
     border: none;
     background-color: transparent;
-    margin-right:6px;
+    margin-right: 0;
     cursor: pointer;
 
     display: flex;
@@ -64,7 +69,7 @@
     padding:10px 0;
     background-color: var(--color-content-bg);
     background-clip: content-box; /* restricts bg col to non-padded area */
-    margin-left: 4px;
+    margin-left: 8px;
     margin-right: 6px;
     position: relative;
     cursor: pointer;
