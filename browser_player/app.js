@@ -107,7 +107,8 @@ class App {
         this.player = new AudioPlayer({
             audioElement: this.audio,
             container: this.playerHolder,
-            onPlay: () => this.playerPlay()
+            onPlay: () => this.playerPlay(),
+            onSeek: () => this.storePosition(),
         });
         this.imageLoader = new ImageLoader();
         this.imageOverlay = new ImageOverlay({
@@ -126,7 +127,11 @@ class App {
             fileNameLabel: document.getElementById("currentFileName"),
             onSeek: (seconds) => this.onSeek(seconds),
             onPlay: () => this.playerPlay(),
-            onStorePosition: (time) => this.storePosition(time),
+            onStorePosition: (time) => {
+                if (!this.audio.paused && this.hasPlaybackPosition()) {
+                    this.storePosition(time);
+                }
+            },
             onAdvancedOnce: () => { this.overlayManager.collapseMenuButton(); },
             onIsPaused: () => this.audio.paused,
             onIsEnded: () => this.audio.ended,
@@ -379,8 +384,6 @@ class App {
             positionId: appMetadata.identity.positionId,
             bookmarkId: appMetadata.identity.textId,
         });
-        cl("positionId", appMetadata.identity.positionId);
-        cl("bookmarkId", appMetadata.identity.textId);
 
         const fileName = file ? file.name : url;
         this.storageController.saveLastOpened(fileName);
@@ -433,19 +436,13 @@ class App {
 
         if (!preparedAudioSrc) {
             this.audio.src = url || URL.createObjectURL(file);
+        }
+        this.restorePlaybackPosition();
+        if (!preparedAudioSrc) {
             this.playerPlay();
         } else if (!this.audio.paused) {
             // Playback may have begun before reset() updated the UI state.
             this.onAudioPlay();
-        }
-
-        const time = this.storageController.loadPosition();
-        if (time) {
-            this.audio.currentTime = time;
-            // The first follow-along scroll should jump straight to the
-            // restored position instead of animating from the top of the
-            // document.
-            this.bookText.setInstantNextScroll();
         }
 
         clearInterval(this.pollIntervalId);
@@ -553,10 +550,10 @@ class App {
                 this.bookText.seekAdjacent(this.audio.currentTime, true);
                 break;
             case "[":
-                this.audio.currentTime -= 60;
+                this.seekTo(this.audio.currentTime - 60);
                 break;
             case "]":
-                this.audio.currentTime += 60;
+                this.seekTo(this.audio.currentTime + 60);
                 break;
             case "b":
                 this.overlayManager.toggleNavigationPanel();
@@ -581,6 +578,9 @@ class App {
 
     onAudioPause() {
         this.rootAttributer.set("data-player-status", "pause");
+        if (this.hasPlaybackPosition()) {
+            this.storePosition();
+        }
     }
 
     onAudioVolumeChange() {
@@ -597,7 +597,12 @@ class App {
             // will not behave correctly (it would remain "stuck")
             offset = 0.05; // ... is probably a sufficient offset unless audio is encoded with vbr
         }
-        this.audio.currentTime = seconds + offset;
+        this.seekTo(seconds + offset);
+    }
+
+    seekTo(seconds) {
+        this.audio.currentTime = seconds;
+        this.storePosition();
     }
 
     onAudioError(e) {
@@ -694,7 +699,7 @@ class App {
     poll() {
         this.playerVisibility.updateVisibility();
 
-        if (!this.audio.ended && new Date().getTime() - this.lastStorePositionTime > 5000) {
+        if (!this.audio.paused && this.hasPlaybackPosition() && Date.now() - this.lastStorePositionTime > 5000) {
             this.storePosition();
         }
 
@@ -757,10 +762,52 @@ class App {
         return url;
     }
 
-    storePosition(value) {
-        value = value || this.audio.currentTime;
-        this.storageController.storePosition(value);
-        this.lastStorePositionTime = new Date().getTime();
+    restorePlaybackPosition() {
+        let time = this.storageController.loadPosition();
+        let message = "exact position restored";
+        if (time === null) {
+            message = "no position to restore";
+            const leafIndex = this.storageController.loadResumeLeaf();
+            const segments = this.appMetadata.textSegments;
+            if (leafIndex !== null && leafIndex < segments.length) {
+                // If audio is missing here, replay earlier text rather than
+                // jumping forward past the saved passage.
+                for (let i = leafIndex; i >= 0; i--) {
+                    if (this.bookText.isPlayableIndex(i)) {
+                        time = Math.max(0, segments[i].time_start);
+                        message = i === leafIndex
+                            ? `inherited leaf ${i}`
+                            : `inherited leaf ${leafIndex}; resumed at earlier playable leaf ${i}`;
+                        break;
+                    }
+                }
+                if (time === null) {
+                    message = `did not inherit leaf ${leafIndex} (no playable leaf at or before it)`;
+                }
+            }
+        }
+        if (time !== null) {
+            this.audio.currentTime = time;
+            // The first follow-along scroll should jump straight to the
+            // restored position instead of animating from the top of the
+            // document.
+            this.bookText.setInstantNextScroll();
+        }
+        console.log(`[resume] ${message}`);
+    }
+
+    hasPlaybackPosition() {
+        // Opening/restoring a file isn't listening. In particular, a paused
+        // partial export must not overwrite a later shared resume leaf.
+        return this.isStarted && !this.audio.ended && !this.audio.seeking && this.audio.played.length > 0;
+    }
+
+    storePosition(time = this.audio.currentTime) {
+        if (!this.isStarted) {
+            return;
+        }
+        this.storageController.storePosition(time, this.bookText.getSegmentIndexBySeconds(time));
+        this.lastStorePositionTime = Date.now();
     }
 
     async playerPlay(validateLocalFile = true) {

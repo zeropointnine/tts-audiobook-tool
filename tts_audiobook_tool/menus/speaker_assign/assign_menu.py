@@ -292,7 +292,7 @@ def run_assign(state: State, start_over: bool = False) -> bool:
         case RunOutcome.FAILED:
             printt(f"{COL_DEFAULT}Failed: {COL_DIM}{elapsed}")
             printt(f"{COL_ERROR}{result.error}")
-    printt(f"{COL_DEFAULT}Totals: {COL_DIM}{totals.format()}")
+    printt(f"{COL_DEFAULT}Totals: {COL_DIM}{totals.format(average_rate=True)}")
     if kept_previous:
         printt(f"{COL_DIM}No chunks were saved, so the previous dialog assignments were kept.")
     printt()
@@ -325,17 +325,19 @@ class RunUsageTotals:
     requests: int = 0
     input_tokens: int = 0
     missing_input: int = 0
+    total_elapsed: float = 0.0
     output_usage: OutputUsage = field(default_factory=OutputUsage)
 
     def add(self, result: LlmRequestResult, *, answer_chars: int = 0, reasoning_chars: int = 0) -> None:
         self.requests += 1
+        self.total_elapsed += result.elapsed
         if result.input_tokens is None:
             self.missing_input += 1
         else:
             self.input_tokens += result.input_tokens
         self.output_usage.add(result, answer_chars=answer_chars, reasoning_chars=reasoning_chars)
 
-    def format(self, *, elapsed: float | None = None) -> str:
+    def format(self, *, elapsed: float | None = None, average_rate: bool = False) -> str:
         def tokens(count: int, missing: int, label: str) -> str:
             if missing and missing == self.requests:
                 return f"{label} tokens unavailable"
@@ -346,7 +348,12 @@ class RunUsageTotals:
 
         input_part = tokens(self.input_tokens, self.missing_input, "input")
         text = f"{input_part}, {self.output_usage.format()}"
-        if elapsed is not None:
+        if average_rate:
+            # Weighted by request time, over every attempt counted above.
+            rate = self.output_usage.format_rate(self.total_elapsed)
+            if rate:
+                text += f" ({rate} avg)"
+        elif elapsed is not None:
             rate = self.output_usage.format_rate(elapsed)
             if rate:
                 text += f", {rate}"

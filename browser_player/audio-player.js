@@ -9,11 +9,12 @@ class AudioPlayer {
      *
      * The class requires very little "api", as it were.
      */
-    constructor({ audioElement, container, onPlay }) {
+    constructor({ audioElement, container, onPlay, onSeek }) {
 
         this.audio = audioElement;
         this.container = container;
         this.onPlay = onPlay;
+        this.onSeek = onSeek;
         this.audio.style.display = 'none'; // Hide original player
 
         this._createUi();
@@ -131,6 +132,9 @@ class AudioPlayer {
                 return;
             }
             this.audio.currentTime = time;
+            if (isFinal) {
+                this.onSeek?.();
+            }
         });
 
         // Volume
@@ -230,6 +234,7 @@ class AudioPlayer {
     _onProgressBarClick(event) {
         const percent = this._clientXToPercent(event.clientX, this.progressBarThumb, this.progressBar);
         this.audio.currentTime = percent * this.audio.duration;
+        this.onSeek?.();
     }
 
     _onVolumeSliderClick(event) {

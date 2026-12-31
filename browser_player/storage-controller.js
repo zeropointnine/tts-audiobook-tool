@@ -57,13 +57,16 @@ class StorageController {
     /**
      * Store the current playback position for the current file
      * @param {number} value - The position in seconds
+     * @param {number} leafIndex - Flattened text leaf at that position, or -1 in a gap
      */
-    storePosition(value) {
-        if (!this.positionId) {
+    storePosition(value, leafIndex = -1) {
+        if (!this.positionId || !Number.isFinite(value) || value < 0) {
             return;
         }
-        const key = this._getPositionKey();
-        localStorage.setItem(key, value);
+        localStorage.setItem(this._getPositionKey(), value);
+        if (this.bookmarkId && Number.isSafeInteger(leafIndex) && leafIndex >= 0) {
+            localStorage.setItem(this._getResumeLeafKey(), leafIndex);
+        }
     }
 
     /**
@@ -74,12 +77,9 @@ class StorageController {
         if (!this.positionId) {
             return null;
         }
-        const value = localStorage.getItem(this._getPositionKey());
-        if (!value) {
-            return null;
-        }
-        const parsed = parseFloat(value);
-        return isNaN(parsed) ? null : parsed;
+        const raw = localStorage.getItem(this._getPositionKey());
+        const time = raw?.trim() ? Number(raw) : NaN;
+        return Number.isFinite(time) && time >= 0 ? time : null;
     }
 
     /**
@@ -89,8 +89,20 @@ class StorageController {
         if (!this.positionId) {
             return;
         }
-        const key = this._getPositionKey();
-        localStorage.removeItem(key);
+        localStorage.removeItem(this._getPositionKey());
+    }
+
+    /**
+     * Load the last listened-to text leaf, shared by versions of this text.
+     * @returns {number|null} Flattened leaf index, or null if not saved
+     */
+    loadResumeLeaf() {
+        if (!this.bookmarkId) {
+            return null;
+        }
+        const raw = localStorage.getItem(this._getResumeLeafKey());
+        const index = raw?.trim() ? Number(raw) : NaN;
+        return Number.isSafeInteger(index) && index >= 0 ? index : null;
     }
 
     // ========================================
@@ -275,7 +287,7 @@ class StorageController {
      * @returns {string} The position key
      */
     _getPositionKey() {
-        return `abrPlayer:v3:position:${this.positionId}`;
+        return `abrPlayer:v3:position-exact:${this.positionId}`;
     }
 
     /**
@@ -285,5 +297,12 @@ class StorageController {
      */
     _getBookmarksKey() {
         return `abrPlayer:v3:bookmarks:${this.bookmarkId}`;
+    }
+
+    /**
+     * Get the localStorage key for the shared text-leaf resume marker.
+     */
+    _getResumeLeafKey() {
+        return `abrPlayer:v3:resume-leaf:${this.bookmarkId}`;
     }
 }

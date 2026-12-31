@@ -135,6 +135,19 @@ def test_run_usage_totals_append_rate_when_elapsed_given():
     assert totals.format() == "1.5K input tokens, 12K output tokens"
 
 
+def test_run_usage_totals_average_rate_is_total_output_over_total_request_time():
+    # The Totals line's "(n t/s avg)" weights by request time (2,000 tokens
+    # over 60s, not the mean of 100 and 20 t/s), and omits the rate when
+    # there is no output to rate.
+    totals = assign_menu.RunUsageTotals()
+    totals.add(LlmRequestResult(reply="", reasoning="", elapsed=10,
+                                input_tokens=1_000, output_tokens=1_000))
+    totals.add(LlmRequestResult(reply="", reasoning="", elapsed=50,
+                                input_tokens=1_000, output_tokens=1_000))
+    assert totals.format(average_rate=True) == "2.0K input tokens, 2.0K output tokens (33 t/s avg)"
+    assert assign_menu.RunUsageTotals().format(average_rate=True) == "0.0K input tokens, 0.0K output tokens"
+
+
 def test_run_usage_totals_mark_partial_metadata_and_count_observed_output():
     # A stopped stream may not return its partial reply; observed characters still count.
     totals = assign_menu.RunUsageTotals()
@@ -234,10 +247,10 @@ def test_run_summary_prints_usage_and_starts_after_blank_line(
     label = {RunOutcome.FINISHED: "Done", RunOutcome.FAILED: "Failed"}.get(outcome, "Stopped")
     assert f"last chunk\n\n{label}:" in output
     if request_kind == "estimated":
-        assert "Totals: input tokens unavailable, ~20K output tokens (~20K reasoning)\n" in output
+        assert "Totals: input tokens unavailable, ~20K output tokens (~20K reasoning) (~119 t/s avg)\n" in output
         done = "Done: input tokens unavailable, ~10K output tokens (~10.0K reasoning), ~119 t/s, 1m25s\n"
     else:
-        assert "Totals: 66K input tokens, 41K output tokens (35K reasoning)\n" in output
+        assert "Totals: 66K input tokens, 41K output tokens (35K reasoning) (242 t/s avg)\n" in output
         done = "Done: 33K input tokens, 21K output tokens (17K reasoning), 242 t/s, 1m25s\n"
     if request_kind in ("reported", "estimated"):
         assert output.count(done) == 2

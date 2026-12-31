@@ -465,12 +465,19 @@ class MetadataUtil {
 
     static makePlaybackIdentity(textSegments) {
         const textIdentity = MetadataUtil.makeTextIdentity(textSegments);
-        const timelineIdentity = MetadataUtil.makeTimelineIdentity(textSegments, textIdentity);
+        const textId = Util.getObjectHash(textIdentity);
+        const timelineIdentity = {
+            kind: "browser-player-position-timeline-v2",
+            textId,
+            // Unplayed leaves keep their slots, so matching timestamps on
+            // different text leaves never count as the same timeline.
+            timings: textSegments.map(({ time_start, time_end }) => (
+                time_end > time_start ? [time_start, time_end] : null
+            )),
+        };
         return {
-            textId: Util.getObjectHash(textIdentity),
+            textId,
             positionId: Util.getObjectHash(timelineIdentity),
-            textIdentity,
-            timelineIdentity,
         };
     }
 
@@ -481,49 +488,8 @@ class MetadataUtil {
         };
     }
 
-    static makeTimelineIdentity(textSegments, textIdentity) {
-        const playableRange = MetadataUtil.getPlayableRange(textSegments);
-        return {
-            kind: "browser-player-position-timeline-v1",
-            textIdentity,
-            playableStartIndex: playableRange.startIndex,
-            playableEndIndex: playableRange.endIndex,
-            duration: MetadataUtil.roundIdentityTime(playableRange.duration),
-        };
-    }
-
-    static getPlayableRange(textSegments) {
-        let startIndex = -1;
-        let endIndex = -1;
-        let duration = 0;
-
-        for (let i = 0; i < textSegments.length; i++) {
-            const segment = textSegments[i] || {};
-            const timeStart = MetadataUtil.parseFiniteNumber(segment.time_start);
-            const timeEnd = MetadataUtil.parseFiniteNumber(segment.time_end);
-            if (timeEnd > timeStart) {
-                if (startIndex < 0) {
-                    startIndex = i;
-                }
-                endIndex = i + 1;
-                duration = Math.max(duration, timeEnd);
-            }
-        }
-
-        return { startIndex, endIndex, duration };
-    }
-
     static normalizeIdentityText(text) {
         return (typeof text === "string") ? text : "";
-    }
-
-    static parseFiniteNumber(value) {
-        const number = Number(value);
-        return Number.isFinite(number) ? number : 0;
-    }
-
-    static roundIdentityTime(seconds) {
-        return Math.round(MetadataUtil.parseFiniteNumber(seconds) * 100) / 100;
     }
 
     /**

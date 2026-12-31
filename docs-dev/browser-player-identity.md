@@ -2,15 +2,15 @@
 
 ## Overview
 
-The browser player persists local playback state in `localStorage`. Two persisted state types are tied to an opened ABR audiobook:
+The browser player persists local playback state in `localStorage`. Two primary persisted state types are tied to an opened ABR audiobook:
 
 - resumed playback position (`audio.currentTime`)
 - locally edited bookmark indices
 
 These two state types do **not** have identical identity requirements, so the browser player derives two separate IDs from ABR metadata:
 
-- `positionId`: strict identity for restoring playback position
-- `textId`: document/text identity for bookmark storage
+- `positionId`: text and playable timings, for resuming at an exact second on the same timeline
+- `textId`: flattened text identity, for bookmarks and one cross-version resume marker
 
 Older browser-player versions used a single `fileId` for both concerns. The current player intentionally does **not** match or recover state from those old localStorage keys because the old identity semantics were overloaded.
 
@@ -39,8 +39,6 @@ Zero-timed segments may be:
 - missing generated audio
 - non-verbal or formatting-related text
 
-The browser player infers the playable audio span from the first and last positive-duration leaves in that flattened sequence.
-
 ---
 
 ## Bookmark identity
@@ -62,36 +60,30 @@ This means local bookmarks survive regenerated audio, changed durations, partial
 
 ---
 
-## Position identity
+## Exact resume
 
-Restoring `audio.currentTime` is stricter. The saved second offset should only be applied when it probably lands in the same audiobook neighborhood.
-
-Position identity currently requires:
-
-- the full text segment sequence to match
-- inferred playable start index to match
-- inferred playable end index to match
-- rounded total playable timeline duration to match
+A saved `audio.currentTime` is only restored for the same `positionId`. The identity includes the full text fingerprint and unrounded timings for every playable leaf. Unplayed leaves keep their slots so identical timestamps for different leaves cannot stand in for a matching timeline. This checks the text-to-time mapping, not the audio bytes.
 
 Conceptually:
 
 ```js
 positionId = hash({
-  kind: "browser-player-position-timeline-v1",
-  textIdentity,
-  playableStartIndex,
-  playableEndIndex,
-  duration
+  kind: "browser-player-position-timeline-v2",
+  textId,
+  timings: textSegments.map(segment =>
+    segment.time_end > segment.time_start ? [segment.time_start, segment.time_end] : null)
 })
 ```
 
-`playableStartIndex` is the first index whose `time_end > time_start`.
+---
 
-`playableEndIndex` is exclusive: one past the last positive-duration segment index.
+## Resume across ABR versions
 
-`duration` is the maximum positive `time_end`, rounded to two decimal places for identity stability.
+While listening or explicitly seeking, the player also saves the index of the current **flattened text leaf** under `textId`. This is an index into the full text, not into the playable subset. A position in a gap can still be saved in seconds without replacing the last listened-to leaf.
 
-Per-segment timings are intentionally not part of `positionId` yet. Including every timing would make regenerated audio with tiny timing changes lose resume continuity. The current compromise is strict about text and generated/playable span, and strict about total duration.
+When there's no exact position, the player seeks to the start of that leaf on the new timeline. If the leaf has no audio, it uses the nearest earlier playable leaf. If there is none, the player does not seek ahead. This can replay some text, but it does not depend on the old and new timings agreeing. Opening a file and restoring a position does not itself write a save.
+
+A changed flattened text sequence changes `textId` and does not share the marker. One `[resume]` console line on open reports an exact restore, inheritance (including any earlier fallback), or no restore.
 
 ---
 
@@ -100,11 +92,14 @@ Per-segment timings are intentionally not part of `positionId` yet. Including ev
 Current keys:
 
 ```text
-abrPlayer:v3:position:${positionId}
+abrPlayer:v3:position-exact:${positionId}
 abrPlayer:v3:bookmarks:${textId}
+abrPlayer:v3:resume-leaf:${textId}
 ```
 
-`v3` is the browser storage namespace version, not the opened file's embedded ABR version. It remains unchanged for ABR v4 and v5 because flattened bookmark indices and playback identity semantics are unchanged (identity uses leaf `text` and timing only, so fields ignored under v5 never affect it); older and newer ABR payloads are normalized into the same browser identity model.
+The exact key stores seconds; the resume-leaf key stores one integer. The older `position` and `position-history` keys are not read or rewritten: neither can reliably prove which leaf a timestamp belonged to. Existing bookmarks under `v3:bookmarks` are unaffected.
+
+`v3` is the browser storage namespace version, not the opened file's embedded ABR version. Older and newer ABR payloads are normalized into the same browser identity model.
 
 Legacy keys are intentionally not read:
 
@@ -119,21 +114,4 @@ This means old ABR files still load, but previously saved browser-player positio
 
 ## Hashing
 
-New identity hashes use stable deep serialization before FNV-1a hashing, so nested object keys are sorted and nested object contents affect identity.
-
----
-
-## Future metadata improvement
-
-The browser currently infers playable range from timing data. If the app later needs exact export-range identity rather than playable-audio identity, ABR metadata should add explicit generated/export range fields, for example:
-
-```json
-{
-  "generated_range": {
-    "start_index": 0,
-    "end_index": 123
-  }
-}
-```
-
-Until then, the inferred positive-duration range is the browser player's position-restore identity boundary.
+Identity hashes use stable deep serialization before FNV-1a hashing, so nested object keys are sorted and nested object contents affect identity. Hash collisions can produce false positives.
