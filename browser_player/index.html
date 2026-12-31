@@ -9,7 +9,7 @@
     <title>tts-audiobook-tool player</title>
 
         <link rel="stylesheet" href="base.css?version=1218f">
-        <link rel="stylesheet" href="main.css?version=1226g">
+        <link rel="stylesheet" href="main.css?version=1226h">
     <link rel="stylesheet" href="audio-player.css?version=1209d">
 
     <script src="pako.min.js"></script>
@@ -24,17 +24,17 @@
     <script src="audio-player.js?version=1217c"></script>
     <script src="navigation-panel.js?version=1217n"></script>
     <script src="text-format.js?version=1209a"></script>
-    <script src="image-loader.js?version=1209a"></script>
-    <script src="book-text.js?version=1218c"></script>
+    <script src="image-loader.js?version=1209b"></script>
+    <script src="book-text.js?version=1218d"></script>
     <script src="menu.js?version=1226b"></script>
     <script src="sleep-timer.js?version=1209a"></script>
     <script src="header.js?version=1209c"></script>
     <script src="toast.js?version=1209a"></script>
     <script src="overlay-manager.js?version=1209c"></script>
-    <script src="image-overlay.js?version=1226d"></script>
+    <script src="image-overlay.js?version=1226e"></script>
     <script src="player-visibility-controller.js?version=1209c"></script>
     <script src="app-util.js?version=1209b"></script>
-    <script src="app.js?version=1217n"></script>
+    <script src="app.js?version=1217o"></script>
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -228,7 +228,27 @@
     <!-- Full-viewport lightbox for a clicked embedded image (see
          image-overlay.js). Above every other layer; hidden by default. -->
     <div id="imageOverlay">
+        <button id="imageOverlayPrevious" class="imageOverlayNav imageOverlayPrevious" type="button"
+                aria-label="Previous image" aria-keyshortcuts="ArrowLeft" title="Previous image (Left arrow)"
+                tabindex="-1" hidden>
+            <span class="imageOverlayNavVisual" aria-hidden="true">
+                <svg viewBox="0 0 36 36" width="36" height="36" fill="none">
+                    <path d="M23 5 11 18l12 13" stroke="currentColor" stroke-width="2.5"
+                          stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </span>
+        </button>
         <img id="imageOverlayImg" alt="" draggable="false">
+        <button id="imageOverlayNext" class="imageOverlayNav imageOverlayNext" type="button"
+                aria-label="Next image" aria-keyshortcuts="ArrowRight" title="Next image (Right arrow)"
+                tabindex="-1" hidden>
+            <span class="imageOverlayNavVisual" aria-hidden="true">
+                <svg viewBox="0 0 36 36" width="36" height="36" fill="none">
+                    <path d="m13 5 12 13-12 13" stroke="currentColor" stroke-width="2.5"
+                          stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </span>
+        </button>
     </div>
 
 
@@ -259,6 +279,10 @@
                 <tr>
                     <td>Next/previous text segment</td>
                     <td>period/comma</td>
+                </tr>
+                <tr>
+                    <td>Next/previous image (lightbox)</td>
+                    <td>right/left arrow</td>
                 </tr>
                 <tr>
                     <td>Seek audio +1/-1 minute</td>

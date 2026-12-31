@@ -69,13 +69,24 @@ for (const [file, name] of [
     const source = readFileSync(`${repoRoot}/browser_player/${file}`, "utf8");
     vm.runInContext(`${source}\nglobalThis.${name} = ${name};`, context);
 }
-const { App, BookText, ImageOverlay } = context;
+const { App, BookText, ImageLoader, ImageOverlay } = context;
 
 function makeOverlay() {
     const overlay = new FakeEl();
     const img = new FakeEl();
     const lightbox = new ImageOverlay({ overlay, img });
     return { overlay, img, lightbox };
+}
+
+function makeNavOverlay(onNavigate) {
+    const overlay = new FakeEl();
+    const img = new FakeEl();
+    const previousButton = new FakeEl();
+    const nextButton = new FakeEl();
+    const lightbox = new ImageOverlay({
+        overlay, img, previousButton, nextButton, onNavigate,
+    });
+    return { overlay, img, previousButton, nextButton, lightbox };
 }
 
 // The lightbox duplicates the clicked image's URL, shows as flex, and locks
@@ -134,6 +145,64 @@ test("image overlay reports show and hide", () => {
     lightbox.show("blob:1");
     lightbox.hide();
     assert.deepEqual(calls, ["show", "hide"]);
+});
+
+// Navigation controls appear only when an adjacent image exists; both button
+// clicks and navigate() stop at the first/last image instead of wrapping.
+test("image overlay navigation respects image boundaries", async () => {
+    const requested = [];
+    const { img, previousButton, nextButton, lightbox } = makeNavOverlay((index) => {
+        requested.push(index);
+        return `blob:${index}`;
+    });
+    lightbox.show("blob:0", 0, 3);
+    assert.equal(previousButton.hidden, true);
+    assert.equal(nextButton.hidden, false);
+    assert.equal(lightbox.navigate(-1), false);
+
+    nextButton.dispatch("click");
+    await Promise.resolve();
+    assert.equal(img.src, "blob:1");
+    assert.equal(previousButton.hidden, false);
+    assert.equal(nextButton.hidden, false);
+
+    previousButton.dispatch("click");
+    await Promise.resolve();
+    assert.equal(img.src, "blob:0");
+    assert.equal(previousButton.hidden, true);
+
+    lightbox.navigate(1);
+    await Promise.resolve();
+    lightbox.navigate(1);
+    await Promise.resolve();
+    assert.equal(img.src, "blob:2");
+    assert.equal(nextButton.hidden, true);
+    assert.equal(lightbox.navigate(1), false);
+    assert.deepEqual(requested, [1, 0, 1, 2]);
+
+    lightbox.hide();
+    assert.equal(previousButton.hidden, true);
+    assert.equal(nextButton.hidden, true);
+});
+
+// A single image has neither navigation control, and a late load cannot
+// reopen or change a lightbox that was closed while it was pending.
+test("image overlay hides both controls for one image and ignores stale loads", async () => {
+    let finishLoad;
+    const { img, previousButton, nextButton, lightbox } = makeNavOverlay(() => (
+        new Promise((resolve) => { finishLoad = resolve; })
+    ));
+    lightbox.show("blob:0", 0, 1);
+    assert.equal(previousButton.hidden, true);
+    assert.equal(nextButton.hidden, true);
+
+    lightbox.show("blob:0", 0, 2);
+    lightbox.navigate(1);
+    lightbox.hide();
+    finishLoad("blob:1");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(lightbox.isShowing(), false);
+    assert.equal(img.src, "blob:0");
 });
 
 // ---- BookText image clicks ----
@@ -214,17 +283,17 @@ const image = () => ({
     width: 400, height: 300, offset: 0, length: 1,
 });
 
-function makeBookWithImage(onImageClick) {
+function makeBookWithImage(onImageClick, images = [image()], imageLoader = null) {
     const bookText = Object.create(BookText.prototype);
     bookText.textHolder = new FakeNode("DIV");
-    bookText.imageLoader = null;
+    bookText.imageLoader = imageLoader;
     bookText.onImageClick = onImageClick;
-    bookText.init([leaf("One.")], false, [], [], [image()]);
+    bookText.init([leaf("One.")], false, [], [], images);
     return bookText;
 }
 
-function clickImage(bookText, { loaded = true, src = "blob:7" } = {}) {
-    const { holder, img } = bookText.imageHolders[0];
+function clickImage(bookText, { loaded = true, src = "blob:7", index = 0 } = {}) {
+    const { holder, img } = bookText.imageHolders[index];
     if (loaded) {
         holder.classList.add("bookImageLoaded");
     }
@@ -256,6 +325,58 @@ test("loaded image click on a pointing device reports the image src", () => {
     const bookText = makeBookWithImage((src) => seen.push(src));
     assert.equal(clickImage(bookText), true); // stopPropagation called
     assert.deepEqual(seen, ["blob:7"]);
+});
+
+// The callback includes the image's document-order index, not just its URL,
+// so the lightbox can navigate to the correct adjacent placeholder.
+test("loaded image click reports its document-order index", () => {
+    media.fine = true;
+    const seen = [];
+    const bookText = makeBookWithImage(
+        (src, index) => seen.push([src, index]),
+        [image(), { ...image(), id: "B" }],
+    );
+    assert.equal(clickImage(bookText, { index: 1, src: "blob:8" }), true);
+    assert.deepEqual(seen, [["blob:8", 1]]);
+});
+
+// Requesting an off-screen image starts it immediately and joins a duplicate
+// request instead of reading the same image bytes twice.
+test("book text loads an off-screen image on demand", async (t) => {
+    context.IntersectionObserver = class {
+        constructor(callback) {
+            this.callback = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    };
+    t.after(() => { delete context.IntersectionObserver; });
+
+    let slices = 0;
+    const loader = new ImageLoader();
+    loader.setSource({
+        slice: () => {
+            slices += 1;
+            return new Blob(["image"]);
+        },
+    });
+    const bookText = makeBookWithImage(
+        null,
+        [image(), { ...image(), id: "B" }],
+        loader,
+    );
+    for (const { img } of bookText.imageHolders) {
+        img.decode = async () => {};
+    }
+
+    const first = bookText.loadImage(1);
+    const duplicate = bookText.loadImage(1);
+    assert.equal(first, duplicate);
+    assert.deepEqual(await Promise.all([first, duplicate]), ["blob:test", "blob:test"]);
+    assert.equal(slices, 1);
+    assert.equal(bookText.imageHolders[1].holder.classList.contains("bookImageLoaded"), true);
+    loader.reset();
 });
 
 // Unloaded, touch, and sourceless clicks do not open the lightbox.

@@ -1282,7 +1282,10 @@ class BookText {
             img.addEventListener("click", (event) => this._onImageClick(event, holder, img));
         }
 
-        this.imageHolders.push({ holder, img, image });
+        this.imageHolders.push({
+            holder, img, image,
+            loadPromise: null, loadSettled: false, apply: null, onRemoteLoad: null,
+        });
         return holder;
     }
 
@@ -1303,33 +1306,69 @@ class BookText {
         }
         const src = img.currentSrc || img.src;
         if (src) {
-            this.onImageClick(src);
+            const index = this.imageHolders.findIndex((entry) => entry.holder === holder);
+            if (index >= 0) {
+                this.onImageClick(src, index);
+            }
         }
+    }
+
+    /**
+     * Load an image immediately, returning its URL after decoding (or null on
+     * failure). The normal viewport observer may already have started this
+     * load; ImageLoader.load joins that work instead of starting it twice.
+     */
+    loadImage(index) {
+        const entry = this.imageHolders[index];
+        if (!entry) {
+            return Promise.resolve(null);
+        }
+        const src = entry.img.currentSrc || entry.img.src;
+        if (entry.holder.classList.contains("bookImageLoaded") && src) {
+            return Promise.resolve(src);
+        }
+        if (!entry.loadPromise || !this.imageLoader || entry.loadSettled) {
+            return Promise.resolve(null);
+        }
+        this.imageLoader.load(entry.holder, entry.image, entry.apply, entry.onRemoteLoad);
+        return entry.loadPromise;
     }
 
     _observeImages() {
         if (!this.imageLoader) {
             return;
         }
-        for (const { holder, img, image } of this.imageHolders) {
-            const finish = (loaded) => {
+        for (const entry of this.imageHolders) {
+            const { holder, img, image } = entry;
+            entry.loadSettled = false;
+            entry.loadPromise = new Promise((resolve) => {
+                entry.resolveLoad = resolve;
+            });
+            const finish = (loaded, src = null) => {
+                if (entry.loadSettled) {
+                    return;
+                }
+                entry.loadSettled = true;
                 holder.classList.remove("bookImageLoading");
                 holder.classList.add(loaded ? "bookImageLoaded" : "bookImageError");
+                entry.resolveLoad(loaded ? src : null);
             };
-            this.imageLoader.observe(holder, image, (url) => {
+            entry.onRemoteLoad = () => holder.classList.add("bookImageLoading");
+            entry.apply = (url) => {
                 if (!url) {
                     finish(false);
                     return;
                 }
                 if (typeof img.decode === "function") {
                     img.src = url;
-                    img.decode().then(() => finish(true), () => finish(false));
+                    img.decode().then(() => finish(true, url), () => finish(false));
                 } else {
-                    img.addEventListener("load", () => finish(true), { once: true });
+                    img.addEventListener("load", () => finish(true, url), { once: true });
                     img.addEventListener("error", () => finish(false), { once: true });
                     img.src = url;
                 }
-            }, () => holder.classList.add("bookImageLoading"));
+            };
+            this.imageLoader.observe(holder, image, entry.apply, entry.onRemoteLoad);
         }
     }
 

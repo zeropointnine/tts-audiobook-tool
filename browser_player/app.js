@@ -114,8 +114,11 @@ class App {
         this.imageOverlay = new ImageOverlay({
             overlay: document.getElementById("imageOverlay"),
             img: document.getElementById("imageOverlayImg"),
+            previousButton: document.getElementById("imageOverlayPrevious"),
+            nextButton: document.getElementById("imageOverlayNext"),
             onShow: () => this.onImageOverlayStart(),
             onHide: () => this.onImageOverlayEnd(),
+            onNavigate: (index) => this.bookText.loadImage(index),
         });
         this.navigationPanel = new NavigationPanel({
             mainEl: document.getElementById("navigationPanel"),
@@ -137,7 +140,9 @@ class App {
             onIsEnded: () => this.audio.ended,
             onPause: () => this.audio.pause(),
             imageLoader: this.imageLoader,
-            onImageClick: (src) => this.imageOverlay.show(src),
+            onImageClick: (src, index) => this.imageOverlay.show(
+                src, index, this.bookText.imageHolders.length
+            ),
         });
         this.header = new Header({
             mainEl: document.getElementById("loadHolder"),
@@ -463,6 +468,13 @@ class App {
         if (imageOverlayShowing && event.key == "Tab") {
             event.preventDefault();
             document.activeElement?.blur?.();
+            return;
+        }
+        if (imageOverlayShowing && (event.key == "ArrowLeft" || event.key == "ArrowRight")) {
+            // The lightbox owns arrow keys while open, including at a boundary
+            // where there is no adjacent image and no wraparound.
+            event.preventDefault();
+            this.imageOverlay.navigate(event.key == "ArrowLeft" ? -1 : 1);
             return;
         }
         if (event.target.tagName == "INPUT") {

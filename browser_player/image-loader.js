@@ -19,6 +19,7 @@ class ImageLoader {
     locations = null;
     observer = null;
     pending = new Map(); // observed element -> { image, apply, onRemoteLoad }
+    active = new Map(); // target -> job currently loading
     objectUrls = new Set();
     generation = 0;
 
@@ -56,6 +57,7 @@ class ImageLoader {
             this.observer = null;
         }
         this.pending.clear();
+        this.active.clear();
         for (const url of this.objectUrls) {
             URL.revokeObjectURL(url);
         }
@@ -75,7 +77,7 @@ class ImageLoader {
             return;
         }
         if (typeof IntersectionObserver === "undefined") {
-            this._load(image, apply, onRemoteLoad);
+            this.load(target, image, apply, onRemoteLoad);
             return;
         }
         if (!this.observer) {
@@ -85,6 +87,34 @@ class ImageLoader {
         this.observer.observe(target);
     }
 
+    /**
+     * Start an observed image now, or join a load already in flight for the
+     * same target. This is used by lightbox navigation for off-screen images.
+     */
+    load(target, image, apply, onRemoteLoad = null) {
+        if (!this.source) {
+            apply(null);
+            return;
+        }
+        if (this.active.has(target)) {
+            return;
+        }
+        let job = this.pending.get(target);
+        if (job) {
+            this.pending.delete(target);
+            this.observer?.unobserve(target);
+        } else {
+            job = { image, apply, onRemoteLoad };
+        }
+        this.active.set(target, job);
+        const cleanup = () => {
+            if (this.active.get(target) === job) {
+                this.active.delete(target);
+            }
+        };
+        this._load(job.image, job.apply, job.onRemoteLoad).then(cleanup, cleanup);
+    }
+
     _onIntersect = (entries, observer) => {
         for (const entry of entries) {
             if (!entry.isIntersecting) {
@@ -92,9 +122,8 @@ class ImageLoader {
             }
             observer.unobserve(entry.target);
             const job = this.pending.get(entry.target);
-            this.pending.delete(entry.target);
             if (job) {
-                this._load(job.image, job.apply, job.onRemoteLoad);
+                this.load(entry.target, job.image, job.apply, job.onRemoteLoad);
             }
         }
     }

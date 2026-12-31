@@ -1099,6 +1099,61 @@ body {
     object-fit: contain;
 }
 
+/* Image lightbox previous/next controls. The button is the large, invisible
+   rollover/hit area; only its centered 48x96 visual appears on hover. Keep the
+   visual at the viewport edge while the hit area extends inward. */
+.imageOverlayNav {
+    position: absolute;
+    top: 50%;
+    width: max(16vw, 48px);
+    height: max(33vh, 96px);
+    height: max(33dvh, 96px);
+    transform: translateY(-50%);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 0.15s ease-out;
+    z-index: 1;
+}
+.imageOverlayPrevious {
+    left: 0;
+}
+.imageOverlayNext {
+    right: 0;
+}
+.imageOverlayNav:hover,
+.imageOverlayNav:focus-visible {
+    opacity: 1;
+}
+.imageOverlayNav[hidden] {
+    display: none;
+}
+.imageOverlayNavVisual {
+    position: absolute;
+    top: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 96px;
+    transform: translateY(-50%);
+    background: rgb(255 255 255 / 10%);
+    color: #fff;
+}
+.imageOverlayPrevious .imageOverlayNavVisual {
+    left: 0;
+}
+.imageOverlayNext .imageOverlayNavVisual {
+    right: 0;
+}
+.imageOverlayNavVisual svg {
+    display: block;
+    width: 36px;
+    height: 36px;
+}
+
 /* ------------------- */
 
 #outerTextHolder {

@@ -237,6 +237,7 @@ function makeKeyApp(scrimShowing, imageOverlayShowing = false) {
     app.imageOverlay = {
         isShowing: () => overlayOpen,
         hide: () => { if (overlayOpen) { calls.push(["hideImageOverlay"]); overlayOpen = false; } },
+        navigate: (direction) => calls.push(["navigateImageOverlay", direction]),
     };
     app.audio = { paused: true, currentTime: 12.5, pause: () => calls.push(["pause"]) };
     app.playerPlay = () => calls.push(["play"]);
@@ -364,6 +365,26 @@ test("unhandled keys do not hide the image lightbox", () => {
     app.onKeyDown({ key: "x", target: { tagName: "DIV" }, preventDefault: () => {} });
     assert.deepEqual(calls, []);
     assert.equal(app.imageOverlay.isShowing(), true);
+});
+
+// Left/right belong to the open lightbox, even when its current index has no
+// adjacent image; the overlay itself enforces those boundaries.
+test("arrow keys navigate the open image lightbox without falling through", () => {
+    const { app, calls } = makeKeyApp(false, true);
+    const prevented = [];
+    app.onKeyDown({
+        key: "ArrowLeft", target: { tagName: "DIV" },
+        preventDefault: () => prevented.push("left"),
+    });
+    app.onKeyDown({
+        key: "ArrowRight", target: { tagName: "DIV" },
+        preventDefault: () => prevented.push("right"),
+    });
+    assert.deepEqual(prevented, ["left", "right"]);
+    assert.deepEqual(calls, [
+        ["navigateImageOverlay", -1],
+        ["navigateImageOverlay", 1],
+    ]);
 });
 
 // Tab is consumed even from an input, and any focused control is blurred so
