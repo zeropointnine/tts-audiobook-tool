@@ -650,3 +650,12 @@ test("images inside paragraphs use half a line of margin", () => {
     assert.match(css, /\.textHolder \.bookImage \{[^}]*margin: 1lh auto;/);
     assert.doesNotMatch(css, /\.textHolder:not\(\.textHolderStandalone\) > \.bookImage/);
 });
+
+// Consecutive images sit half a line apart wherever the run sits: both facing
+// margins shrink, since collapsing takes the larger, and the run's outer
+// margins are unchanged (the first/last-child edge rules keep their 0).
+test("consecutive images sit half a line apart", () => {
+    const css = readFileSync(`${repoRoot}/browser_player/main.css`, "utf8");
+    assert.match(css, /\.textHolder \.bookImage \+ \.bookImage \{[^}]*margin-top: 0\.8em;\s*margin-top: 0\.5lh;/);
+    assert.match(css, /\.textHolder \.bookImage:has\(\+ \.bookImage\) \{[^}]*margin-bottom: 0\.8em;\s*margin-bottom: 0\.5lh;/);
+});

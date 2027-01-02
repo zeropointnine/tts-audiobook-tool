@@ -218,7 +218,7 @@ first and records the placement on the image tokens (`inline`), then trims.
 | `p.afterSpaceBreak` | `margin-top: 2lh` |
 | `hr` | drawn as a small diamond flanked by hairlines that fade toward the ends: an inline SVG `mask-image` (18:1, the diamond its full height `--divider-size`) filled with `--color-text-dim`, centered; `margin: calc(1lh + 0.5em - var(--divider-size) / 2) auto` centers it on the line of the former thin rule, a blank line plus a half-em from the text on each side, as the old `<br>&nbsp;<hr><br>` markup rendered |
 | `hr` next to an image | minus half the drawing's height on that side; it collapses with the image's one-line margin, so the drawing is centered one line from the image, as the old rule was (the side before an image uses `:has()`; without it the gap is larger) |
-| `.bookImage` | `margin: 1lh auto` normally; `margin: 0.5lh auto` when inside a paragraph. Standalone image-page cards and images between paragraphs keep the full line |
+| `.bookImage` | `margin: 1lh auto` normally; `margin: 0.5lh auto` when inside a paragraph. Standalone image-page cards and images between paragraphs keep the full line. Consecutive images sit half a line apart: `.bookImage + .bookImage` and `.bookImage:has(+ .bookImage)` halve the facing margins, so the run's outer margins are unchanged |
 
 Margins collapse between siblings, and the design relies on that: a paragraph next to
 an image or divider is spaced by the larger margin alone, which reproduces the old

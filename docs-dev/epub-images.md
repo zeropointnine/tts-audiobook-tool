@@ -731,7 +731,9 @@ for placement and spacing details.
   paragraph uses half a line (`0.5lh`, falling back to `0.8em`). Only line breaks
   go: the indentation after the last one stays with the text. Paragraph and image
   margins collapse, so the larger alone applies; margins of adjacent images
-  collapse too.
+  collapse too. Both facing margins of a run of consecutive images are halved,
+  so consecutive images sit half a line (`0.5lh`) apart while the run's outer
+  margins keep their usual spacing.
 - **Section dividers next to images:** a divider (three or more line breaks, in files
   with break audio) still renders after "after" images, since a space break there may
   be real. The `<hr>` is a sibling of the images, and collapsing margins keep the

@@ -1338,7 +1338,8 @@ body {
    keep one line, like the blank line between paragraphs; an image inside a
    paragraph uses half a line. The em
    value is the fallback for browsers without the lh unit; see .textHolder
-   line-height. Margins of adjacent images collapse. */
+   line-height. Margins of adjacent images collapse, and both facing margins
+   are halved so consecutive images sit half a line apart. */
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
@@ -1361,6 +1362,18 @@ body {
 }
 .textHolder > .bookImage:last-child {
     margin-bottom: 0;
+}
+/* Consecutive images: half a line between them, wherever the run sits
+   (inside a paragraph, between paragraphs, or in a standalone image-page
+   card). Both facing margins must shrink, because collapsing takes the
+   larger; the outer margins of the run are unchanged. */
+.textHolder .bookImage + .bookImage {
+    margin-top: 0.8em;
+    margin-top: 0.5lh;
+}
+.textHolder .bookImage:has(+ .bookImage) {
+    margin-bottom: 0.8em;
+    margin-bottom: 0.5lh;
 }
 .textHolder .bookImage img {
     display: block;
