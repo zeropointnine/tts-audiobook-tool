@@ -4,8 +4,8 @@
  * Full-viewport lightbox for an embedded book image.
  *
  * Shown when a loaded image in the book text is clicked on a pointing
- * (non-touch) device. The image is duplicated at natural size, capped to
- * the viewport with its aspect ratio preserved, over a backdrop darker
+ * (non-touch) device. The image is duplicated and scaled to fit the viewport
+ * in either direction with its aspect ratio preserved, over a backdrop darker
  * than the scrim's (80% black in both themes). Clicking
  * the backdrop or the image hides it; App.onKeyDown hides it
  * on any handled key (Escape consumes the key). Previous/next controls

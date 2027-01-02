@@ -42,6 +42,17 @@ class FakeEl {
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
+// The fake DOM cannot calculate replaced-element layout, so pin the CSS that
+// scales both small and large lightbox images without distorting them.
+test("lightbox images scale to fit the viewport in either direction", () => {
+    const css = readFileSync(`${repoRoot}/browser_player/main.css`, "utf8");
+    const rule = css.match(/#imageOverlay img\s*\{([^}]*)\}/)?.[1];
+    assert.ok(rule);
+    assert.match(rule, /(?:^|\s)width:\s*100%/);
+    assert.match(rule, /(?:^|\s)height:\s*100%/);
+    assert.match(rule, /object-fit:\s*contain/);
+});
+
 // window.matchMedia drives Util.isTouchDevice; flipped per test.
 const media = { fine: true };
 const context = vm.createContext({
