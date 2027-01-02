@@ -1332,15 +1332,23 @@ body {
    to reserve space before the lazy load completes. max-height matches
    BookText.IMAGE_MAX_HEIGHT.
    book-text.js drops the line breaks around images, so the margin alone sets
-   their spacing: one line, like the blank line between paragraphs (the em
+   their spacing. Standalone image-page cards and images between paragraphs
+   keep one line, like the blank line between paragraphs; an image inside a
+   paragraph uses half a line. The em
    value is the fallback for browsers without the lh unit; see .textHolder
-   line-height). Margins of adjacent images collapse. */
+   line-height. Margins of adjacent images collapse. */
 .textHolder .bookImage {
     display: block;
     max-width: 100%;
     max-height: 100vh;
     margin: 1.6em auto;
     margin: 1lh auto;
+}
+/* Half a line inside a paragraph. Standalone image-page cards and block
+   images between paragraphs keep the full line. */
+.textHolder p > .bookImage {
+    margin: 0.8em auto;
+    margin: 0.5lh auto;
 }
 /* At the edges of a section the container's padding already provides the
    spacing; don't stack the image margin on top of it. (A section's children

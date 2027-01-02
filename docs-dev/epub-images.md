@@ -725,11 +725,13 @@ for placement and spacing details.
 - **Placement:** an image at a paragraph boundary is a sibling between paragraphs; an
   image with no paragraph break around it stays inside its paragraph.
 - **Spacing:** the line breaks on both sides of an image are dropped (after they have
-  decided its placement), and the image's CSS margin alone spaces it: one line above
-  and below (`1lh`, falling back to the `1.6em` line height), the same as the blank
-  line between paragraphs. Only line breaks go: the indentation after the last one
-  stays with the text. Paragraph and image margins collapse, so the larger alone
-  applies; margins of adjacent images collapse too.
+  decided its placement), and the image's CSS margin alone spaces it: one line
+  above and below (`1lh`, falling back to the `1.6em` line height) for images
+  between paragraphs and in standalone image-page cards. An image inside a
+  paragraph uses half a line (`0.5lh`, falling back to `0.8em`). Only line breaks
+  go: the indentation after the last one stays with the text. Paragraph and image
+  margins collapse, so the larger alone applies; margins of adjacent images
+  collapse too.
 - **Section dividers next to images:** a divider (three or more line breaks, in files
   with break audio) still renders after "after" images, since a space break there may
   be real. The `<hr>` is a sibling of the images, and collapsing margins keep the

@@ -640,3 +640,13 @@ test("image loader revokes object URLs on reset and ignores stale loads", async 
     loader.observe({}, { id: "c", mime: "image/png", offset: 0, length: 3 }, (url) => applied.push(url));
     assert.deepEqual(applied, ["blob:0"]); // no source after reset
 });
+
+// The player tests use a fake DOM without CSS layout, so pin the half-line
+// spacing for images inside paragraphs directly on main.css. Standalone
+// image-page cards and block images between paragraphs keep the full line.
+test("images inside paragraphs use half a line of margin", () => {
+    const css = readFileSync(`${repoRoot}/browser_player/main.css`, "utf8");
+    assert.match(css, /\.textHolder p > \.bookImage \{[^}]*margin: 0\.8em auto;\s*margin: 0\.5lh auto;/);
+    assert.match(css, /\.textHolder \.bookImage \{[^}]*margin: 1lh auto;/);
+    assert.doesNotMatch(css, /\.textHolder:not\(\.textHolderStandalone\) > \.bookImage/);
+});
